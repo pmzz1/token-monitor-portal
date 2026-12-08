@@ -561,6 +561,22 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
       updatedAt: '2026-12-31T15:58:00.000Z',
       periodWindows: { today: { key: '2026-12-31' }, month: { key: '2026-12' } },
       limits: { providers: [{ accountEmail: 'kita@secret.org', balanceUsd: 42.5 }] },
+      history: {
+        daily: [
+          {
+            date: '2026-12-28',
+            tokens: 2000,
+            cost: 0.2,
+            perModel: { 'claude-3.7-sonnet': { tokens: 1500, cost: 0.15 }, 'gpt-5': { tokens: 500, cost: 0.05 } }
+          },
+          {
+            date: '2026-12-31',
+            tokens: 900,
+            cost: 0.09,
+            perModel: { 'claude-3.7-sonnet': { tokens: 900, cost: 0.09 } }
+          }
+        ]
+      },
       periods: {
         today: {
           totalTokens: 1000, costUsd: 0.1,
@@ -588,7 +604,17 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     const minDev = Object.values(JSON.parse(diskText).devices)[0];
     assert.equal(minDev.periods.today.models.Other, '400', 'Custom model alias folded into Other');
 
-    // Cross midnight into 2027-01-01 00:01 Asia/Shanghai, send limitsOnly heartbeat -> MUST NOT shift yesterday into today!
+    // Weekly calculation on Thursday 2026-12-31 (Monday = 2026-12-28):
+    // 2026-12-28 (2000) + fresher live periods.today 2026-12-31 (1000, overriding 900 in history.daily) = 3000!
+    await h.portal.snapshotEngine.scheduleRebuild('week_check');
+    const lbBefore = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    const kitaWeekBefore = lbBefore.json.members.find((m) => m.nickname === 'Kita');
+    assert.equal(kitaWeekBefore.periods.week.totalTokens, '3000', 'Week sums Mon..Thu using fresher live today');
+    assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
+    assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'gpt-5').totalTokens, '500');
+    assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'Other').totalTokens, '400');
+
+    // Cross midnight into Friday 2027-01-01 00:01 Asia/Shanghai (still same ISO week Mon 2026-12-28..Sun 2027-01-03!)
     fakeNowMs = Date.parse('2026-12-31T16:01:00.000Z');
     await httpReq({
       port: h.port, method: 'POST', path: '/api/ingest',
@@ -599,8 +625,54 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     const lbAfter = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     const kitaRow = lbAfter.json.members.find((m) => m.nickname === 'Kita');
     assert.equal(kitaRow.periods.today.totalTokens, '0', 'Yesterday todayKey expired after Shanghai midnight');
+    assert.equal(kitaRow.periods.week.totalTokens, '3000', 'Same ISO week totals still preserved on Friday Jan 1');
     assert.equal(kitaRow.periods.month.totalTokens, '0', 'Previous monthKey expired on Jan 1');
     assert.equal(kitaRow.periods.allTime.totalTokens, '5000', 'allTime preserved');
+
+    // Cross into next Monday 2027-01-04 00:01 Asia/Shanghai -> week rolls over to 0!
+    fakeNowMs = Date.parse('2027-01-03T16:01:00.000Z');
+    await h.portal.snapshotEngine.scheduleRebuild('monday_rollover');
+    const lbNextMon = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    const kitaMon = lbNextMon.json.members.find((m) => m.nickname === 'Kita');
+    assert.equal(kitaMon.periods.week.totalTokens, '0', 'Week resets to 0 on next Monday');
+
+    // Custom unlimited public invite code (maxUses=0) reusable across multiple friends + duplicate 409 + DELETE
+    const pubInvRes = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/admin/invites',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ customCode: 'kessoku2026', maxUses: 0, note: 'shared' })
+    });
+    assert.equal(pubInvRes.status, 201);
+    assert.equal(pubInvRes.json.invite.code, 'kessoku2026');
+    assert.equal(pubInvRes.json.invite.maxUses, 0);
+
+    const dupInvRes = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/admin/invites',
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ customCode: 'kessoku2026', maxUses: 0 })
+    });
+    assert.equal(dupInvRes.status, 409);
+
+    for (const nick of ['FriendA', 'FriendB', 'FriendC']) {
+      const r = await httpReq({
+        port: h.port, method: 'POST', path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: nick, inviteCode: 'kessoku2026' })
+      });
+      assert.equal(r.status, 201);
+    }
+
+    const delInv = await httpReq({
+      port: h.port, method: 'DELETE', path: `/portal/api/admin/invites/${pubInvRes.json.invite.inviteId}`,
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf }
+    });
+    assert.equal(delInv.status, 200);
+    const afterDel = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FriendD', inviteCode: 'kessoku2026' })
+    });
+    assert.equal(afterDel.status, 403);
   } finally {
     await h.teardown();
   }
@@ -1119,6 +1191,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
 
   assert.equal(html.includes('fonts.googleapis.com'), false, 'Zero external Google Fonts');
   assert.equal(html.includes('fonts.gstatic.com'), false, 'Zero external font CDN');
+  assert.equal(html.includes('style="'), false, 'Zero inline styles (strict CSP style-src self)');
+  assert.equal(html.includes('<title>TOKEN RANK</title>'), true, 'Title updated to TOKEN RANK');
+  assert.equal(html.includes('>TOKEN RANK</h1>'), true, 'Header updated to TOKEN RANK');
+  assert.equal(html.includes('data-period="week"'), true, 'Weekly period tab present');
+  assert.equal(html.includes('例如：'), false, 'No example placeholder clutter');
+  assert.equal(html.includes('输入管理员'), false, 'No admin prompt placeholder clutter');
   assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
 
   // Verify every CSS font-size in px is >= 14px

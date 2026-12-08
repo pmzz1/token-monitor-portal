@@ -751,6 +751,11 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 8px;
 }
 
+.flex-grow {
+  flex: 1;
+  min-width: 180px;
+}
+
 .metrics-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
@@ -805,7 +810,12 @@ button, input, select, textarea, a, p, span, li, label, code {
   .model-bar-row .bar-track {
     grid-column: 1 / -1;
   }
-  .metrics-grid {
+  .flex-grow {
+  flex: 1;
+  min-width: 180px;
+}
+
+.metrics-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -24,7 +24,8 @@ const {
   sanitizeModelName,
   foldModelsToCap,
   mapBigIntToStringObj,
-  extractSanitizedDevicesFromHub
+  extractSanitizedDevicesFromHub,
+  extractPerModelFromDailyRow
 } = require('./sanitizer');
 
 const MAX_MINIMAL_FILE_BYTES = 1_048_576; // 1 MiB hard cap
@@ -144,9 +145,11 @@ function serializeAndCompactMinimalStore(storeObj) {
     return { json, byteLen, compacted: true };
   }
 
-  // Extreme fallback: drop daily rows down to 7 days
+  // Extreme fallback: drop daily rows down to 7 days and strip weekly per-model breakdown if needed
   for (const dev of Object.values(storeObj.devices || {})) {
-    if (!dev || !dev.daily) continue;
+    if (!dev) continue;
+    if (dev.weekDays) dev.weekDays = {};
+    if (!dev.daily) continue;
     const didTrunc = trimDailyBuckets(dev.daily, 7);
     if (didTrunc) dev.historyState = 'partial';
   }
@@ -324,6 +327,7 @@ class MinimalTenantStore {
       const hasHistoryProp = Object.hasOwn(payload, 'history');
       let historyAction = 'preserve'; // preserve | clear | merge_partial | replace_complete
       const incomingDaily = Object.create(null);
+      const incomingWeekDays = Object.create(null);
 
       if (hasHistoryProp) {
         const h = payload.history;
@@ -339,6 +343,7 @@ class MinimalTenantStore {
             if (dailyArr.length > 2000) {
               throw Object.assign(new Error('too_many_daily_rows'), { status: 400, code: 'too_many_daily_rows' });
             }
+            const rawDailyByDate = Object.create(null);
             for (const row of dailyArr) {
               if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
               const dk = row.date || row.day || row.key;
@@ -348,6 +353,14 @@ class MinimalTenantStore {
               const t = Object.hasOwn(row, tKey) ? parseWireTokenBigInt(getWireSource(row, tKey), row[tKey]) : 0n;
               const c = Object.hasOwn(row, cKey) ? parseWireUsdToMicroBigInt(getWireSource(row, cKey), row[cKey]) : 0n;
               incomingDaily[dk] = { t: t.toString(), c: c.toString() };
+              rawDailyByDate[dk] = row;
+            }
+            const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-8);
+            for (const dk of recentWeekKeys) {
+              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
+                incomingWeekDays[dk] = { t: incomingDaily[dk].t, c: incomingDaily[dk].c, m: pm.m, mc: pm.mc };
+              }
             }
           }
           if (dailyTotalsObj) {
@@ -386,7 +399,8 @@ class MinimalTenantStore {
         periodWindows,
         periods: { today: todayP, month: monthP, allTime: allTimeP },
         historyAction,
-        incomingDaily
+        incomingDaily,
+        incomingWeekDays
       };
     }
 
@@ -427,11 +441,15 @@ class MinimalTenantStore {
           existingDev.lastReceivedAt = nowIso;
         } else {
           const daily = Object.create(null);
+          const weekDays = Object.create(null);
           let historyState = existingDev ? existingDev.historyState : 'omitted';
 
           if (builtRecord.historyAction === 'preserve') {
             if (existingDev && existingDev.daily) {
               Object.assign(daily, existingDev.daily);
+            }
+            if (existingDev && existingDev.weekDays) {
+              Object.assign(weekDays, existingDev.weekDays);
             }
           } else if (builtRecord.historyAction === 'clear') {
             historyState = 'cleared';
@@ -439,14 +457,45 @@ class MinimalTenantStore {
             if (existingDev && existingDev.daily) {
               Object.assign(daily, existingDev.daily);
             }
+            if (existingDev && existingDev.weekDays) {
+              Object.assign(weekDays, existingDev.weekDays);
+            }
             Object.assign(daily, builtRecord.incomingDaily);
+            Object.assign(weekDays, builtRecord.incomingWeekDays);
             trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = 'partial';
           } else if (builtRecord.historyAction === 'replace_complete') {
             Object.assign(daily, builtRecord.incomingDaily);
+            Object.assign(weekDays, builtRecord.incomingWeekDays);
             const didTrunc = trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = didTrunc ? 'partial' : 'complete';
           }
+
+          // Archive previous day's live periods.today when rolling to a new todayKey so delta-only
+          // devices retain weekly models, and never duplicate current todayKey inside weekDays.
+          const tk = builtRecord.periodWindows.todayKey;
+          if (builtRecord.historyAction !== 'clear') {
+            const prevTk = existingDev?.periodWindows?.todayKey;
+            const prevTp = existingDev?.periods?.today;
+            if (isValidDateKey(prevTk) && prevTk !== tk && prevTp && typeof prevTp === 'object') {
+              if (!daily[prevTk] || BigInt(prevTp.totalTokens || '0') >= BigInt(daily[prevTk].t || '0')) {
+                daily[prevTk] = { t: prevTp.totalTokens, c: prevTp.costMicroUsd };
+              }
+              const prevHasModels = Object.keys(prevTp.models || {}).length > 0 || Object.keys(prevTp.modelCosts || {}).length > 0;
+              if (prevHasModels && (!weekDays[prevTk] || BigInt(prevTp.totalTokens || '0') >= BigInt(weekDays[prevTk].t || '0'))) {
+                weekDays[prevTk] = { t: prevTp.totalTokens, c: prevTp.costMicroUsd, m: prevTp.models, mc: prevTp.modelCosts };
+              }
+            }
+            if (isValidDateKey(tk)) {
+              const tp = builtRecord.periods.today;
+              if (daily[tk] && BigInt(tp.totalTokens || '0') >= BigInt(daily[tk].t || '0')) {
+                daily[tk] = { t: tp.totalTokens, c: tp.costMicroUsd };
+              }
+              delete weekDays[tk];
+            }
+          }
+          trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
+          trimDailyBuckets(weekDays, 8);
 
           store.devices[opaqueId] = {
             lastReceivedAt: nowIso,
@@ -454,7 +503,8 @@ class MinimalTenantStore {
             periodWindows: builtRecord.periodWindows,
             periods: builtRecord.periods,
             historyState,
-            daily
+            daily,
+            weekDays
           };
         }
 
@@ -585,6 +635,32 @@ class MinimalTenantStore {
       const didTrunc = trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
       const historyState = didTrunc ? 'partial' : extracted.historyState;
 
+      const weekDays = Object.create(null);
+      const convTodayKey = extracted.periodWindows?.todayKey;
+      for (const [dk, row] of Object.entries(extracted.weekDays || {})) {
+        if (!isValidDateKey(dk) || dk === convTodayKey || !row || typeof row !== 'object') continue;
+        const t = parseBigIntString(String(row.t || '0'), 'conv_wd_tok');
+        const c = parseBigIntString(String(row.c || '0'), 'conv_wd_cost');
+        const mBig = Object.create(null);
+        const mcBig = Object.create(null);
+        for (const [mk, mv] of Object.entries(row.m || {})) {
+          mBig[mk] = parseBigIntString(String(mv), 'conv_wd_m_tok');
+        }
+        for (const [mk, cv] of Object.entries(row.mc || {})) {
+          mcBig[mk] = parseBigIntString(String(cv), 'conv_wd_m_cost');
+        }
+        const folded = foldModelsToCap(mBig, mcBig, MAX_MODELS_TOTAL);
+        if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+          weekDays[dk] = {
+            t: t.toString(),
+            c: c.toString(),
+            m: mapBigIntToStringObj(folded.models),
+            mc: mapBigIntToStringObj(folded.modelCosts)
+          };
+        }
+      }
+      trimDailyBuckets(weekDays, 8);
+
       // If duplicate HMAC collides, merge deterministically or keep latest
       minStore.devices[opaqueId] = {
         lastReceivedAt: extracted.lastReceivedAt || new Date().toISOString(),
@@ -592,7 +668,8 @@ class MinimalTenantStore {
         periodWindows: extracted.periodWindows,
         periods: closedPeriods,
         historyState,
-        daily
+        daily,
+        weekDays
       };
     }
 

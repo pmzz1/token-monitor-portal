@@ -159,7 +159,7 @@ class SnapshotEngine {
     const startRev = this.visibilityRevision;
     const ownerGenAtStart = this.ownerDirtyGen;
     const nowMs = this.nowFn();
-    const { todayKey: shanghaiToday, monthKey: shanghaiMonth } = getShanghaiCalendarKeys(nowMs);
+    const { todayKey: shanghaiToday, weekStartKey: shanghaiWeekStart, monthKey: shanghaiMonth } = getShanghaiCalendarKeys(nowMs);
     this.lastCalendarKey = shanghaiToday;
 
     const ownerSettings = this.db.getOwnerSettings();
@@ -253,6 +253,7 @@ class SnapshotEngine {
     // Site-wide pure BigInt aggregation (strictly from visible active members only!)
     const sitePeriods = {
       today: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) },
+      week: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) },
       month: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) },
       allTime: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) }
     };
@@ -261,7 +262,7 @@ class SnapshotEngine {
 
     for (const m of members) {
       if (m.online) onlineMembers += 1;
-      for (const pName of ['today', 'month', 'allTime']) {
+      for (const pName of ['today', 'week', 'month', 'allTime']) {
         const mp = m.periods[pName];
         sitePeriods[pName].totalTokens += BigInt(mp.totalTokens);
         sitePeriods[pName].costMicroUsd += BigInt(mp.costMicroUsd);
@@ -316,8 +317,9 @@ class SnapshotEngine {
       snapshotAt,
       visibilityRevision: startRev,
       calendarTimezone: 'Asia/Shanghai',
-      calendarLabel: '参考北京时间日历，按各设备上报日/月窗口汇总',
+      calendarLabel: '参考北京时间日历，按日 / 周 / 月汇总',
       shanghaiToday,
+      shanghaiWeekStart,
       shanghaiMonth,
       ownerStatus: liveOwner.showOnLeaderboard ? this.ownerStatus : 'hidden',
       summary: {
@@ -325,6 +327,7 @@ class SnapshotEngine {
         onlineMembers,
         periods: {
           today: formatSitePeriod(sitePeriods.today),
+          week: formatSitePeriod(sitePeriods.week),
           month: formatSitePeriod(sitePeriods.month),
           allTime: formatSitePeriod(sitePeriods.allTime)
         },

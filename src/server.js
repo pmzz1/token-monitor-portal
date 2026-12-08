@@ -655,10 +655,14 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
       if (method === 'POST') {
         try {
           const body = await readJsonPayload(req);
+          const customCode = (typeof body.customCode === 'string' && body.customCode.trim())
+            ? body.customCode.trim()
+            : null;
           const created = await db.createInvite({
             note: body.note,
             maxUses: body.maxUses !== undefined ? Number(body.maxUses) : 1,
-            expiresAt: body.expiresAt || null
+            expiresAt: body.expiresAt || null,
+            customCode
           });
           return sendJson(res, 201, { ok: true, invite: created });
         } catch (err) {
@@ -669,9 +673,13 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     }
 
     const inviteMatch = pathname.match(/^\/portal\/api\/admin\/invites\/([^/]+)$/);
-    if (inviteMatch && method === 'PATCH') {
+    if (inviteMatch && (method === 'PATCH' || method === 'DELETE')) {
       try { requireAdminAuth(req, { requireCsrf: true }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
       try {
+        if (method === 'DELETE') {
+          await db.deleteInvite(inviteMatch[1]);
+          return sendJson(res, 200, { ok: true });
+        }
         const body = await readJsonPayload(req);
         const updated = await db.updateInvite(inviteMatch[1], {
           active: body.active,

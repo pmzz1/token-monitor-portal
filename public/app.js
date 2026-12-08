@@ -498,9 +498,9 @@
     const full = document.getElementById('regFullSync').checked;
     const box = document.getElementById('regNoticeBox');
     if (full) {
-      box.textContent = '已勾选多设备完整同步：除公开榜展示的昵称、头像、在线状态、模型与用量外，服务器还会在你的隔离文件中保存多机额度/项目/设置用于跨电脑同步（不存对话标题，不公开）；7 天滚动备份过期前可能保留历史副本。';
+      box.textContent = '已开启多设备同步（额外同步额度与项目设置，不存对话标题），可随时在「我的设置」关闭或隐藏。';
     } else {
-      box.textContent = '领取后默认直接上公开榜，访客可见：显示名字、头像（若上传）、在线状态、使用的模型名、估算费用、Token 总量与日期趋势。默认极简模式不采集对话标题/内容、项目名、邮箱或余额，随时可在「我的设置」隐藏。';
+      box.textContent = '默认仅同步模型与用量并公开上榜，可随时在「我的设置」隐藏。';
     }
   }
   document.getElementById('regFullSync').addEventListener('change', updateRegisterNotice);
@@ -854,8 +854,10 @@
     for (const inv of data.invites || []) {
       const item = el('div', 'admin-item');
       const info = el('div', 'admin-item-info');
-      info.appendChild(el('strong', '', `${inv.codePrefix}... · ${inv.note || '无备注'}`));
-      info.appendChild(el('span', '', `已用 ${inv.usedCount} / ${inv.maxUses === 0 ? '不限' : inv.maxUses} · ${inv.active ? '启用中' : '已停用'}`));
+      const typeTag = inv.maxUses === 0 ? ' [公共邀请码]' : '';
+      const prefixLabel = inv.codePrefix.length >= 12 ? `${inv.codePrefix}...` : inv.codePrefix;
+      info.appendChild(el('strong', '', `${prefixLabel}${typeTag} · ${inv.note || '无备注'}`));
+      info.appendChild(el('span', '', `已用 ${inv.usedCount} / ${inv.maxUses === 0 ? '不限次数' : inv.maxUses} · ${inv.active ? '启用中' : '已停用'}`));
       const actions = el('div', 'admin-item-actions');
       const toggleBtn = el('button', 'btn btn-outline', inv.active ? '停用' : '启用');
       toggleBtn.type = 'button';
@@ -863,22 +865,50 @@
         await adminJsonFetch(`/portal/api/admin/invites/${inv.inviteId}`, 'PATCH', { active: !inv.active });
         loadAdminInvites();
       });
-      actions.appendChild(toggleBtn);
+      const delBtn = el('button', 'btn btn-red', '删除');
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', async () => {
+        await adminJsonFetch(`/portal/api/admin/invites/${inv.inviteId}`, 'DELETE');
+        loadAdminInvites();
+      });
+      actions.append(toggleBtn, delBtn);
       item.append(info, actions);
       list.appendChild(item);
     }
   }
 
+  const invUnlimitedEl = document.getElementById('invUnlimitedCheck');
+  const invMaxUsesEl = document.getElementById('invMaxUsesInput');
+  if (invUnlimitedEl && invMaxUsesEl) {
+    invUnlimitedEl.addEventListener('change', () => {
+      invMaxUsesEl.disabled = invUnlimitedEl.checked;
+    });
+  }
+
   document.getElementById('createInviteForm').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    const errEl = document.getElementById('invCreateError');
+    errEl.classList.add('is-hidden');
+    const customCode = document.getElementById('invCustomCodeInput').value.trim();
     const note = document.getElementById('invNoteInput').value.trim();
-    const maxUses = Number(document.getElementById('invMaxUsesInput').value);
-    const { res, data } = await adminJsonFetch('/portal/api/admin/invites', 'POST', { note, maxUses });
+    const unlimited = document.getElementById('invUnlimitedCheck').checked;
+    const maxUses = unlimited ? 0 : Number(document.getElementById('invMaxUsesInput').value);
+    const payload = { note, maxUses };
+    if (customCode) payload.customCode = customCode;
+    const { res, data } = await adminJsonFetch('/portal/api/admin/invites', 'POST', payload);
     if (res.ok) {
+      document.getElementById('invCustomCodeInput').value = '';
       document.getElementById('invNoteInput').value = '';
       document.getElementById('newInviteText').textContent = data.invite.code;
       document.getElementById('newInviteBox').classList.remove('is-hidden');
       loadAdminInvites();
+    } else {
+      const errMap = {
+        invite_code_exists: '该邀请码已存在，请换一个或删除旧的',
+        invalid_invite_code: '邀请码需为 4-128 个有效字符'
+      };
+      errEl.textContent = errMap[data.error] || `创建失败：${data.error || res.status}`;
+      errEl.classList.remove('is-hidden');
     }
   });
 

@@ -208,7 +208,7 @@ class PortalDatabase {
   // --- Invites ---
   async createInvite({ note = '', maxUses = 1, expiresAt = null, customCode = null } = {}) {
     const code = customCode ? String(customCode).trim() : generateInviteCode();
-    if (code.length < 8 || code.length > 128) {
+    if (code.length < 4 || code.length > 128 || /[\r\n\t\0]/.test(code)) {
       throw Object.assign(new Error('invalid_invite_code'), { status: 400, code: 'invalid_invite_code' });
     }
     if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 10000) {
@@ -219,10 +219,17 @@ class PortalDatabase {
     const codePrefix = code.slice(0, 12);
     const now = new Date().toISOString();
     const { result } = await this.runPolicyMutation(() => {
-      this.db.prepare(`
-        INSERT INTO invites (invite_id, code_hash, code_prefix, note, max_uses, used_count, active, expires_at, created_at)
-        VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)
-      `).run(inviteId, codeHash, codePrefix, String(note || '').slice(0, 120), maxUses, expiresAt || null, now);
+      try {
+        this.db.prepare(`
+          INSERT INTO invites (invite_id, code_hash, code_prefix, note, max_uses, used_count, active, expires_at, created_at)
+          VALUES (?, ?, ?, ?, ?, 0, 1, ?, ?)
+        `).run(inviteId, codeHash, codePrefix, String(note || '').slice(0, 120), maxUses, expiresAt || null, now);
+      } catch (err) {
+        if (err && /UNIQUE/i.test(String(err.message))) {
+          throw Object.assign(new Error('invite_code_exists'), { status: 409, code: 'invite_code_exists' });
+        }
+        throw err;
+      }
       return { inviteId, code, codePrefix, note: String(note || '').slice(0, 120), maxUses, usedCount: 0, active: true, expiresAt: expiresAt || null, createdAt: now };
     });
     return result;
@@ -266,6 +273,17 @@ class PortalDatabase {
         expiresAt: existing.expires_at,
         createdAt: existing.created_at
       };
+    });
+    return result;
+  }
+
+  async deleteInvite(inviteId) {
+    const { result } = await this.runPolicyMutation(() => {
+      const del = this.db.prepare('DELETE FROM invites WHERE invite_id = ?').run(inviteId);
+      if (del.changes !== 1) {
+        throw Object.assign(new Error('invite_not_found'), { status: 404, code: 'invite_not_found' });
+      }
+      return { inviteId, deleted: true };
     });
     return result;
   }

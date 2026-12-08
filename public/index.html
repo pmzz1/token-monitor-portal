@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NOSLEEP // TOKEN MONITOR</title>
+  <title>TOKEN RANK</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -31,7 +31,7 @@
           </g>
         </svg>
         <div class="brand-text">
-          <h1 class="brand-title">NOSLEEP TOKEN</h1>
+          <h1 class="brand-title">TOKEN RANK</h1>
           <div class="live-status" id="liveStatus">
             <span class="status-dot is-connecting" id="liveDot" aria-hidden="true"></span>
             <span id="liveLabel">连接实时数据中</span>
@@ -55,10 +55,11 @@
       <div class="overview-head">
         <div class="period-tabs" role="tablist" aria-label="统计周期">
           <button type="button" class="period-tab is-active" role="tab" aria-selected="true" data-period="today">今日</button>
+          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="week">本周</button>
           <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="month">本月</button>
           <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="allTime">累计</button>
         </div>
-        <p class="calendar-note" id="calendarNote">参考北京时间日历，按各设备上报日/月窗口汇总</p>
+        <p class="calendar-note" id="calendarNote">参考北京时间日历，按日 / 周 / 月汇总</p>
       </div>
 
       <div class="kpi-grid">
@@ -109,22 +110,22 @@
 
       <form id="registerForm" class="stack-form">
         <label class="field-group">
-          <span class="field-label">显示名字（2-20 字符）</span>
-          <input type="text" class="text-input" id="regNickname" required minlength="2" maxlength="20" autocomplete="off" placeholder="例如：波奇酱">
+          <span class="field-label">显示名字</span>
+          <input type="text" class="text-input" id="regNickname" required minlength="2" maxlength="20" autocomplete="off">
         </label>
 
         <label class="field-group">
           <span class="field-label">邀请码</span>
-          <input type="text" class="text-input" id="regInviteCode" required autocomplete="off" placeholder="输入管理员提供的邀请码">
+          <input type="text" class="text-input" id="regInviteCode" required autocomplete="off">
         </label>
 
         <label class="check-row">
           <input type="checkbox" id="regFullSync">
-          <span>开启多设备完整同步（不勾选则仅采集所用模型与用量）</span>
+          <span>开启多设备完整同步</span>
         </label>
 
         <div class="notice-box" id="regNoticeBox">
-          领取后默认直接上公开榜，访客可见：显示名字、头像（若上传）、在线状态、使用的模型名、估算费用、Token 总量与日期趋势。默认极简模式不采集对话标题/内容、项目名、邮箱或余额，随时可在「我的设置」隐藏。
+          默认仅同步模型与用量并公开上榜，可随时在「我的设置」隐藏。
         </div>
 
         <p class="error-banner is-hidden" id="regError" role="alert"></p>
@@ -261,10 +262,29 @@
         </div>
 
         <div id="adminTabInvites" class="stack-form">
-          <form id="createInviteForm" class="inline-form">
-            <input type="text" class="text-input" id="invNoteInput" placeholder="备注（如：给小明）" maxlength="80">
-            <input type="number" class="text-input input-narrow" id="invMaxUsesInput" value="1" min="0" max="1000" aria-label="可用次数">
-            <button type="submit" class="btn btn-pink">生成邀请码</button>
+          <form id="createInviteForm" class="stack-form">
+            <div class="inline-form">
+              <label class="field-group flex-grow">
+                <span class="field-label">自定义邀请码（留空随机生成）</span>
+                <input type="text" class="text-input" id="invCustomCodeInput" minlength="4" maxlength="64" autocomplete="off">
+              </label>
+              <label class="field-group flex-grow">
+                <span class="field-label">备注（可选）</span>
+                <input type="text" class="text-input" id="invNoteInput" maxlength="80" autocomplete="off">
+              </label>
+              <label class="field-group">
+                <span class="field-label">可用次数</span>
+                <input type="number" class="text-input input-narrow" id="invMaxUsesInput" value="1" min="1" max="10000" aria-label="可用次数">
+              </label>
+            </div>
+            <div class="inline-form">
+              <label class="check-row flex-grow">
+                <input type="checkbox" id="invUnlimitedCheck">
+                <span>设为公共邀请码（不限使用次数，所有朋友共用）</span>
+              </label>
+              <button type="submit" class="btn btn-pink">创建邀请码</button>
+            </div>
+            <p class="error-banner is-hidden" id="invCreateError" role="alert"></p>
           </form>
           <div class="key-box is-hidden" id="newInviteBox">
             <code class="key-text" id="newInviteText"></code>
