@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>TOKEN RANK</title>
-  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/style.css?v=1.3">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -17,7 +17,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
-        <svg class="twin-cubes" viewBox="0 0 88 76" width="44" height="38" aria-hidden="true">
+        <svg class="twin-cubes" viewBox="0 0 88 76" width="55" height="48" aria-hidden="true">
           <path d="M36 36 C 46 20, 62 24, 54 42" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
           <g>
             <polygon points="28,6 50,16 28,27 6,16" fill="#FF8AC0" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
@@ -152,7 +152,7 @@
         <div class="stack-form">
           <p class="field-label">顺手设置头像（可选，自动裁切为 160x160 方形）</p>
           <div class="avatar-picker-row">
-            <img id="regAvatarPreview" class="avatar-preview is-hidden" alt="头像预览" width="64" height="64">
+            <img id="regAvatarPreview" class="avatar-preview is-hidden" alt="头像预览" width="80" height="80">
             <input type="file" id="regAvatarInput" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif">
             <button type="button" class="btn btn-outline" id="regUploadAvatarBtn" disabled>上传头像</button>
           </div>
@@ -213,7 +213,7 @@
         <div class="stack-form">
           <p class="field-label">自定义头像（清除全部 EXIF 元数据，自动裁切 160x160）</p>
           <div class="avatar-picker-row">
-            <img id="meAvatarPreview" class="avatar-preview is-hidden" alt="当前头像" width="64" height="64">
+            <img id="meAvatarPreview" class="avatar-preview is-hidden" alt="当前头像" width="80" height="80">
             <input type="file" id="meAvatarInput" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif">
             <button type="button" class="btn btn-yellow" id="meUploadAvatarBtn" disabled>上传头像</button>
             <button type="button" class="btn btn-outline" id="meDeleteAvatarBtn">恢复默认</button>
@@ -333,6 +333,6 @@
     </div>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=1.3"></script>
 </body>
 </html>
