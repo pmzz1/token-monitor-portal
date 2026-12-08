@@ -40,6 +40,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/' || pathname === '/index.html') return 'spa_root';
   if (pathname === '/style.css') return 'static_css';
   if (pathname === '/app.js') return 'static_js';
+  if (pathname === '/favicon.svg' || pathname === '/favicon.png' || pathname === '/favicon.ico') return 'static_icon';
   if (pathname === '/api/health') return 'api_health';
   if (pathname === '/api/ingest') return 'api_ingest';
   if (pathname === '/api/ingest/delta') return 'api_ingest_delta';
@@ -961,6 +962,18 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
         }
         if (pathname === '/app.js') {
           serveStaticAsset(res, 'app.js', 'application/javascript; charset=utf-8');
+          return;
+        }
+        if (pathname === '/favicon.svg') {
+          serveStaticAsset(res, 'favicon.svg', 'image/svg+xml; charset=utf-8');
+          return;
+        }
+        if (pathname === '/favicon.png') {
+          serveStaticAsset(res, 'favicon.png', 'image/png');
+          return;
+        }
+        if (pathname === '/favicon.ico') {
+          serveStaticAsset(res, 'favicon.ico', 'image/x-icon');
           return;
         }
       }

@@ -1227,6 +1227,16 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     assert.ok(rootRes.headers['content-security-policy'].includes("style-src 'self'"));
     assert.ok(rootRes.headers['content-security-policy'].includes("font-src 'self'"));
     assert.ok(rootRes.headers['content-security-policy'].includes("img-src 'self' blob:"));
+
+    const favSvg = await httpReq({ port: h.port, path: '/favicon.svg' });
+    const favPng = await httpReq({ port: h.port, path: '/favicon.png' });
+    const favIco = await httpReq({ port: h.port, path: '/favicon.ico' });
+    assert.equal(favSvg.status, 200);
+    assert.ok(favSvg.headers['content-type'].includes('image/svg+xml'));
+    assert.equal(favPng.status, 200);
+    assert.ok(favPng.headers['content-type'].includes('image/png'));
+    assert.equal(favIco.status, 200);
+    assert.ok(favIco.headers['content-type'].includes('image/x-icon'));
   } finally {
     await h.teardown();
   }
