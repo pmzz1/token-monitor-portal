@@ -5,6 +5,7 @@ const http = require('node:http');
 const { URL } = require('node:url');
 const { sha256Hex } = require('./db');
 const { WireNumberError } = require('./wireNumbers');
+const { currentHubBuild } = require('../vendored/src/shared/hubBuildIdentity');
 
 const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // Exact 2 MiB
 const KNOWN_SHARED_SYNC_KINDS = new Set(['modelAliases', 'customPricing', 'limitAccountPresentation']);
@@ -380,6 +381,8 @@ class HubGateway {
         ok: true,
         role: 'hub',
         runtime: 'node-hub',
+        version: 1,
+        hubBuild: currentHubBuild('node-hub'),
         secretRequired: true,
         now: new Date().toISOString()
       });
@@ -464,6 +467,8 @@ class HubGateway {
         ok: true,
         role: 'hub',
         runtime: 'node-hub',
+        version: 1,
+        hubBuild: currentHubBuild('node-hub'),
         mode: 'minimal',
         deviceCount: this.minimalStore.getDeviceCount(user.userId),
         secretRequired: true,

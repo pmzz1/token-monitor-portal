@@ -231,10 +231,14 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     const admin = await h.adminLogin();
     const inv = await h.createInvite(admin, { maxUses: 5 });
 
-    // Synthetic unauthenticated /api/health (no deviceCount!)
+    // Synthetic unauthenticated /api/health (includes hubBuild, NO deviceCount!)
     const healthAnon = await httpReq({ port: h.port, path: '/api/health' });
     assert.equal(healthAnon.status, 200);
     assert.equal(healthAnon.json.ok, true);
+    assert.equal(healthAnon.json.version, 1);
+    assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 156);
+    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 20);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
     // Public /portal/api/ready -> 404; internal loopback -> 200
@@ -277,6 +281,13 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(regRes.json.syncMode, 'minimal');
     const userKey = regRes.json.key;
     const userId = regRes.json.userId;
+
+    const healthMin = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${userKey}` } });
+    assert.equal(healthMin.status, 200);
+    assert.equal(healthMin.json.version, 1);
+    assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 156);
+    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 20);
 
     const gzipReq = await httpReq({
       port: h.port,
