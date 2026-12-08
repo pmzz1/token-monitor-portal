@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NOSLEEP // TOKEN MONITOR</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="kessoku-top-bars" aria-hidden="true">
+    <span class="k-seg k-pink"></span>
+    <span class="k-seg k-yellow"></span>
+    <span class="k-seg k-blue"></span>
+    <span class="k-seg k-red"></span>
+  </div>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <svg class="twin-cubes" viewBox="0 0 88 76" width="44" height="38" aria-hidden="true">
+          <path d="M36 36 C 46 20, 62 24, 54 42" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+          <g>
+            <polygon points="28,6 50,16 28,27 6,16" fill="#FF8AC0" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+            <polygon points="6,16 28,27 28,51 6,40" fill="#FF4D9D" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+            <polygon points="28,27 50,16 50,40 28,51" fill="#E0247A" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+          </g>
+          <g>
+            <polygon points="58,25 80,35 58,46 36,35" fill="#7CEBFF" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+            <polygon points="36,35 58,46 58,70 36,59" fill="#00D2FF" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+            <polygon points="58,46 80,35 80,59 58,70" fill="#009FCC" stroke="#111115" stroke-width="3.5" stroke-linejoin="round"/>
+          </g>
+        </svg>
+        <div class="brand-text">
+          <h1 class="brand-title">NOSLEEP TOKEN</h1>
+          <div class="live-status" id="liveStatus">
+            <span class="status-dot is-connecting" id="liveDot" aria-hidden="true"></span>
+            <span id="liveLabel">连接实时数据中</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="topbar-actions" aria-label="主要操作">
+        <a class="btn btn-ghost is-hidden" id="homeSiteLink" href="/">主站</a>
+        <button type="button" class="btn btn-pink" id="openRegisterBtn">申请密钥</button>
+        <button type="button" class="btn btn-yellow" id="openMeBtn">我的设置</button>
+        <button type="button" class="btn btn-outline" id="openAdminBtn">管理</button>
+        <button type="button" class="btn btn-outline" id="themeToggleBtn" aria-label="切换暗色模式">暗色</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Section 1: Period Switcher & 3 Clean KPI Cards -->
+    <section class="overview-section" aria-label="全站用量总览">
+      <div class="overview-head">
+        <div class="period-tabs" role="tablist" aria-label="统计周期">
+          <button type="button" class="period-tab is-active" role="tab" aria-selected="true" data-period="today">今日</button>
+          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="month">本月</button>
+          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="allTime">累计</button>
+        </div>
+        <p class="calendar-note" id="calendarNote">参考北京时间日历，按各设备上报日/月窗口汇总</p>
+      </div>
+
+      <div class="kpi-grid">
+        <article class="zine-card kpi-card kpi-pink">
+          <p class="kpi-label">总 Token（客户端上报）</p>
+          <p class="kpi-value" id="kpiTotalTokens">--</p>
+        </article>
+        <article class="zine-card kpi-card kpi-yellow">
+          <p class="kpi-label">估算费用（USD）</p>
+          <p class="kpi-value" id="kpiTotalCost">--</p>
+        </article>
+        <article class="zine-card kpi-card kpi-blue">
+          <p class="kpi-label">在线 / 上榜成员</p>
+          <p class="kpi-value" id="kpiMembers">--</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Section 2: Member Leaderboard -->
+    <section class="board-section" aria-label="成员用量排行榜">
+      <div class="section-head">
+        <h2 class="section-title">用量排行榜</h2>
+        <p class="section-meta" id="snapshotMeta">等待数据</p>
+      </div>
+      <div class="leaderboard-list" id="leaderboardList">
+        <div class="zine-card empty-box">正在加载排行榜数据...</div>
+      </div>
+    </section>
+
+    <!-- Section 3: Site-wide Model Distribution -->
+    <section class="models-section" aria-label="全站模型用量占比">
+      <div class="section-head">
+        <h2 class="section-title">全站模型用量占比</h2>
+      </div>
+      <div class="zine-card models-card" id="siteModelsCard">
+        <p class="muted-text">暂无模型统计数据</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modal 1: Register / Get Key (ONLY 2 required fields) -->
+  <div class="modal-backdrop is-hidden" id="registerModal" role="dialog" aria-modal="true" aria-labelledby="registerModalTitle">
+    <div class="zine-card modal-box">
+      <div class="modal-head">
+        <h2 class="modal-title" id="registerModalTitle">申请专属密钥</h2>
+        <button type="button" class="btn btn-outline btn-close" data-close="registerModal">关闭</button>
+      </div>
+
+      <form id="registerForm" class="stack-form">
+        <label class="field-group">
+          <span class="field-label">显示名字（2-20 字符）</span>
+          <input type="text" class="text-input" id="regNickname" required minlength="2" maxlength="20" autocomplete="off" placeholder="例如：波奇酱">
+        </label>
+
+        <label class="field-group">
+          <span class="field-label">邀请码</span>
+          <input type="text" class="text-input" id="regInviteCode" required autocomplete="off" placeholder="输入管理员提供的邀请码">
+        </label>
+
+        <label class="check-row">
+          <input type="checkbox" id="regFullSync">
+          <span>开启多设备完整同步（不勾选则仅采集所用模型与用量）</span>
+        </label>
+
+        <div class="notice-box" id="regNoticeBox">
+          领取后默认直接上公开榜，访客可见：显示名字、头像（若上传）、在线状态、使用的模型名、估算费用、Token 总量与日期趋势。默认极简模式不采集对话标题/内容、项目名、邮箱或余额，随时可在「我的设置」隐藏。
+        </div>
+
+        <p class="error-banner is-hidden" id="regError" role="alert"></p>
+        <button type="submit" class="btn btn-pink btn-block" id="regSubmitBtn">领取密钥</button>
+      </form>
+
+      <div id="registerSuccess" class="stack-form is-hidden">
+        <div class="success-banner">密钥已生成，请立即复制保存（页面关闭后不再明文显示）：</div>
+        <div class="key-box">
+          <code class="key-text" id="issuedKeyText"></code>
+          <button type="button" class="btn btn-yellow" id="copyIssuedKeyBtn">复制密钥</button>
+        </div>
+
+        <div class="setup-guide">
+          <p class="guide-title">Token Monitor 桌面端接入步骤：</p>
+          <ol class="guide-list">
+            <li>打开 Token Monitor 设置中的 Hub 同步</li>
+            <li>服务器地址填：<span id="guideServerOrigin">当前站点地址</span></li>
+            <li>密钥粘贴上方专属密钥并保存即可</li>
+          </ol>
+        </div>
+
+        <div class="divider"></div>
+        <div class="stack-form">
+          <p class="field-label">顺手设置头像（可选，自动裁切为 160x160 方形）</p>
+          <div class="avatar-picker-row">
+            <img id="regAvatarPreview" class="avatar-preview is-hidden" alt="头像预览" width="64" height="64">
+            <input type="file" id="regAvatarInput" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif">
+            <button type="button" class="btn btn-outline" id="regUploadAvatarBtn" disabled>上传头像</button>
+          </div>
+          <p class="status-msg is-hidden" id="regAvatarStatus"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 2: My Settings -->
+  <div class="modal-backdrop is-hidden" id="meModal" role="dialog" aria-modal="true" aria-labelledby="meModalTitle">
+    <div class="zine-card modal-box">
+      <div class="modal-head">
+        <h2 class="modal-title" id="meModalTitle">我的设置</h2>
+        <button type="button" class="btn btn-outline btn-close" data-close="meModal">关闭</button>
+      </div>
+
+      <form id="meAuthForm" class="stack-form">
+        <label class="field-group">
+          <span class="field-label">输入你的专属密钥（仅存于当前页面内存）</span>
+          <input type="password" class="text-input" id="meKeyInput" required autocomplete="off" placeholder="tm_u_...">
+        </label>
+        <p class="error-banner is-hidden" id="meAuthError" role="alert"></p>
+        <button type="submit" class="btn btn-yellow btn-block">验证并载入设置</button>
+      </form>
+
+      <div id="mePanel" class="stack-form is-hidden">
+        <form id="meProfileForm" class="stack-form">
+          <label class="field-group">
+            <span class="field-label">显示名字</span>
+            <input type="text" class="text-input" id="meNicknameInput" required minlength="2" maxlength="20">
+          </label>
+
+          <div class="field-group">
+            <span class="field-label">默认头像底色</span>
+            <div class="color-palette" id="meColorPalette"></div>
+          </div>
+
+          <label class="check-row">
+            <input type="checkbox" id="meShowCheck">
+            <span>公开展示在排行榜上（取消勾选即刻隐藏，仅控制后续发布）</span>
+          </label>
+
+          <label class="check-row">
+            <input type="checkbox" id="meFullSyncCheck">
+            <span>开启多设备完整同步（允许云端同步额度/项目/设置）</span>
+          </label>
+          <div class="notice-box is-hidden" id="meUpgradeWarning">
+            注意：从极简模式切换至多设备完整同步将清空旧极简缓存，各设备下次连网时将自动从本地完整重传；7 天滚动备份过期前可能保留历史副本。
+          </div>
+
+          <p class="error-banner is-hidden" id="meSaveError" role="alert"></p>
+          <p class="status-msg is-hidden" id="meSaveOk"></p>
+          <button type="submit" class="btn btn-pink btn-block">保存设置</button>
+        </form>
+
+        <div class="divider"></div>
+        <div class="stack-form">
+          <p class="field-label">自定义头像（清除全部 EXIF 元数据，自动裁切 160x160）</p>
+          <div class="avatar-picker-row">
+            <img id="meAvatarPreview" class="avatar-preview is-hidden" alt="当前头像" width="64" height="64">
+            <input type="file" id="meAvatarInput" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif">
+            <button type="button" class="btn btn-yellow" id="meUploadAvatarBtn" disabled>上传头像</button>
+            <button type="button" class="btn btn-outline" id="meDeleteAvatarBtn">恢复默认</button>
+          </div>
+          <p class="status-msg is-hidden" id="meAvatarMsg"></p>
+        </div>
+
+        <div class="divider"></div>
+        <div class="stack-form">
+          <button type="button" class="btn btn-red" id="meRotateKeyBtn">轮换新密钥（旧密钥立刻失效）</button>
+          <div class="key-box is-hidden" id="meRotatedKeyBox">
+            <code class="key-text" id="meRotatedKeyText"></code>
+            <button type="button" class="btn btn-yellow" id="meCopyRotatedKeyBtn">复制新密钥</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal 3: Admin Console -->
+  <div class="modal-backdrop is-hidden" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
+    <div class="zine-card modal-box modal-wide">
+      <div class="modal-head">
+        <h2 class="modal-title" id="adminModalTitle">管理员后台</h2>
+        <div class="modal-head-actions">
+          <button type="button" class="btn btn-outline is-hidden" id="adminLogoutBtn">退出登录</button>
+          <button type="button" class="btn btn-outline btn-close" data-close="adminModal">关闭</button>
+        </div>
+      </div>
+
+      <form id="adminLoginForm" class="stack-form">
+        <label class="field-group">
+          <span class="field-label">管理员密码</span>
+          <input type="password" class="text-input" id="adminPasswordInput" required autocomplete="current-password">
+        </label>
+        <p class="error-banner is-hidden" id="adminLoginError" role="alert"></p>
+        <button type="submit" class="btn btn-pink btn-block">登录管理后台</button>
+      </form>
+
+      <div id="adminPanel" class="stack-form is-hidden">
+        <div class="admin-tabs">
+          <button type="button" class="period-tab is-active" data-admin-tab="invites">邀请码</button>
+          <button type="button" class="period-tab" data-admin-tab="users">成员管理</button>
+          <button type="button" class="period-tab" data-admin-tab="owner">站长档案</button>
+          <button type="button" class="period-tab" data-admin-tab="metrics">运行指标</button>
+        </div>
+
+        <div id="adminTabInvites" class="stack-form">
+          <form id="createInviteForm" class="inline-form">
+            <input type="text" class="text-input" id="invNoteInput" placeholder="备注（如：给小明）" maxlength="80">
+            <input type="number" class="text-input input-narrow" id="invMaxUsesInput" value="1" min="0" max="1000" aria-label="可用次数">
+            <button type="submit" class="btn btn-pink">生成邀请码</button>
+          </form>
+          <div class="key-box is-hidden" id="newInviteBox">
+            <code class="key-text" id="newInviteText"></code>
+            <button type="button" class="btn btn-yellow" id="copyNewInviteBtn">复制</button>
+          </div>
+          <div id="invitesList" class="admin-list"></div>
+        </div>
+
+        <div id="adminTabUsers" class="stack-form is-hidden">
+          <div id="adminUsersList" class="admin-list"></div>
+        </div>
+
+        <div id="adminTabOwner" class="stack-form is-hidden">
+          <form id="adminOwnerForm" class="stack-form">
+            <label class="field-group">
+              <span class="field-label">站长展示昵称</span>
+              <input type="text" class="text-input" id="ownerNicknameInput" required minlength="2" maxlength="20">
+            </label>
+            <div class="field-group">
+              <span class="field-label">站长默认底色</span>
+              <div class="color-palette" id="ownerColorPalette"></div>
+            </div>
+            <label class="check-row">
+              <input type="checkbox" id="ownerShowCheck">
+              <span>在公开排行榜展示站长数据</span>
+            </label>
+            <p class="status-msg is-hidden" id="ownerSaveMsg"></p>
+            <button type="submit" class="btn btn-pink">保存站长设置</button>
+          </form>
+          <div class="divider"></div>
+          <div class="stack-form">
+            <p class="field-label">站长头像（160x160 PNG）</p>
+            <div class="avatar-picker-row">
+              <input type="file" id="ownerAvatarInput" class="file-input" accept="image/png,image/jpeg,image/webp,image/gif">
+              <button type="button" class="btn btn-yellow" id="ownerUploadAvatarBtn" disabled>上传站长头像</button>
+              <button type="button" class="btn btn-outline" id="ownerDeleteAvatarBtn">清除头像</button>
+            </div>
+            <p class="status-msg is-hidden" id="ownerAvatarMsg"></p>
+          </div>
+        </div>
+
+        <div id="adminTabMetrics" class="stack-form is-hidden">
+          <div id="adminMetricsBox" class="metrics-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

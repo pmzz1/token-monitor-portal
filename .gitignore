@@ -1,0 +1,17 @@
+node_modules/
+portal-data/
+secrets/
+backups/
+antigravity_process/
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.pem
+*.key
+*.log
+*.tar.gz
+.DS_Store
+Thumbs.db

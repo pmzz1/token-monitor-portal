@@ -1,0 +1,22 @@
+{
+  "name": "token-monitor-portal",
+  "version": "1.0.0",
+  "private": false,
+  "license": "MIT",
+  "type": "commonjs",
+  "description": "Token Monitor multi-tenant key gateway, minimal privacy store, and Kessoku Band usage leaderboard portal",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pmzz1/token-monitor-portal.git"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/portal.test.js"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "dependencies": {
+    "dotenv": "17.4.2"
+  }
+}

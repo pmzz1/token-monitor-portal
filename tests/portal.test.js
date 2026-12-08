@@ -1,0 +1,1144 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const zlib = require('node:zlib');
+
+const { createHub } = require('../vendored/src/hub/server');
+const { createPortalServer } = require('../src/server');
+const { acquireInstanceLock } = require('../src/instanceLock');
+const { reconcileRestoredData } = require('../src/backupCoordinator');
+const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
+const { parseWireTokenBigInt, parseWireUsdToMicroBigInt, formatMicroUsdExact } = require('../src/wireNumbers');
+const { getShanghaiCalendarKeys } = require('../src/sanitizer');
+
+const ORIGIN = 'https://token.example.com';
+const OWNER_SECRET = 'test-owner-secret-super-strong-001';
+const ADMIN_PASSWORD = 'test-admin-password-independent-999';
+
+function makeTempDir(prefix = 'tm-portal-test-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+}
+
+function httpReq({ port, host = '127.0.0.1', method = 'GET', path: reqPath = '/', headers = {}, body = null }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ hostname: host, port, method, path: reqPath, headers }, (res) => {
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => {
+        const rawBuf = Buffer.concat(chunks);
+        let json = null;
+        try { json = JSON.parse(rawBuf.toString('utf8')); } catch (_) {}
+        resolve({ status: res.statusCode, headers: res.headers, rawBuf, text: rawBuf.toString('utf8'), json });
+      });
+    });
+    req.on('error', reject);
+    if (body !== null) req.write(body);
+    req.end();
+  });
+}
+
+// Helper to build synthetic valid PNG buffers with selectable colorType, filterType, tRNS, and ancillary chunks
+function buildSyntheticPng({ width = 4, height = 4, colorType = 6, filterType = 0, rgbaPixels = null, plte = null, trns = null, extraChunks = [], trailingCompressed = null, trailingFileBytes = null }) {
+  const bpp = colorType === 6 ? 4 : (colorType === 2 ? 3 : 1);
+  const stride = width * bpp;
+  const rawPixels = Buffer.alloc(height * stride);
+  if (rgbaPixels && colorType === 6) {
+    rgbaPixels.copy(rawPixels);
+  } else if (colorType === 2) {
+    for (let i = 0; i < width * height; i += 1) {
+      rawPixels[i * 3] = (i * 37) & 0xff;
+      rawPixels[i * 3 + 1] = (i * 73) & 0xff;
+      rawPixels[i * 3 + 2] = (i * 19) & 0xff;
+    }
+  } else if (colorType === 3) {
+    for (let i = 0; i < width * height; i += 1) {
+      rawPixels[i] = i % ((plte ? plte.length / 3 : 2));
+    }
+  } else {
+    for (let i = 0; i < width * height; i += 1) {
+      rawPixels[i * 4] = (i * 23) & 0xff;
+      rawPixels[i * 4 + 1] = (i * 59) & 0xff;
+      rawPixels[i * 4 + 2] = (i * 97) & 0xff;
+      rawPixels[i * 4 + 3] = 255;
+    }
+  }
+
+  function paeth(a, b, c) {
+    const p = a + b - c;
+    const pa = Math.abs(p - a);
+    const pb = Math.abs(p - b);
+    const pc = Math.abs(p - c);
+    if (pa <= pb && pa <= pc) return a;
+    if (pb <= pc) return b;
+    return c;
+  }
+
+  const filtered = Buffer.alloc(height * (1 + stride));
+  for (let y = 0; y < height; y += 1) {
+    filtered[y * (1 + stride)] = filterType;
+    for (let x = 0; x < stride; x += 1) {
+      const cur = rawPixels[y * stride + x];
+      const a = x >= bpp ? rawPixels[y * stride + x - bpp] : 0;
+      const b = y > 0 ? rawPixels[(y - 1) * stride + x] : 0;
+      const c = (x >= bpp && y > 0) ? rawPixels[(y - 1) * stride + x - bpp] : 0;
+      let val = cur;
+      if (filterType === 1) val = (cur - a) & 0xff;
+      else if (filterType === 2) val = (cur - b) & 0xff;
+      else if (filterType === 3) val = (cur - ((a + b) >>> 1)) & 0xff;
+      else if (filterType === 4) val = (cur - paeth(a, b, c)) & 0xff;
+      filtered[y * (1 + stride) + 1 + x] = val;
+    }
+  }
+
+  let idatData = zlib.deflateSync(filtered);
+  if (trailingCompressed) {
+    idatData = Buffer.concat([idatData, trailingCompressed]);
+  }
+
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = colorType;
+  ihdr[10] = 0;
+  ihdr[11] = 0;
+  ihdr[12] = 0;
+
+  const chunks = [PNG_SIG, makeChunk('IHDR', ihdr)];
+  if (plte) chunks.push(makeChunk('PLTE', plte));
+  if (trns) chunks.push(makeChunk('tRNS', trns));
+  for (const ec of extraChunks) chunks.push(ec);
+  chunks.push(makeChunk('IDAT', idatData));
+  chunks.push(makeChunk('IEND', Buffer.alloc(0)));
+  if (trailingFileBytes) chunks.push(trailingFileBytes);
+
+  return { buffer: Buffer.concat(chunks), expectedRawPixels: rawPixels };
+}
+
+async function setupHarness(opts = {}) {
+  const dir = makeTempDir();
+  const ownerDir = path.join(dir, 'owner-hub');
+  fs.mkdirSync(ownerDir, { recursive: true });
+  const ownerDataFile = path.join(ownerDir, 'devices.json');
+
+  const ownerHub = createHub({
+    port: 0,
+    host: '127.0.0.1',
+    secret: OWNER_SECRET,
+    persistIntervalMs: 0,
+    dataFile: ownerDataFile,
+    logger: { log: () => {}, warn: () => {}, error: () => {} }
+  });
+  await ownerHub.start();
+  const ownerPort = ownerHub.server.address().port;
+
+  const logs = [];
+  const portalDir = path.join(dir, 'portal-data');
+  let portal;
+  try {
+    portal = await createPortalServer({
+      ownerSecret: OWNER_SECRET,
+      adminPassword: ADMIN_PASSWORD,
+      dataDir: portalDir,
+      ownerHubUrl: `http://127.0.0.1:${ownerPort}`,
+      ownerDataFile,
+      host: '127.0.0.1',
+      port: 0,
+      internalHost: '127.0.0.1',
+      internalPort: 0,
+      publicOrigin: ORIGIN,
+      trustedIngressCidrs: ['127.0.0.1/32', '::1/128'],
+      cookieSecure: false,
+      bootstrapOwnerVisible: opts.bootstrapOwnerVisible ?? true,
+      ownerDefaultNickname: 'nosleep',
+      maxActiveFullHubs: opts.maxActiveFullHubs ?? 16,
+      persistIntervalMs: opts.persistIntervalMs ?? 200,
+      ownerPollIntervalMs: 60000,
+      ...opts.configOverrides
+    }, {
+      testHooks: opts.testHooks || null,
+      logger: (line) => logs.push(line)
+    });
+  } catch (err) {
+    await ownerHub.stop();
+    throw err;
+  }
+
+  const bound = await portal.start();
+
+  async function adminLogin() {
+    const res = await httpReq({
+      port: bound.port,
+      method: 'POST',
+      path: '/portal/api/admin/login',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ password: ADMIN_PASSWORD })
+    });
+    assert.equal(res.status, 200);
+    const cookie = res.headers['set-cookie'][0].split(';')[0];
+    return { cookie, csrf: res.json.csrfToken };
+  }
+
+  async function createInvite(admin, { maxUses = 1, note = 'test' } = {}) {
+    const res = await httpReq({
+      port: bound.port,
+      method: 'POST',
+      path: '/portal/api/admin/invites',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        cookie: admin.cookie,
+        'x-csrf-token': admin.csrf
+      },
+      body: JSON.stringify({ maxUses, note })
+    });
+    assert.equal(res.status, 201);
+    return res.json.invite;
+  }
+
+  async function teardown() {
+    await portal.stop();
+    await ownerHub.stop();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  return { dir, portalDir, ownerDataFile, ownerHub, ownerPort, portal, port: bound.port, internalPort: bound.internalPort, logs, adminLogin, createInvite, teardown };
+}
+
+// =========================================================================
+// SUITE 1: Wire-decimal BigInt precision, ingress/auth matrix, two-device privacy & closed logs
+// =========================================================================
+test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname zero-retention & closed logs', async () => {
+  // Unit assertions on exact wire-decimal parsing
+  assert.equal(parseWireUsdToMicroBigInt('999999999.00000049'), 999999999000000n);
+  assert.equal(parseWireUsdToMicroBigInt('999999999.0000005'), 999999999000001n);
+  assert.equal(parseWireUsdToMicroBigInt('0.012345'), 12345n);
+  assert.equal(parseWireUsdToMicroBigInt('1.23e-5'), 12n);
+  assert.equal(parseWireUsdToMicroBigInt('5e-7'), 1n);
+  assert.equal(parseWireUsdToMicroBigInt('4e-7'), 0n);
+  assert.throws(() => parseWireUsdToMicroBigInt('1e999999999'), { code: 'cost_overflow' });
+  assert.throws(() => parseWireTokenBigInt('999999999999999.01'), { code: 'non_integer_token' });
+  assert.throws(() => parseWireTokenBigInt('1e999999999'), { code: 'token_overflow' });
+  assert.equal(formatMicroUsdExact(9_999_999_999_999_999n), '9999999999.999999');
+
+  const h = await setupHarness();
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 5 });
+
+    // Synthetic unauthenticated /api/health (no deviceCount!)
+    const healthAnon = await httpReq({ port: h.port, path: '/api/health' });
+    assert.equal(healthAnon.status, 200);
+    assert.equal(healthAnon.json.ok, true);
+    assert.equal(healthAnon.json.deviceCount, undefined);
+
+    // Public /portal/api/ready -> 404; internal loopback -> 200
+    assert.equal((await httpReq({ port: h.port, path: '/portal/api/ready' })).status, 404);
+    assert.equal((await httpReq({ port: h.internalPort, path: '/portal/api/ready' })).status, 200);
+
+    // Query credentials forbidden (400)
+    assert.equal((await httpReq({ port: h.port, path: `/api/stats?secret=${OWNER_SECRET}` })).status, 400);
+
+    // Conflicting dual headers (400)
+    const conflict = await httpReq({
+      port: h.port,
+      path: '/api/stats',
+      headers: {
+        authorization: `Bearer ${OWNER_SECRET}`,
+        'x-token-monitor-secret': 'other-secret'
+      }
+    });
+    assert.equal(conflict.status, 400);
+
+    // Admin cookie cannot grant /api/* access
+    assert.equal((await httpReq({ port: h.port, path: '/api/stats', headers: { cookie: admin.cookie } })).status, 401);
+
+    // Unknown /api/* and /portal/api/* return JSON 404
+    const unkApi = await httpReq({ port: h.port, path: '/api/unknown/CANARY-HOST?deviceId=CANARY-HOST' });
+    assert.equal(unkApi.status, 404);
+    assert.equal(unkApi.json.error, 'not_found');
+    assert.equal((await httpReq({ port: h.port, path: '/portal/api/nope' })).status, 404);
+
+    // Non-identity Content-Encoding rejected with 415
+    const regRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Bocchi', inviteCode: inv.code })
+    });
+    assert.equal(regRes.status, 201);
+    assert.equal(regRes.json.showOnLeaderboard, true);
+    assert.equal(regRes.json.syncMode, 'minimal');
+    const userKey = regRes.json.key;
+    const userId = regRes.json.userId;
+
+    const gzipReq = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: {
+        authorization: `Bearer ${userKey}`,
+        'content-type': 'application/json',
+        'content-encoding': 'gzip'
+      },
+      body: zlib.gzipSync(Buffer.from('{}'))
+    });
+    assert.equal(gzipReq.status, 415);
+
+    // >2 MiB body rejected with 413
+    const over2m = Buffer.alloc(2 * 1024 * 1024 + 1, 0x20);
+    const res413 = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${userKey}`, 'content-type': 'application/json' },
+      body: over2m
+    });
+    assert.equal(res413.status, 413);
+
+    // Reject fractional wire token `999999999999999.01`
+    const fracTokRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${userKey}`, 'content-type': 'application/json' },
+      body: '{"deviceId":"CANARY-HOST-A","periods":{"today":{"totalTokens":999999999999999.01,"costUsd":0.012345}}}'
+    });
+    assert.equal(fracTokRes.status, 400);
+
+    // Send 10 devices with exact literal JSON numerals summing to 9,999,999,999,999,999 micro-USD & tokens!
+    // Update user maxDevices to 10 via admin first.
+    await httpReq({
+      port: h.port,
+      method: 'PATCH',
+      path: `/portal/api/admin/users/${userId}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ maxDevices: 10 })
+    });
+
+    const { todayKey, monthKey } = getShanghaiCalendarKeys();
+    for (let i = 0; i < 10; i += 1) {
+      const tokLiteral = i < 9 ? '1000000000000000' : '999999999999999';
+      const costLiteral = i < 9 ? '1000000000' : '999999999.999999';
+      const literalBody = `{"deviceId":"CANARY-HOST-${i}","hostname":"SECRET-PC-${i}","updatedAt":"${new Date().toISOString()}","periodWindows":{"today":{"key":"${todayKey}"},"month":{"key":"${monthKey}"}},"periods":{"today":{"totalTokens":${tokLiteral},"costUsd":${costLiteral},"models":{"claude-3.7-sonnet":${tokLiteral}},"modelCosts":{"claude-3.7-sonnet":${costLiteral}}},"month":{"totalTokens":${tokLiteral},"costUsd":${costLiteral}},"allTime":{"totalTokens":${tokLiteral},"costUsd":${costLiteral}}}}`;
+      const r = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/api/ingest',
+        headers: { authorization: `Bearer ${userKey}`, 'content-type': 'application/json', 'x-token-monitor-response': 'minimal' },
+        body: literalBody
+      });
+      assert.equal(r.status, 200);
+      // Synchronous caller ACK transiently echoes raw deviceId per syncPayload.js:469
+      assert.equal(r.json.deviceId, `CANARY-HOST-${i}`);
+      // No delta/fixedRanges capabilities advertised in minimal mode!
+      assert.equal(r.json.upload, undefined);
+      assert.equal(r.json.fixedRanges, undefined);
+      // Upstream CORS stripped, Cache-Control: no-store enforced
+      assert.equal(r.headers['access-control-allow-origin'], undefined);
+      assert.equal(r.headers['cache-control'], 'no-store');
+    }
+
+    // Verify 10-device exact BigInt sum in public leaderboard without Number rounding!
+    await h.portal.snapshotEngine.scheduleRebuild('test');
+    const lb = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lb.status, 200);
+    const bocchi = lb.json.members.find((m) => m.nickname === 'Bocchi');
+    assert.ok(bocchi);
+    assert.equal(bocchi.periods.today.totalTokens, '9999999999999999');
+    assert.equal(bocchi.periods.today.costMicroUsd, '9999999999999999');
+    assert.equal(bocchi.periods.today.costUsdExact, '9999999999.999999');
+
+    // Duplicate raw ID merges into same device slot (10th device update does NOT fail max_devices=10)
+    const dupBody = `{"deviceId":"CANARY-HOST-0","periodWindows":{"today":{"key":"${todayKey}"},"month":{"key":"${monthKey}"}},"periods":{"today":{"totalTokens":100,"costUsd":0.012345},"month":{"totalTokens":100,"costUsd":0.012345},"allTime":{"totalTokens":100,"costUsd":0.012345}}}`;
+    const dupRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${userKey}`, 'content-type': 'application/json' },
+      body: dupBody
+    });
+    assert.equal(dupRes.status, 200);
+
+    // Desktop GET /api/stats & /api/devices return empty remote view (0 devices -> zero double counting!)
+    const mStats = await httpReq({ port: h.port, path: '/api/stats', headers: { authorization: `Bearer ${userKey}` } });
+    assert.equal(mStats.status, 200);
+    assert.equal(mStats.json.deviceCount, 0);
+    assert.deepEqual(mStats.json.devices, []);
+
+    // Verify ZERO hostname canary in minimal.json on disk, public cache, leaderboard, and closed portal logs!
+    const minDisk = fs.readFileSync(path.join(h.portalDir, 'tenants', userId, 'minimal.json'), 'utf8');
+    assert.equal(minDisk.includes('CANARY-HOST'), false);
+    assert.equal(minDisk.includes('SECRET-PC'), false);
+    assert.equal(lb.text.includes('CANARY-HOST'), false);
+    assert.equal(h.logs.join('\n').includes('CANARY-HOST'), false);
+
+    // Delete device via raw ID -> works via HMAC, zero canary in logs
+    const delRes = await httpReq({
+      port: h.port,
+      method: 'DELETE',
+      path: '/api/devices/CANARY-HOST-0',
+      headers: { authorization: `Bearer ${userKey}` }
+    });
+    assert.equal(delRes.status, 200);
+    assert.equal(h.logs.join('\n').includes('CANARY-HOST'), false);
+
+    // Upstream gzip response preservation on Owner Hub + CORS stripped
+    const ownerGzip = await httpReq({
+      port: h.port,
+      path: '/api/stats',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'accept-encoding': 'gzip' }
+    });
+    assert.equal(ownerGzip.status, 200);
+    assert.equal(ownerGzip.headers['access-control-allow-origin'], undefined);
+    assert.equal(ownerGzip.headers['cache-control'], 'no-store');
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 2: Concurrent invite/nickname, minimal route matrix, accepted-ingest partial history & upgrade barrier
+// =========================================================================
+test('Suite 2: Invite race, minimal 403/409 contract, partial history without /compact, and upgrade write barrier', async () => {
+  const h = await setupHarness();
+  try {
+    const admin = await h.adminLogin();
+    const singleInv = await h.createInvite(admin, { maxUses: 1 });
+
+    // Concurrent single-use invite race -> strictly 1 winner
+    const [r1, r2] = await Promise.all([
+      httpReq({
+        port: h.port, method: 'POST', path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: 'Ryo', inviteCode: singleInv.code })
+      }),
+      httpReq({
+        port: h.port, method: 'POST', path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: 'Nijika', inviteCode: singleInv.code })
+      })
+    ]);
+    assert.equal([r1.status, r2.status].filter((s) => s === 201).length, 1);
+    const winner = r1.status === 201 ? r1.json : r2.json;
+
+    // Non-boolean rejection
+    const badBool = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Kita', inviteCode: singleInv.code, showOnLeaderboard: 'false' })
+    });
+    assert.equal(badBool.status, 400);
+
+    // Consent symmetry: admin CANNOT unilaterally enable full sync
+    const adminEnableFull = await httpReq({
+      port: h.port, method: 'PATCH', path: `/portal/api/admin/users/${winner.userId}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ enableFullSync: true })
+    });
+    assert.equal(adminEnableFull.status, 403);
+    assert.equal(adminEnableFull.json.error, 'member_consent_required');
+
+    // Minimal mode route matrix
+    const syncContent = await httpReq({ port: h.port, path: '/api/sync/content', headers: { authorization: `Bearer ${winner.key}` } });
+    assert.equal(syncContent.status, 200);
+    assert.equal(syncContent.json.sharedSettings, false);
+    assert.equal((await httpReq({ port: h.port, path: '/api/subscriptions', headers: { authorization: `Bearer ${winner.key}` } })).status, 403);
+    assert.equal((await httpReq({ port: h.port, path: '/api/sync/settings/customPricing', headers: { authorization: `Bearer ${winner.key}` } })).status, 403);
+    assert.equal((await httpReq({ port: h.port, method: 'POST', path: '/api/ingest/delta', headers: { authorization: `Bearer ${winner.key}` }, body: '{}' })).status, 409);
+    assert.equal((await httpReq({ port: h.port, method: 'POST', path: '/api/ingest/compact', headers: { authorization: `Bearer ${winner.key}` }, body: '{}' })).status, 409);
+
+    // Accepted ingest with dailyTotalsOmitted > 0 sets historyState='partial' WITHOUT any /compact arriving!
+    const { todayKey, monthKey } = getShanghaiCalendarKeys();
+    await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'ryo-pc',
+        periodWindows: { today: { key: todayKey }, month: { key: monthKey } },
+        periods: { today: { totalTokens: 500, costUsd: 0.05 }, month: { totalTokens: 500, costUsd: 0.05 }, allTime: { totalTokens: 500, costUsd: 0.05 } },
+        history: { daily: [{ date: '2026-12-07', totalTokens: 100, costUsd: 0.01 }], dailyTotalsOmitted: 0 }
+      })
+    });
+    await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'ryo-pc',
+        periodWindows: { today: { key: todayKey }, month: { key: monthKey } },
+        periods: { today: { totalTokens: 800, costUsd: 0.08 }, month: { totalTokens: 800, costUsd: 0.08 }, allTime: { totalTokens: 800, costUsd: 0.08 } },
+        history: { daily: [{ date: '2026-12-08', totalTokens: 300, costUsd: 0.03 }], dailyTotalsOmitted: 5, summary: { activeDaysComplete: false } }
+      })
+    });
+    const minRec = h.portal.minimalStore.readMinimalStoreStrict(winner.userId).store;
+    const devObj = Object.values(minRec.devices)[0];
+    assert.equal(devObj.historyState, 'partial');
+    assert.ok(devObj.daily['2026-12-07'], 'Prior daily bucket preserved on partial merge');
+    assert.ok(devObj.daily['2026-12-08']);
+
+    // Upgrade write barrier race: pause an admitted minimal write just before rename,
+    // initiate minimal -> full upgrade, release paused writer ONLY after observing upgrade_pending!
+    const userRow = h.portal.db.getUserById(winner.userId);
+    let releasePausedWriter;
+    let reachedBeforeRename;
+    const beforeRenamePromise = new Promise((r) => { reachedBeforeRename = r; });
+    const pauseGate = new Promise((r) => { releasePausedWriter = r; });
+
+    const pausedIngestPromise = h.portal.minimalStore.ingest(userRow, JSON.stringify({
+      deviceId: 'ryo-pc',
+      periodWindows: { today: { key: todayKey }, month: { key: monthKey } },
+      periods: { today: { totalTokens: 9999, costUsd: 1 }, month: { totalTokens: 9999, costUsd: 1 }, allTime: { totalTokens: 9999, costUsd: 1 } }
+    }), {
+      testHooks: {
+        onBeforeRename: async () => {
+          reachedBeforeRename();
+          await pauseGate;
+        }
+      }
+    });
+
+    await beforeRenamePromise;
+
+    // Commit upgrade_pending & run executeUpgradeCleanup (which waits for barrier!)
+    const beganUpgrade = await h.portal.db.beginUpgradeToFull(winner.userId, { consentNoticeVersion: 'v11-2026-12' });
+    assert.equal(h.portal.db.getUserById(winner.userId).syncMode, 'upgrade_pending');
+    const upgradeCleanupPromise = h.portal.minimalStore.executeUpgradeCleanup(beganUpgrade.user);
+
+    // Release the paused writer ONLY AFTER observing upgrade_pending committed!
+    releasePausedWriter();
+    await assert.rejects(pausedIngestPromise, { code: 'superseded_by_mode_change' });
+    const upgradedUser = await upgradeCleanupPromise;
+    assert.equal(upgradedUser.syncMode, 'full');
+    assert.equal(fs.existsSync(h.portal.minimalStore.minimalFilePath(winner.userId)), false, 'minimal.json must NOT resurrect');
+    assert.equal(h.portal.db.getTenantPublicCache(winner.userId), null, 'cache must NOT be repopulated by superseded minimal writer');
+
+    // Consent events audit check
+    const events = h.portal.db.listConsentEvents(winner.userId);
+    assert.ok(events.some((e) => e.event_type === 'register' && e.accepted_full_sync === 0));
+    assert.ok(events.some((e) => e.event_type === 'enable_full_sync' && e.accepted_full_sync === 1));
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 3: Minimal disk canary, limitsOnly heartbeat, custom alias -> Other, two-timezone rollover
+// =========================================================================
+test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> Other & month rollover', async () => {
+  let fakeNowMs = Date.parse('2026-12-31T15:59:00.000Z'); // 2026-12-31 23:59 Asia/Shanghai
+  const h = await setupHarness({ testHooks: { nowFn: () => fakeNowMs } });
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 2 });
+    const reg = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'Kita', inviteCode: inv.code })
+    });
+    const key = reg.json.key;
+    const uid = reg.json.userId;
+
+    // First-seen limitsOnly heartbeat creates NO zero-usage device
+    const hbFirst = await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'ghost-hb', limitsOnly: true, limits: { providers: [{ accountEmail: 'secret@example.com' }] } })
+    });
+    assert.equal(hbFirst.status, 200);
+    assert.equal(h.portal.minimalStore.getDeviceCount(uid), 0);
+
+    // Ingest with sensitive canary fields + custom model alias
+    const fullCanaryPayload = {
+      deviceId: 'kita-laptop-corp',
+      hostname: 'KITA-CORP-HOST',
+      osVersion: 'Windows 11 Enterprise',
+      updatedAt: '2026-12-31T15:58:00.000Z',
+      periodWindows: { today: { key: '2026-12-31' }, month: { key: '2026-12' } },
+      limits: { providers: [{ accountEmail: 'kita@secret.org', balanceUsd: 42.5 }] },
+      periods: {
+        today: {
+          totalTokens: 1000, costUsd: 0.1,
+          models: { 'claude-3.7-sonnet': 600, 'secret-client-project-alias': 400 },
+          modelCosts: { 'claude-3.7-sonnet': 0.06, 'secret-client-project-alias': 0.04 },
+          clients: { 'claude-code': 1000 },
+          projects: { '/home/kita/secret-repo': { label: 'secret-repo', tokens: 1000 } },
+          sessions: { s1: { title: 'My Private Chat Title', totalTokens: 1000 } }
+        },
+        month: { totalTokens: 2000, costUsd: 0.2, models: { 'claude-3.7-sonnet': 2000 } },
+        allTime: { totalTokens: 5000, costUsd: 0.5, models: { 'claude-3.7-sonnet': 5000 } }
+      }
+    };
+    assert.equal((await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify(fullCanaryPayload)
+    })).status, 200);
+
+    // Check disk minimal.json contains ZERO private canary fields
+    const diskText = fs.readFileSync(h.portal.minimalStore.minimalFilePath(uid), 'utf8');
+    for (const forbidden of ['kita-laptop-corp', 'KITA-CORP-HOST', 'Windows 11', 'kita@secret.org', 'secret-repo', 'My Private Chat Title', 'secret-client-project-alias', 'claude-code', 'limits', 'projects', 'sessions', 'clients']) {
+      assert.equal(diskText.includes(forbidden), false, `Forbidden token "${forbidden}" leaked into minimal.json`);
+    }
+    const minDev = Object.values(JSON.parse(diskText).devices)[0];
+    assert.equal(minDev.periods.today.models.Other, '400', 'Custom model alias folded into Other');
+
+    // Cross midnight into 2027-01-01 00:01 Asia/Shanghai, send limitsOnly heartbeat -> MUST NOT shift yesterday into today!
+    fakeNowMs = Date.parse('2026-12-31T16:01:00.000Z');
+    await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'kita-laptop-corp', limitsOnly: true, updatedAt: '2026-12-31T16:01:00.000Z' })
+    });
+    await h.portal.snapshotEngine.scheduleRebuild('rollover');
+    const lbAfter = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    const kitaRow = lbAfter.json.members.find((m) => m.nickname === 'Kita');
+    assert.equal(kitaRow.periods.today.totalTokens, '0', 'Yesterday todayKey expired after Shanghai midnight');
+    assert.equal(kitaRow.periods.month.totalTokens, '0', 'Previous monthKey expired on Jan 1');
+    assert.equal(kitaRow.periods.allTime.totalTokens, '5000', 'allTime preserved');
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 4: Two capacity fixtures, maximized folded Other, full invariant, post-unlink crash & unsynced-dir fault model
+// =========================================================================
+test('Suite 4: Capacity fixtures (<=435,340 B), maximized Other, full invariant & post-unlink downgrade recovery', async () => {
+  const h = await setupHarness();
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 2 });
+    const reg = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'CapacityUser', inviteCode: inv.code, enableFullSync: true })
+    });
+    const uid = reg.json.userId;
+    const user = h.portal.db.getUserById(uid);
+
+    // Fixture A & B: 10 devices with 60 models each (maximizing folded Other!) + 370 daily rows
+    const fullDoc = { version: 1, devices: {} };
+    for (let d = 0; d < 10; d += 1) {
+      const models = {};
+      const modelCosts = {};
+      for (let m = 0; m < 60; m += 1) {
+        const name = `claude-${String(m).padStart(2, '0')}-${'x'.repeat(50)}`;
+        models[name] = 1_000_000_000_000_000; // 1e15 each -> folded Other gets 29 * 1e15 = 2.9e16!
+        modelCosts[name] = 1_000_000_000;
+      }
+      const daily = [];
+      const baseDate = Date.UTC(2025, 11, 1);
+      for (let day = 0; day < 375; day += 1) {
+        const dt = new Date(baseDate + day * 86400000).toISOString().slice(0, 10);
+        daily.push({ date: dt, totalTokens: 1_000_000_000_000_000, costUsd: 1_000_000_000 });
+      }
+      fullDoc.devices[`full-dev-${d}`] = {
+        deviceId: `full-dev-${d}`,
+        hostname: `HOST-${d}`,
+        updatedAt: '2026-12-08T00:00:00.000Z',
+        periodWindows: { today: { key: '2026-12-08' }, month: { key: '2026-12' } },
+        periods: {
+          today: { totalTokens: 1_000_000_000_000_000, costUsd: 1_000_000_000, models, modelCosts },
+          month: { totalTokens: 1_000_000_000_000_000, costUsd: 1_000_000_000, models, modelCosts },
+          allTime: { totalTokens: 1_000_000_000_000_000, costUsd: 1_000_000_000, models, modelCosts }
+        },
+        history: { daily }
+      };
+    }
+
+    const converted = h.portal.minimalStore.convertFullObjectToMinimal(fullDoc, user.deviceSalt, 2, 10);
+    assert.ok(converted.byteLen <= 435_340, `Expected <= 435,340 B, got ${converted.byteLen}`);
+    assert.ok(converted.byteLen <= 1_048_576);
+    const firstConvDev = Object.values(converted.store.devices)[0];
+    assert.equal(Object.keys(firstConvDev.periods.today.models).length, 32, 'Top 31 + Other === 32');
+    assert.equal(firstConvDev.periods.today.models.Other, '29000000000000000', 'Exact folded Other BigInt');
+    assert.equal(Object.keys(firstConvDev.daily).length, 370);
+    assert.equal(firstConvDev.historyState, 'partial', '375 days truncated to 370 marked partial');
+
+    // Raise maxDevices to 10 so downgrade retains all 10 capacity-fixture devices
+    const bumpRes = await httpReq({
+      port: h.port, method: 'PATCH', path: `/portal/api/admin/users/${uid}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ maxDevices: 10 })
+    });
+    assert.equal(bumpRes.status, 200);
+
+    // Crash recovery test: crash right AFTER unlink(devices.json) & fsync(dir), BEFORE finishDowngradeToMinimal!
+    const tDir = h.portal.minimalStore.tenantDir(uid);
+    fs.mkdirSync(tDir, { recursive: true });
+    fs.writeFileSync(path.join(tDir, 'devices.json'), JSON.stringify(fullDoc));
+
+    const began = await h.portal.db.beginDowngradeToMinimal(uid, { actor: 'member' });
+    const trace = [];
+    await assert.rejects(
+      h.portal.minimalStore.executeDowngradeScrub(began.user, {
+        faultHooks: {
+          recordRename: () => trace.push('rename'),
+          recordUnlink: (p) => trace.push(`unlink:${path.basename(p)}`),
+          recordDirFsync: () => trace.push('fsyncDir'),
+          onAfterDirFsync: () => {
+            if (trace.includes('unlink:devices.json')) {
+              throw new Error('simulated_crash_after_unlink_before_db_commit');
+            }
+          }
+        }
+      }),
+      { message: 'simulated_crash_after_unlink_before_db_commit' }
+    );
+
+    // Assert fsyncDir ran AFTER unlink:devices.json!
+    const unlinkIdx = trace.indexOf('unlink:devices.json');
+    const lastFsyncIdx = trace.lastIndexOf('fsyncDir');
+    assert.ok(unlinkIdx !== -1 && lastFsyncIdx > unlinkIdx, 'fsync(tenantDir) MUST run after unlink(devices.json)');
+    assert.equal(fs.existsSync(path.join(tDir, 'devices.json')), false);
+    assert.equal(h.portal.db.getUserById(uid).syncMode, 'downgrade_pending');
+
+    // Simulate startup resume -> must REUSE same-generation minimal.json instead of wiping usage!
+    const resumed = await h.portal.minimalStore.resumePendingTransitionsOnStartup();
+    assert.equal(resumed.completed.length, 1);
+    assert.equal(h.portal.db.getUserById(uid).syncMode, 'minimal');
+    const survived = h.portal.minimalStore.readMinimalStoreStrict(uid).store;
+    assert.equal(Object.keys(survived.devices).length, 10, 'All 10 devices survived post-unlink crash resume!');
+
+    // Also verify upgrade_pending startup replay transitions cleanly to full mode!
+    const upBegan = await h.portal.db.beginUpgradeToFull(uid, 'v1');
+    assert.equal(upBegan.user.syncMode, 'upgrade_pending');
+    const resumedUp = await h.portal.minimalStore.resumePendingTransitionsOnStartup();
+    assert.equal(resumedUp.completed.length, 1);
+    assert.equal(h.portal.db.getUserById(uid).syncMode, 'full');
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 5: Backup ABA three-way check, single-flight 409, instance lock & restore reconciliation
+// =========================================================================
+test('Suite 5: Backup ABA detection, single-flight 409, instance lock & M1/C3 restore reconciliation', async () => {
+  const h = await setupHarness({ bootstrapOwnerVisible: false });
+  try {
+    // Second instance lock on same dataDir fails fast
+    assert.throws(() => acquireInstanceLock(h.portalDir), { code: 'EINSTANCE_LOCKED' });
+
+    // Pre-lock ABA test: Owner starts hidden (V0), flips hidden -> visible (captured by VACUUM?) -> hidden BEFORE lock!
+    // Even if Owner flips right after R0 before lock, monotonic policy_backup_rev advances twice -> R0 !== R1 -> discards & retries!
+    let abaAttemptCount = 0;
+    const backupRes = await h.portal.backupCoordinator.runBackup({
+      onAfterVacuumBeforeLock: async ({ attempt }) => {
+        abaAttemptCount += 1;
+        if (attempt === 1) {
+          // Owner hidden -> visible -> hidden ABA cycle!
+          await h.portal.db.updateOwnerSettings({ showOnLeaderboard: true });
+          await h.portal.db.updateOwnerSettings({ showOnLeaderboard: false });
+        }
+      }
+    });
+    assert.equal(backupRes.ok, true);
+    assert.equal(abaAttemptCount, 2, 'ABA detected on attempt 1, discarded, and succeeded on clean attempt 2');
+
+    // Concurrent backup -> 409 backup_in_progress
+    let releaseBackup;
+    let enteredLock;
+    const enteredPromise = new Promise((r) => { enteredLock = r; });
+    const holdGate = new Promise((r) => { releaseBackup = r; });
+
+    const b1 = h.portal.backupCoordinator.runBackup({
+      onAfterValidationBeforeRename: async () => {
+        enteredLock();
+        await holdGate;
+      }
+    });
+    await enteredPromise;
+    await assert.rejects(h.portal.backupCoordinator.runBackup(), { status: 409, code: 'backup_in_progress' });
+    releaseBackup();
+    const b1Res = await b1;
+    assert.equal(b1Res.ok, true);
+
+    // Restore reconciliation test (confirmed minimal preserved while stale devices.json removed; deleted dir removed)
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 5 });
+    const uMin = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'MinUser', inviteCode: inv.code })
+    })).json;
+    const uDel = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'DelUser', inviteCode: inv.code })
+    })).json;
+
+    // Seed valid minimal.json + stale devices.json for uMin, and dir for uDel
+    const { todayKey, monthKey } = getShanghaiCalendarKeys();
+    await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${uMin.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'min-dev',
+        periodWindows: { today: { key: todayKey }, month: { key: monthKey } },
+        periods: { today: { totalTokens: 777, costUsd: 0.77 }, month: { totalTokens: 777, costUsd: 0.77 }, allTime: { totalTokens: 777, costUsd: 0.77 } }
+      })
+    });
+    fs.writeFileSync(path.join(h.portalDir, 'tenants', uMin.userId, 'devices.json'), '{"stale":true}');
+    fs.mkdirSync(path.join(h.portalDir, 'tenants', uDel.userId), { recursive: true });
+    fs.writeFileSync(path.join(h.portalDir, 'tenants', uDel.userId, 'minimal.json'), '{"stale":true}');
+
+    await reconcileRestoredData({
+      dataDir: h.portalDir,
+      db: h.portal.db,
+      scrubFullToMinimalFn: (u, o) => h.portal.minimalStore.executeDowngradeScrub(u, o),
+      rebuildMinimalCacheFn: (u) => h.portal.minimalStore.rebuildCacheFromMinimalFile(u),
+      authoritativeLog: {
+        deletedUsers: [uDel.userId],
+        downgradedToMinimal: [uMin.userId],
+        ownerVisible: false
+      }
+    });
+
+    // uMin preserved exact minimal.json totals while stale devices.json was removed!
+    assert.equal(fs.existsSync(path.join(h.portalDir, 'tenants', uMin.userId, 'devices.json')), false);
+    assert.equal(fs.existsSync(path.join(h.portalDir, 'tenants', uMin.userId, 'minimal.json')), true);
+    const preserved = Object.values(h.portal.minimalStore.readMinimalStoreStrict(uMin.userId).store.devices)[0];
+    assert.equal(preserved.periods.today.totalTokens, '777');
+    // uDel entire directory removed!
+    assert.equal(fs.existsSync(path.join(h.portalDir, 'tenants', uDel.userId)), false);
+
+    // Fail-closed reconciliation when authoritativeLog is unavailable (null):
+    // Owner defaults hidden and any full user is conservatively scrubbed to minimal!
+    const uFull = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FullRestored', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+    await h.portal.db.updateOwnerSettings({ showOnLeaderboard: true });
+    fs.mkdirSync(path.join(h.portalDir, 'tenants', uFull.userId), { recursive: true });
+    fs.writeFileSync(path.join(h.portalDir, 'tenants', uFull.userId, 'devices.json'), JSON.stringify({
+      version: 1,
+      devices: {
+        d1: { deviceId: 'd1', hostname: 'SECRET-RESTORE-HOST', periods: { today: { totalTokens: 55, costUsd: 0.05 }, month: { totalTokens: 55, costUsd: 0.05 }, allTime: { totalTokens: 55, costUsd: 0.05 } } }
+      }
+    }));
+    await reconcileRestoredData({
+      dataDir: h.portalDir,
+      db: h.portal.db,
+      scrubFullToMinimalFn: (u, o) => h.portal.minimalStore.executeDowngradeScrub(u, o),
+      rebuildMinimalCacheFn: (u) => h.portal.minimalStore.rebuildCacheFromMinimalFile(u),
+      authoritativeLog: null
+    });
+    assert.equal(h.portal.db.getOwnerSettings().showOnLeaderboard, false, 'Fail-closed hides Owner');
+    assert.equal(h.portal.db.getUserById(uFull.userId).syncMode, 'minimal', 'Fail-closed downgrades full user to minimal');
+    assert.equal(fs.existsSync(path.join(h.portalDir, 'tenants', uFull.userId, 'devices.json')), false);
+    assert.equal(fs.existsSync(path.join(h.portalDir, 'tenants', uFull.userId, 'minimal.json')), true);
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 6: PNG canonical validator & re-encoder fixtures
+// =========================================================================
+test('Suite 6: PNG canonicalizer handles all 5 filters, RGB/RGBA/Indexed/tRNS, strips EXIF & rejects malformed inputs', async () => {
+  // All 5 PNG filters on RGBA with eXIf & tEXt metadata stripped
+  for (let f = 0; f <= 4; f += 1) {
+    const { buffer } = buildSyntheticPng({
+      width: 8, height: 8, colorType: 6, filterType: f,
+      extraChunks: [
+        makeChunk('eXIf', Buffer.from('FAKE_GPS_COORDS')),
+        makeChunk('tEXt', Buffer.from('Comment\0SECRET_TEXT'))
+      ]
+    });
+    const out = await canonicalizePng(buffer);
+    assert.equal(out.width, 8);
+    assert.equal(out.height, 8);
+    assert.equal(out.png.includes(Buffer.from('FAKE_GPS_COORDS')), false);
+    assert.equal(out.png.includes(Buffer.from('SECRET_TEXT')), false);
+  }
+
+  // RGB + 6-byte tRNS color key
+  const rgbTrns = buildSyntheticPng({ width: 4, height: 4, colorType: 2, filterType: 4, trns: Buffer.from([0, 0, 0, 0, 0, 0]) });
+  assert.equal((await canonicalizePng(rgbTrns.buffer)).width, 4);
+
+  // Indexed (PLTE + tRNS) with filter=4 (must unfilter BEFORE validating palette indices!)
+  const plte = Buffer.from([255, 0, 0, 0, 255, 0, 0, 0, 255]);
+  const idxPng = buildSyntheticPng({ width: 6, height: 6, colorType: 3, filterType: 4, plte, trns: Buffer.from([128, 255]) });
+  assert.equal((await canonicalizePng(idxPng.buffer)).width, 6);
+
+  // Reject tRNS on RGBA
+  const badRgbaTrns = buildSyntheticPng({ width: 4, height: 4, colorType: 6, trns: Buffer.from([0, 0]) });
+  await assert.rejects(canonicalizePng(badRgbaTrns.buffer), /png_trns_forbidden_for_rgba/);
+
+  // Reject trailing compressed bytes inside IDAT!
+  const trailingZlib = buildSyntheticPng({ width: 4, height: 4, colorType: 6, trailingCompressed: Buffer.from([0x01, 0x02, 0x03]) });
+  await assert.rejects(canonicalizePng(trailingZlib.buffer), /png_trailing_compressed_bytes|png_invalid_zlib/);
+
+  // Reject trailing bytes after IEND
+  const trailingFile = buildSyntheticPng({ width: 4, height: 4, colorType: 6, trailingFileBytes: Buffer.from('<script>alert(1)</script>') });
+  await assert.rejects(canonicalizePng(trailingFile.buffer), /png_trailing_bytes_after_iend/);
+
+  // Reject unknown critical chunk (uppercase first letter)
+  const unkCrit = buildSyntheticPng({ width: 4, height: 4, colorType: 6, extraChunks: [makeChunk('AbCd', Buffer.from([1]))] });
+  await assert.rejects(canonicalizePng(unkCrit.buffer), /png_unknown_critical_chunk/);
+
+  // Reject > 160x160
+  const tooBigDim = buildSyntheticPng({ width: 161, height: 10, colorType: 6 });
+  await assert.rejects(canonicalizePng(tooBigDim.buffer), /png_invalid_dimensions/);
+
+  // Reject SVG disguised as PNG
+  await assert.rejects(canonicalizePng(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')), /png_bad_signature/);
+});
+
+// =========================================================================
+// SUITE 7: Avatar stale-auth conditional commit, admin empty-avatar delete gen bump & public visibility race
+// =========================================================================
+test('Suite 7: Avatar stale-auth conditional commit, empty-avatar admin delete & public visibility race', async () => {
+  let pauseCommit = null;
+  let releaseCommit = null;
+  let pauseRead = null;
+  let releaseRead = null;
+
+  const h = await setupHarness({
+    testHooks: {
+      avatarCommitHooks: {
+        onAfterDurableBeforeCommit: async () => {
+          if (pauseCommit) {
+            const p = pauseCommit;
+            pauseCommit = null;
+            p();
+            await releaseCommit;
+          }
+        }
+      },
+      avatarReadHooks: {
+        onAfterReadBeforeWriteHead: async () => {
+          if (pauseRead) {
+            const p = pauseRead;
+            pauseRead = null;
+            p();
+            await releaseRead;
+          }
+        }
+      }
+    }
+  });
+
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 2 });
+    const reg = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'AvatarUser', inviteCode: inv.code })
+    })).json;
+
+    const validPng = buildSyntheticPng({ width: 16, height: 16, colorType: 6 }).buffer;
+
+    // 7A: Pause upload AFTER file is durable, commit admin DELETE /avatar (on initially EMPTY avatar!), then release!
+    let hitPause;
+    const paused = new Promise((r) => { hitPause = r; });
+    pauseCommit = hitPause;
+    let doRelease;
+    releaseCommit = new Promise((r) => { doRelease = r; });
+
+    const uploadPromise = httpReq({
+      port: h.port, method: 'PUT', path: '/portal/api/me/avatar',
+      headers: { authorization: `Bearer ${reg.key}`, 'content-type': 'image/png' },
+      body: validPng
+    });
+    await paused;
+
+    // Admin deletes empty avatar -> MUST bump policy_generation to cancel in-flight first upload!
+    const admDel = await httpReq({
+      port: h.port, method: 'DELETE', path: `/portal/api/admin/users/${reg.userId}/avatar`,
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf }
+    });
+    assert.equal(admDel.status, 200);
+    doRelease();
+
+    const uploadRes = await uploadPromise;
+    assert.equal(uploadRes.status, 409);
+    assert.equal(h.portal.db.getUserById(reg.userId).avatarId, null);
+    assert.equal(fs.readdirSync(path.join(h.portalDir, 'avatars')).length, 0, 'Unreferenced PNG cleaned up');
+
+    // 7B: Normal upload succeeds, then pause public GET after read / before writeHead -> hide user -> 404!
+    const okUp = await httpReq({
+      port: h.port, method: 'PUT', path: '/portal/api/me/avatar',
+      headers: { authorization: `Bearer ${reg.key}`, 'content-type': 'image/png' },
+      body: validPng
+    });
+    assert.equal(okUp.status, 200);
+    const avId = okUp.json.avatarId;
+
+    const hitPublic = await httpReq({ port: h.port, path: `/portal/avatars/${avId}.png` });
+    assert.equal(hitPublic.status, 200);
+    assert.equal(hitPublic.headers['cache-control'], 'no-store');
+    assert.equal(hitPublic.headers['x-content-type-options'], 'nosniff');
+    assert.equal(hitPublic.headers['content-security-policy'], "default-src 'none'; sandbox");
+
+    let hitReadPause;
+    const readPaused = new Promise((r) => { hitReadPause = r; });
+    pauseRead = hitReadPause;
+    let doReleaseRead;
+    releaseRead = new Promise((r) => { doReleaseRead = r; });
+
+    const racingGet = httpReq({ port: h.port, path: `/portal/avatars/${avId}.png` });
+    await readPaused;
+
+    // Hide user while GET is mid-flight before writeHead!
+    await httpReq({
+      port: h.port, method: 'PATCH', path: '/portal/api/me',
+      headers: { authorization: `Bearer ${reg.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ showOnLeaderboard: false })
+    });
+    doReleaseRead();
+
+    const raceRes = await racingGet;
+    assert.equal(raceRes.status, 404, 'Post-read visibility recheck blocks stale avatar response');
+    assert.equal((await httpReq({ port: h.port, method: 'HEAD', path: `/portal/avatars/${avId}.png` })).status, 404);
+    // Authenticated self-preview still works for the owner of the key
+    assert.equal((await httpReq({ port: h.port, path: '/portal/api/me/avatar', headers: { authorization: `Bearer ${reg.key}` } })).status, 200);
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 8: Full mode exact 8,388,608 B quota, absent-ID DELETE zero tombstone, maxDevices race & 17th slot
+// =========================================================================
+test('Suite 8: Full mode exact 8 MiB quota, absent-ID DELETE zero tombstone, maxDevices race & slot limit', async () => {
+  const h = await setupHarness({ maxActiveFullHubs: 2 });
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 5 });
+
+    const reg1 = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FullUser1', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+
+    // Limit FullUser1 to maxDevices = 1
+    await httpReq({
+      port: h.port, method: 'PATCH', path: `/portal/api/admin/users/${reg1.userId}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ maxDevices: 1 })
+    });
+
+    // Concurrent two new devices racing for last slot -> strictly 1 wins, 1 gets 403!
+    const [d1, d2] = await Promise.all([
+      httpReq({
+        port: h.port, method: 'POST', path: '/api/ingest',
+        headers: { authorization: `Bearer ${reg1.key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceId: 'dev-alpha', today: { totalTokens: 100, costUsd: 0.01 } })
+      }),
+      httpReq({
+        port: h.port, method: 'POST', path: '/api/ingest',
+        headers: { authorization: `Bearer ${reg1.key}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceId: 'dev-beta', today: { totalTokens: 200, costUsd: 0.02 } })
+      })
+    ]);
+    assert.equal([d1.status, d2.status].filter((s) => s === 200).length, 1);
+    assert.equal([d1.status, d2.status].filter((s) => s === 403).length, 1);
+
+    // Absent-ID DELETE must NOT write syncTitlePolicies tombstone!
+    const ghostDel = await httpReq({
+      port: h.port, method: 'DELETE', path: '/api/devices/non-existent-ghost-id',
+      headers: { authorization: `Bearer ${reg1.key}` }
+    });
+    assert.equal(ghostDel.status, 200);
+    const lease = await h.portal.fullTenantManager.acquireLease(h.portal.db.getUserById(reg1.userId));
+    lease.hub.flushNow();
+    lease.release();
+    const savedDoc = JSON.parse(fs.readFileSync(path.join(h.portalDir, 'tenants', reg1.userId, 'devices.json'), 'utf8'));
+    assert.equal(Object.hasOwn(savedDoc.syncTitlePolicies || {}, 'non-existent-ghost-id'), false);
+
+    // 3rd full tenant with maxActiveFullHubs=2 -> LRU evicts idle 1st tenant cleanly, never exceeding 2 slots!
+    const reg2 = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FullUser2', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+    const reg3 = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FullUser3', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+
+    assert.equal((await httpReq({ port: h.port, path: '/api/stats', headers: { authorization: `Bearer ${reg2.key}` } })).status, 200);
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 2);
+    assert.equal((await httpReq({ port: h.port, path: '/api/stats', headers: { authorization: `Bearer ${reg3.key}` } })).status, 200);
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 2);
+
+    // Test exact 8,388,608 B vs 8,388,609 B UTF-8 boundary directly on vendored createHub
+    const qDir = makeTempDir('tm-quota-');
+    try {
+      const EXACT_LIMIT = 8_388_608;
+      const qHub = createHub({
+        port: 0, host: '127.0.0.1', secret: 'q', persistIntervalMs: 0,
+        dataFile: path.join(qDir, 'devices.json'),
+        maxSerializedBytes: EXACT_LIMIT,
+        logger: { log: () => {}, warn: () => {}, error: () => {} }
+      });
+      await qHub.start();
+      // First ingest a small baseline to measure exact serialization overhead
+      qHub.ingest({ deviceId: 'pad-dev', hostname: 'h', today: { totalTokens: 1 } });
+      const baseBytes = qHub.getSerializedBytes();
+      const fillLen = EXACT_LIMIT - baseBytes;
+      // Exact 8,388,608 B must succeed!
+      qHub.ingest({ deviceId: 'pad-dev', hostname: 'h' + 'a'.repeat(fillLen), today: { totalTokens: 1 } });
+      assert.equal(qHub.getSerializedBytes(), EXACT_LIMIT, 'Exact 8,388,608 B must be accepted');
+      // 8,388,609 B (+1 byte) must throw tenant_quota_exceeded and leave live state untouched!
+      assert.throws(
+        () => qHub.ingest({ deviceId: 'pad-dev', hostname: 'h' + 'a'.repeat(fillLen + 1), today: { totalTokens: 2 } }),
+        { code: 'tenant_quota_exceeded' }
+      );
+      assert.equal(qHub.getSerializedBytes(), EXACT_LIMIT, 'State unchanged after +1 byte rejection');
+      assert.equal(qHub.getDevices()[0].periods.today.totalTokens, 1);
+      await qHub.stop();
+    } finally {
+      fs.rmSync(qDir, { recursive: true, force: true });
+    }
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 9: Frontend typography >=14px floor, zero Google Fonts, zero innerHTML & strict CSP
+// =========================================================================
+test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero innerHTML & strict CSP', async () => {
+  const pubDir = path.join(__dirname, '..', 'public');
+  const html = fs.readFileSync(path.join(pubDir, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(pubDir, 'style.css'), 'utf8');
+  const js = fs.readFileSync(path.join(pubDir, 'app.js'), 'utf8');
+
+  assert.equal(html.includes('fonts.googleapis.com'), false, 'Zero external Google Fonts');
+  assert.equal(html.includes('fonts.gstatic.com'), false, 'Zero external font CDN');
+  assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
+
+  // Verify every CSS font-size in px is >= 14px
+  for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {
+    const px = Number(m[1]);
+    assert.ok(px >= 14, `Found CSS font-size ${px}px < 14px floor`);
+  }
+  // Verify SVG text font-size in app.js is >= 14
+  for (const m of js.matchAll(/['"]font-size['"]\s*,\s*['"](\d+)['"]/g)) {
+    assert.ok(Number(m[1]) >= 14, `Found SVG font-size ${m[1]} < 14 floor`);
+  }
+
+  const h = await setupHarness();
+  try {
+    const rootRes = await httpReq({ port: h.port, path: '/' });
+    assert.equal(rootRes.status, 200);
+    assert.ok(rootRes.headers['content-security-policy'].includes("style-src 'self'"));
+    assert.ok(rootRes.headers['content-security-policy'].includes("font-src 'self'"));
+    assert.ok(rootRes.headers['content-security-policy'].includes("img-src 'self' blob:"));
+  } finally {
+    await h.teardown();
+  }
+});
