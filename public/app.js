@@ -498,7 +498,7 @@
     const full = document.getElementById('regFullSync').checked;
     const box = document.getElementById('regNoticeBox');
     if (full) {
-      box.textContent = '已开启多设备同步（额外同步额度与项目设置，不存对话标题），可随时在「我的设置」关闭或隐藏。';
+      box.textContent = '已开启多设备同步（额外同步额度和项目），可随时在「我的设置」关闭或隐藏。';
     } else {
       box.textContent = '默认仅同步模型与用量并公开上榜，可随时在「我的设置」隐藏。';
     }
