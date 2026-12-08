@@ -6,11 +6,15 @@
   const AVATAR_CROP_SIZE = 160;
   const APPROVED_COLORS = ['#FF4D9D', '#FFD000', '#1E5EFF', '#FF2E3B', '#00D2FF', '#111115'];
   const CONSENT_NOTICE_VERSION = 'v11-2026-12';
+  const SITE_MODELS_COLLAPSED_COUNT = 8;
+  const MEMBER_MODELS_COLLAPSED_COUNT = 6;
 
   const state = {
     period: 'today',
     snapshot: null,
     expandedMemberId: null,
+    showAllSiteModels: false,
+    expandedMemberModels: new Set(),
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
@@ -325,7 +329,11 @@
             leftCol.appendChild(el('p', 'muted-text', '本周期暂无模型记录'));
           } else {
             const mList = el('div', 'stack-form');
-            for (const item of mp.models.slice(0, 6)) {
+            const showAllMemberModels = state.expandedMemberModels.has(m.id);
+            const visibleMemberModels = showAllMemberModels
+              ? mp.models
+              : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
+            for (const item of visibleMemberModels) {
               const row = el('div', 'model-bar-row');
               row.appendChild(el('span', 'model-bar-name', item.name));
               const mTrack = el('div', 'bar-track');
@@ -333,10 +341,32 @@
               mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
               mTrack.appendChild(mFill);
               row.appendChild(mTrack);
-              row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
+              const valEl = el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`);
+              valEl.title = formatMicroUsdDisplay(item.costMicroUsd);
+              row.appendChild(valEl);
               mList.appendChild(row);
             }
             leftCol.appendChild(mList);
+            if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
+              const toggleRow = el('div', 'models-toggle-row');
+              const toggleBtn = el(
+                'button',
+                'btn btn-outline btn-compact',
+                showAllMemberModels ? '收起' : `展开全部（共 ${mp.models.length} 个）`
+              );
+              toggleBtn.type = 'button';
+              toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
+              toggleBtn.addEventListener('click', () => {
+                if (state.expandedMemberModels.has(m.id)) {
+                  state.expandedMemberModels.delete(m.id);
+                } else {
+                  state.expandedMemberModels.add(m.id);
+                }
+                renderLeaderboard();
+              });
+              toggleRow.appendChild(toggleBtn);
+              leftCol.appendChild(toggleRow);
+            }
           }
 
           const rightCol = el('div');
@@ -358,7 +388,10 @@
       siteCard.appendChild(el('p', 'muted-text', '本周期暂无全站模型统计'));
     } else {
       const palette = ['#FF4D9D', '#FFD000', '#1E5EFF', '#FF2E3B', '#00D2FF'];
-      siteP.models.slice(0, 8).forEach((item, idx) => {
+      const visibleSiteModels = state.showAllSiteModels
+        ? siteP.models
+        : siteP.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
+      visibleSiteModels.forEach((item, idx) => {
         const row = el('div', 'model-bar-row');
         row.appendChild(el('span', 'model-bar-name', item.name));
         const track = el('div', 'bar-track');
@@ -370,6 +403,25 @@
         row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
         siteCard.appendChild(row);
       });
+      if (siteP.models.length > SITE_MODELS_COLLAPSED_COUNT) {
+        const toggleRow = el('div', 'models-toggle-row');
+        const toggleBtn = el(
+          'button',
+          'btn btn-outline btn-compact',
+          state.showAllSiteModels
+            ? `收起（仅看前 ${SITE_MODELS_COLLAPSED_COUNT}）`
+            : `展开全部（共 ${siteP.models.length} 个模型）`
+        );
+        toggleBtn.type = 'button';
+        toggleBtn.id = 'toggleSiteModelsBtn';
+        toggleBtn.setAttribute('aria-expanded', state.showAllSiteModels ? 'true' : 'false');
+        toggleBtn.addEventListener('click', () => {
+          state.showAllSiteModels = !state.showAllSiteModels;
+          renderLeaderboard();
+        });
+        toggleRow.appendChild(toggleBtn);
+        siteCard.appendChild(toggleRow);
+      }
     }
   }
 

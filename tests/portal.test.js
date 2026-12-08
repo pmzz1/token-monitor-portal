@@ -1209,6 +1209,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('例如：'), false, 'No example placeholder clutter');
   assert.equal(html.includes('输入管理员'), false, 'No admin prompt placeholder clutter');
   assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
+  assert.equal(js.includes('showAllSiteModels'), true, 'Site-wide expand all models state present');
+  assert.equal(js.includes('expandedMemberModels'), true, 'Per-member expand all models state present');
+  assert.equal(js.includes('展开全部'), true, 'Expand all button label present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {
