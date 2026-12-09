@@ -21,6 +21,7 @@ const {
 const {
   isValidDateKey,
   isValidMonthKey,
+  resolveFallbackCalendarKeysFromTimestamp,
   sanitizeModelName,
   foldModelsToCap,
   mapBigIntToStringObj,
@@ -188,10 +189,11 @@ function validateLoadedMinimalStore(doc) {
 }
 
 class MinimalTenantStore {
-  constructor({ db, dataDir, onTenantUpdated = null }) {
+  constructor({ db, dataDir, onTenantUpdated = null, nowFn = () => Date.now() }) {
     this.db = db;
     this.dataDir = path.resolve(dataDir);
     this.onTenantUpdated = onTenantUpdated;
+    this.nowFn = nowFn;
     // Per-tenant serial write queue + drain barrier for mode transitions
     this.barriers = new Map();
   }
@@ -314,14 +316,19 @@ class MinimalTenantStore {
       const monthP = buildClosedPeriod(srcPeriods.month, getWireSource);
       const allTimeP = buildClosedPeriod(srcPeriods.allTime, getWireSource);
 
+      const usageUpdatedAt = isValidIsoTimestamp(payload.updatedAt)
+        ? new Date(Date.parse(payload.updatedAt)).toISOString()
+        : new Date(this.nowFn()).toISOString();
+
       const rawTodayKey = payload.periodWindows?.today?.key;
       const rawMonthKey = payload.periodWindows?.month?.key;
+      const fallbackKeys = (!isValidDateKey(rawTodayKey) || !isValidMonthKey(rawMonthKey))
+        ? resolveFallbackCalendarKeysFromTimestamp(usageUpdatedAt)
+        : { todayKey: null, monthKey: null };
       const periodWindows = {
-        todayKey: isValidDateKey(rawTodayKey) ? rawTodayKey : null,
-        monthKey: isValidMonthKey(rawMonthKey) ? rawMonthKey : null
+        todayKey: isValidDateKey(rawTodayKey) ? rawTodayKey : fallbackKeys.todayKey,
+        monthKey: isValidMonthKey(rawMonthKey) ? rawMonthKey : fallbackKeys.monthKey
       };
-
-      const usageUpdatedAt = isValidIsoTimestamp(payload.updatedAt) ? new Date(Date.parse(payload.updatedAt)).toISOString() : new Date().toISOString();
 
       // History parsing (decided strictly on accepted /api/ingest)
       const hasHistoryProp = Object.hasOwn(payload, 'history');
@@ -662,9 +669,10 @@ class MinimalTenantStore {
       trimDailyBuckets(weekDays, 8);
 
       // If duplicate HMAC collides, merge deterministically or keep latest
+      const fallbackNowIso = new Date(this.nowFn()).toISOString();
       minStore.devices[opaqueId] = {
-        lastReceivedAt: extracted.lastReceivedAt || new Date().toISOString(),
-        usageUpdatedAt: extracted.usageUpdatedAt || new Date().toISOString(),
+        lastReceivedAt: extracted.lastReceivedAt || fallbackNowIso,
+        usageUpdatedAt: extracted.usageUpdatedAt || fallbackNowIso,
         periodWindows: extracted.periodWindows,
         periods: closedPeriods,
         historyState,

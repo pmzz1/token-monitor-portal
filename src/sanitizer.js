@@ -19,7 +19,10 @@ const KNOWN_MODEL_PREFIXES = [
   'claude-', 'gpt-', 'o1', 'o3', 'o4', 'gemini-', 'deepseek-', 'qwen',
   'kimi', 'glm-', 'llama', 'mistral', 'codex', 'grok', 'sonnet', 'opus',
   'haiku', 'command-', 'minimax', 'doubao', 'yi-', 'ernie', 'moonshot',
-  'step-', 'sonar', 'chatgpt-', 'gemma-', 'phi-', 'nova-', 'jamba-'
+  'step-', 'sonar', 'chatgpt-', 'gemma-', 'phi-', 'nova-', 'jamba-',
+  'muse', 'mimo-', 'mai-', 'hy', 'hunyuan', 'cursor-', 'oswe-', 'big-pickle',
+  'seed-', 'spark', 'mercury', 'nemotron', 'devstral', 'pixtral',
+  'codestral', 'ministral', 'starcoder', 'baichuan'
 ];
 
 const SHANGHAI_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
@@ -118,6 +121,14 @@ function isValidMonthKey(value) {
   const y = Number(value.slice(0, 4));
   const m = Number(value.slice(5, 7));
   return y >= 2000 && y <= 2100 && m >= 1 && m <= 12;
+}
+
+function resolveFallbackCalendarKeysFromTimestamp(isoStr) {
+  if (typeof isoStr !== 'string' || !isoStr) return { todayKey: null, monthKey: null };
+  const ms = Date.parse(isoStr);
+  if (!Number.isFinite(ms) || ms <= 0) return { todayKey: null, monthKey: null };
+  const { todayKey, monthKey } = getShanghaiCalendarKeys(ms);
+  return { todayKey, monthKey };
 }
 
 function normalizeAndValidateNickname(raw) {
@@ -221,8 +232,14 @@ function extractSanitizedDevicesFromHub(hubDevices) {
   if (!Array.isArray(hubDevices)) return out;
   for (const dev of hubDevices) {
     if (!dev || typeof dev !== 'object') continue;
-    const todayKey = dev.periodWindows?.today?.key;
-    const monthKey = dev.periodWindows?.month?.key;
+    const rawTodayKey = dev.periodWindows?.today?.key;
+    const rawMonthKey = dev.periodWindows?.month?.key;
+    const usageUpdatedAt = typeof dev.updatedAt === 'string' ? dev.updatedAt : null;
+    const fallbackKeys = (!isValidDateKey(rawTodayKey) || !isValidMonthKey(rawMonthKey))
+      ? resolveFallbackCalendarKeysFromTimestamp(usageUpdatedAt)
+      : { todayKey: null, monthKey: null };
+    const todayKey = isValidDateKey(rawTodayKey) ? rawTodayKey : fallbackKeys.todayKey;
+    const monthKey = isValidMonthKey(rawMonthKey) ? rawMonthKey : fallbackKeys.monthKey;
     const periods = Object.create(null);
     for (const pName of ['today', 'month', 'allTime']) {
       const srcP = dev.periods?.[pName] || dev[pName] || null;
@@ -310,8 +327,8 @@ function extractSanitizedDevicesFromHub(hubDevices) {
     }
 
     out.push({
-      lastReceivedAt: typeof dev.receivedAt === 'string' ? dev.receivedAt : (typeof dev.updatedAt === 'string' ? dev.updatedAt : null),
-      usageUpdatedAt: typeof dev.updatedAt === 'string' ? dev.updatedAt : null,
+      lastReceivedAt: typeof dev.receivedAt === 'string' ? dev.receivedAt : usageUpdatedAt,
+      usageUpdatedAt,
       periodWindows: {
         todayKey: isValidDateKey(todayKey) ? todayKey : null,
         monthKey: isValidMonthKey(monthKey) ? monthKey : null
@@ -415,8 +432,13 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       }
     }
 
-    const devTodayKey = dev.periodWindows?.todayKey || null;
-    const devMonthKey = dev.periodWindows?.monthKey || null;
+    const rawTodayKey = dev.periodWindows?.todayKey || null;
+    const rawMonthKey = dev.periodWindows?.monthKey || null;
+    const fallbackKeys = (!isValidDateKey(rawTodayKey) || !isValidMonthKey(rawMonthKey))
+      ? resolveFallbackCalendarKeysFromTimestamp(dev.usageUpdatedAt)
+      : { todayKey: null, monthKey: null };
+    const devTodayKey = isValidDateKey(rawTodayKey) ? rawTodayKey : fallbackKeys.todayKey;
+    const devMonthKey = isValidMonthKey(rawMonthKey) ? rawMonthKey : fallbackKeys.monthKey;
     const periodChecks = {
       today: isValidDateKey(devTodayKey) && devTodayKey === shanghaiToday,
       month: isValidMonthKey(devMonthKey) && devMonthKey === shanghaiMonth,
@@ -562,6 +584,7 @@ module.exports = {
   extractPerModelFromDailyRow,
   isValidDateKey,
   isValidMonthKey,
+  resolveFallbackCalendarKeysFromTimestamp,
   normalizeAndValidateNickname,
   validateAvatarColor,
   sanitizeModelName,

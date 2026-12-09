@@ -615,15 +615,39 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     const minDev = Object.values(JSON.parse(diskText).devices)[0];
     assert.equal(minDev.periods.today.models.Other, '400', 'Custom model alias folded into Other');
 
+    // Headless-agent device WITHOUT periodWindows reporting muse-spark & mimo-v2.5-free
+    assert.equal((await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'kita-muse-headless',
+        agentRuntime: 'headless-agent',
+        updatedAt: '2026-12-31T15:58:00.000Z',
+        periods: {
+          today: { totalTokens: 500, costUsd: 0.05, models: { 'muse-spark': 300, 'mimo-v2.5-free': 200 }, modelCosts: { 'muse-spark': 0.03, 'mimo-v2.5-free': 0.02 } },
+          month: { totalTokens: 1500, costUsd: 0.15, models: { 'muse-spark': 1000, 'mimo-v2.5-free': 500 }, modelCosts: { 'muse-spark': 0.1, 'mimo-v2.5-free': 0.05 } },
+          allTime: { totalTokens: 2500, costUsd: 0.25, models: { 'muse-spark': 2000, 'mimo-v2.5-free': 500 }, modelCosts: { 'muse-spark': 0.2, 'mimo-v2.5-free': 0.05 } }
+        }
+      })
+    })).status, 200);
+
     // Weekly calculation on Thursday 2026-12-31 (Monday = 2026-12-28):
-    // 2026-12-28 (2000) + fresher live periods.today 2026-12-31 (1000, overriding 900 in history.daily) = 3000!
+    // Laptop: 2026-12-28 (2000) + fresher live periods.today 2026-12-31 (1000, overriding 900 in history.daily) = 3000
+    // Headless Muse (no periodWindows, fallback from updatedAt -> 2026-12-31): +500 => 3500 total!
     await h.portal.snapshotEngine.scheduleRebuild('week_check');
     const lbBefore = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     const kitaWeekBefore = lbBefore.json.members.find((m) => m.nickname === 'Kita');
-    assert.equal(kitaWeekBefore.periods.week.totalTokens, '3000', 'Week sums Mon..Thu using fresher live today');
+    assert.equal(kitaWeekBefore.periods.today.totalTokens, '1500', 'Today includes headless Muse device without periodWindows');
+    assert.equal(kitaWeekBefore.periods.today.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
+    assert.equal(kitaWeekBefore.periods.today.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
+    assert.equal(kitaWeekBefore.periods.month.totalTokens, '3500', 'Month includes headless Muse device without periodWindows');
+    assert.equal(kitaWeekBefore.periods.month.models.find((x) => x.name === 'muse-spark').totalTokens, '1000');
+    assert.equal(kitaWeekBefore.periods.week.totalTokens, '3500', 'Week sums Mon..Thu using fresher live today + headless device');
     assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
     assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'gpt-5').totalTokens, '500');
     assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'Other').totalTokens, '400');
+    assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
+    assert.equal(kitaWeekBefore.periods.allTime.models.find((x) => x.name === 'muse-spark').totalTokens, '2000');
 
     // Cross midnight into Friday 2027-01-01 00:01 Asia/Shanghai (still same ISO week Mon 2026-12-28..Sun 2027-01-03!)
     fakeNowMs = Date.parse('2026-12-31T16:01:00.000Z');
@@ -632,13 +656,18 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       body: JSON.stringify({ deviceId: 'kita-laptop-corp', limitsOnly: true, updatedAt: '2026-12-31T16:01:00.000Z' })
     });
+    await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'kita-muse-headless', limitsOnly: true, updatedAt: '2026-12-31T16:01:00.000Z' })
+    });
     await h.portal.snapshotEngine.scheduleRebuild('rollover');
     const lbAfter = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     const kitaRow = lbAfter.json.members.find((m) => m.nickname === 'Kita');
-    assert.equal(kitaRow.periods.today.totalTokens, '0', 'Yesterday todayKey expired after Shanghai midnight');
-    assert.equal(kitaRow.periods.week.totalTokens, '3000', 'Same ISO week totals still preserved on Friday Jan 1');
+    assert.equal(kitaRow.periods.today.totalTokens, '0', 'Yesterday todayKey (incl. headless fallback) expired after Shanghai midnight');
+    assert.equal(kitaRow.periods.week.totalTokens, '3500', 'Same ISO week totals still preserved on Friday Jan 1');
     assert.equal(kitaRow.periods.month.totalTokens, '0', 'Previous monthKey expired on Jan 1');
-    assert.equal(kitaRow.periods.allTime.totalTokens, '5000', 'allTime preserved');
+    assert.equal(kitaRow.periods.allTime.totalTokens, '7500', 'allTime preserved');
 
     // Cross into next Monday 2027-01-04 00:01 Asia/Shanghai -> week rolls over to 0!
     fakeNowMs = Date.parse('2027-01-03T16:01:00.000Z');

@@ -11,7 +11,7 @@ const { loadConfig, ipMatchesCidr, normalizeRemoteIp } = require('./config');
 const { acquireInstanceLock } = require('./instanceLock');
 const { PortalDatabase, CURRENT_CONSENT_NOTICE_VERSION, APPROVED_AVATAR_COLORS, sha256Hex } = require('./db');
 const { BoundedRateLimiter } = require('./rateLimit');
-const { normalizeAndValidateNickname, validateAvatarColor } = require('./sanitizer');
+const { normalizeAndValidateNickname, validateAvatarColor, extractSanitizedDevicesFromHub } = require('./sanitizer');
 const { MinimalTenantStore } = require('./minimalStore');
 const { AvatarService, MAX_AVATAR_BYTES, BODY_READ_TIMEOUT_MS, AVATAR_ID_RE } = require('./avatar');
 const { FullTenantManager } = require('./tenantManager');
@@ -150,7 +150,8 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
   const minimalStore = new MinimalTenantStore({
     db,
     dataDir: config.dataDir,
-    onTenantUpdated: () => snapshotEngine && snapshotEngine.markTenantDirty()
+    onTenantUpdated: () => snapshotEngine && snapshotEngine.markTenantDirty(),
+    nowFn: testHooks?.nowFn || (() => Date.now())
   });
 
   const fullTenantManager = new FullTenantManager({
@@ -206,12 +207,23 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
   await minimalStore.resumePendingTransitionsOnStartup({
     stopFullHubFn: (uid) => fullTenantManager.stopTenant(uid)
   });
-  // Clean deleted user tombstones' directories if any survived a crash
+  // Clean deleted user tombstones' directories if any survived a crash, and refresh cold full-tenant public caches
   for (const u of db.listUsers({ includeDeleted: true })) {
     if (u.status === 'deleted') {
       const tDir = minimalStore.tenantDir(u.userId);
       if (fs.existsSync(tDir)) {
         try { fs.rmSync(tDir, { recursive: true, force: true }); } catch (_) {}
+      }
+    } else if (u.status === 'active' && u.syncMode === 'full') {
+      const fullPath = minimalStore.fullFilePath(u.userId);
+      if (fs.existsSync(fullPath)) {
+        try {
+          const parsed = JSON.parse(fs.readFileSync(fullPath, 'utf8'));
+          const rawDevices = parsed && typeof parsed.devices === 'object' && parsed.devices && !Array.isArray(parsed.devices)
+            ? Object.values(parsed.devices)
+            : [];
+          db.setTenantPublicCache(u.userId, { devices: extractSanitizedDevicesFromHub(rawDevices) });
+        } catch (_) {}
       }
     }
   }
