@@ -509,35 +509,11 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 18px;
 }
 
-.model-row-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
 .model-bar-row {
   display: grid;
   grid-template-columns: minmax(175px, 300px) 1fr minmax(150px, auto);
   align-items: center;
   gap: 18px;
-}
-
-.model-bar-row.is-clickable {
-  cursor: pointer;
-  padding: 6px 10px;
-  margin: -6px -10px;
-  border-radius: 10px;
-  transition: background 0.12s ease;
-}
-
-.model-bar-row.is-clickable:hover,
-.model-bar-row.is-clickable.is-active {
-  background: var(--surface-alt);
-}
-
-.member-drawer .model-bar-row.is-clickable:hover,
-.member-drawer .model-bar-row.is-clickable.is-active {
-  background: var(--surface);
 }
 
 .model-bar-name {
@@ -555,24 +531,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-size: 19px;
   font-weight: 800;
   text-align: right;
-}
-
-.model-exact-subrow {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--ink);
-  background: var(--surface-alt);
-  border: 2px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 14px;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.member-drawer .model-exact-subrow {
-  background: var(--surface);
 }
 
 .exact-detail-panel {
@@ -1047,10 +1005,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   }
   .models-card {
     padding: 18px 16px;
-  }
-  .model-exact-subrow {
-    font-size: 15px;
-    padding: 8px 10px;
   }
   .exact-detail-panel {
     padding: 12px 12px;

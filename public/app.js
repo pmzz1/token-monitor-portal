@@ -42,7 +42,6 @@
     showAllSiteModels: false,
     expandedMemberModels: new Set(),
     selectedChartDayByMember: new Map(),
-    selectedModelKeys: new Set(),
     showExactKpiTokens: false,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
@@ -637,10 +636,6 @@
             state.selectedChartDayByMember.delete(`${m.id}:daily`);
             state.selectedChartDayByMember.delete(`${m.id}:weekly`);
             state.selectedChartDayByMember.delete(`${m.id}:monthly`);
-            const prefix = `member:${m.id}:`;
-            for (const key of Array.from(state.selectedModelKeys)) {
-              if (key.startsWith(prefix)) state.selectedModelKeys.delete(key);
-            }
           } else {
             state.expandedMemberId = m.id;
           }
@@ -663,15 +658,8 @@
               : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
             for (const item of visibleMemberModels) {
               const vendor = resolveAiVendor(item.name);
-              const mKey = `member:${m.id}:${pKey}:${item.name}`;
-              const isModelOpen = state.selectedModelKeys.has(mKey);
-
-              const rowWrap = el('div', 'model-row-wrap');
-              const row = el('div', isModelOpen ? 'model-bar-row is-clickable is-active' : 'model-bar-row is-clickable');
-              row.setAttribute('role', 'button');
-              row.tabIndex = 0;
-              row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
-              row.title = `${vendor.label} · ${formatExactTokens(item.totalTokens)} Tokens`;
+              const row = el('div', 'model-bar-row');
+              row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
 
               const nameEl = el('span', 'model-bar-name');
               nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
@@ -684,32 +672,8 @@
               mTrack.appendChild(mFill);
               row.appendChild(mTrack);
 
-              const valEl = el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`);
-              valEl.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
-              row.appendChild(valEl);
-
-              const toggleModel = () => {
-                if (state.selectedModelKeys.has(mKey)) state.selectedModelKeys.delete(mKey);
-                else state.selectedModelKeys.add(mKey);
-                renderLeaderboard();
-              };
-              row.addEventListener('click', toggleModel);
-              row.addEventListener('keydown', (ev) => {
-                if (ev.key === 'Enter' || ev.key === ' ') {
-                  ev.preventDefault();
-                  toggleModel();
-                }
-              });
-
-              rowWrap.appendChild(row);
-              if (isModelOpen) {
-                rowWrap.appendChild(el(
-                  'div',
-                  'model-exact-subrow',
-                  `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens · 占比 ${formatExactPercent(item.totalTokens, mp.totalTokens)} · 估算 ${formatMicroUsdDisplay(item.costMicroUsd, true)}`
-                ));
-              }
-              mList.appendChild(rowWrap);
+              row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
+              mList.appendChild(row);
             }
             leftCol.appendChild(mList);
             if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
@@ -765,15 +729,8 @@
         : siteP.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
       visibleSiteModels.forEach((item) => {
         const vendor = resolveAiVendor(item.name);
-        const sKey = `site:${pKey}:${item.name}`;
-        const isModelOpen = state.selectedModelKeys.has(sKey);
-
-        const rowWrap = el('div', 'model-row-wrap');
-        const row = el('div', isModelOpen ? 'model-bar-row is-clickable is-active' : 'model-bar-row is-clickable');
-        row.setAttribute('role', 'button');
-        row.tabIndex = 0;
-        row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
-        row.title = `${vendor.label} · ${formatExactTokens(item.totalTokens)} Tokens`;
+        const row = el('div', 'model-bar-row');
+        row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
 
         const nameEl = el('span', 'model-bar-name');
         nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
@@ -787,29 +744,7 @@
         row.appendChild(track);
 
         row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
-
-        const toggleSiteModel = () => {
-          if (state.selectedModelKeys.has(sKey)) state.selectedModelKeys.delete(sKey);
-          else state.selectedModelKeys.add(sKey);
-          renderLeaderboard();
-        };
-        row.addEventListener('click', toggleSiteModel);
-        row.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter' || ev.key === ' ') {
-            ev.preventDefault();
-            toggleSiteModel();
-          }
-        });
-
-        rowWrap.appendChild(row);
-        if (isModelOpen) {
-          rowWrap.appendChild(el(
-            'div',
-            'model-exact-subrow',
-            `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens · 占比 ${formatExactPercent(item.totalTokens, siteP.totalTokens)} · 估算 ${formatMicroUsdDisplay(item.costMicroUsd, true)}`
-          ));
-        }
-        siteCard.appendChild(rowWrap);
+        siteCard.appendChild(row);
       });
       if (siteP.models.length > SITE_MODELS_COLLAPSED_COUNT) {
         const toggleRow = el('div', 'models-toggle-row');
