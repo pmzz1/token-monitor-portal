@@ -514,7 +514,9 @@
       const panel = el('div', 'exact-detail-panel');
       const head = el('div', 'exact-detail-head');
       head.appendChild(el('span', 'exact-detail-date', selectedRow.detailLabel));
-      head.appendChild(el('span', 'exact-detail-total', `${formatExactTokens(selectedRow.totalTokens)} Tokens · ${formatMicroUsdDisplay(selectedRow.costMicroUsd, true)}`));
+      const totalEl = el('span', 'exact-detail-total', `${formatTokensDisplay(selectedRow.totalTokens)} · ${formatMicroUsdDisplay(selectedRow.costMicroUsd)}`);
+      totalEl.title = `${formatExactTokens(selectedRow.totalTokens)} Tokens · ${formatMicroUsdDisplay(selectedRow.costMicroUsd, true)}`;
+      head.appendChild(totalEl);
       panel.appendChild(head);
 
       if (Array.isArray(selectedRow.models) && selectedRow.models.length > 0) {
@@ -524,8 +526,9 @@
           const itemRow = el('div', 'exact-detail-item');
           const nameWrap = el('span', 'exact-detail-name');
           nameWrap.append(makeVendorDot(v.color), el('span', 'truncate-text', mod.name));
-          const valText = `${formatExactTokens(mod.totalTokens)} (${formatExactPercent(mod.totalTokens, selectedRow.totalTokens)})`;
-          itemRow.append(nameWrap, el('span', 'exact-detail-val', valText));
+          const valEl = el('span', 'exact-detail-val', `${formatTokensDisplay(mod.totalTokens)} (${formatExactPercent(mod.totalTokens, selectedRow.totalTokens)})`);
+          valEl.title = `${formatExactTokens(mod.totalTokens)} Tokens · ${formatMicroUsdDisplay(mod.costMicroUsd, true)}`;
+          itemRow.append(nameWrap, valEl);
           list.appendChild(itemRow);
         }
         panel.appendChild(list);
