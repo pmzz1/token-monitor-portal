@@ -272,9 +272,17 @@ class SnapshotEngine {
         }
       }
       for (const row of m.daily30) {
-        if (!siteDaily[row.date]) siteDaily[row.date] = { t: 0n, c: 0n };
+        if (!siteDaily[row.date]) {
+          siteDaily[row.date] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
+        }
         siteDaily[row.date].t += BigInt(row.totalTokens);
         siteDaily[row.date].c += BigInt(row.costMicroUsd);
+        if (Array.isArray(row.models)) {
+          for (const item of row.models) {
+            siteDaily[row.date].models[item.name] = (siteDaily[row.date].models[item.name] || 0n) + BigInt(item.totalTokens || '0');
+            siteDaily[row.date].modelCosts[item.name] = (siteDaily[row.date].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd || '0');
+          }
+        }
       }
     }
 
@@ -299,12 +307,32 @@ class SnapshotEngine {
       };
     }
 
-    const siteDaily30 = Object.keys(siteDaily).sort().slice(-30).map((date) => ({
-      date,
-      totalTokens: siteDaily[date].t.toString(),
-      costMicroUsd: siteDaily[date].c.toString(),
-      costUsdExact: formatMicroUsdExact(siteDaily[date].c)
-    }));
+    const sortedSiteDays = Object.keys(siteDaily).sort().slice(-30);
+    const siteModelStartIdx = Math.max(0, sortedSiteDays.length - 14);
+    const siteDaily30 = sortedSiteDays.map((date, idx) => {
+      const bucket = siteDaily[date];
+      const entry = {
+        date,
+        totalTokens: bucket.t.toString(),
+        costMicroUsd: bucket.c.toString(),
+        costUsdExact: formatMicroUsdExact(bucket.c)
+      };
+      if (idx >= siteModelStartIdx && Object.keys(bucket.models).length > 0) {
+        const folded = foldModelsToCap(bucket.models, bucket.modelCosts, 32);
+        entry.models = Object.entries(folded.models)
+          .map(([name, tok]) => ({
+            name,
+            totalTokens: tok.toString(),
+            costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
+            costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
+          }))
+          .sort((a, b) => {
+            const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
+            return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
+          });
+      }
+      return entry;
+    });
 
     // Final visibilityRevision re-check right before publishing!
     if (this.visibilityRevision !== startRev || this.closed) {

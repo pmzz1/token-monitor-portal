@@ -9,12 +9,43 @@
   const SITE_MODELS_COLLAPSED_COUNT = 8;
   const MEMBER_MODELS_COLLAPSED_COUNT = 6;
 
+  const AI_VENDORS = [
+    { id: 'claude', label: 'Claude', color: '#D97757', prefixes: ['claude-', 'sonnet', 'opus', 'haiku'] },
+    { id: 'openai', label: 'OpenAI', color: '#10A37F', prefixes: ['gpt-', 'chatgpt-', 'codex', 'o1', 'o3', 'o4'] },
+    { id: 'gemini', label: 'Gemini', color: '#4285F4', prefixes: ['gemini-', 'gemma-'] },
+    { id: 'muse', label: 'Meta / Muse', color: '#00C2FF', prefixes: ['muse', 'llama'] },
+    { id: 'deepseek', label: 'DeepSeek', color: '#4D6BFE', prefixes: ['deepseek-'] },
+    { id: 'qwen', label: 'Qwen', color: '#8B5CF6', prefixes: ['qwen', 'qwq', 'qvq'] },
+    { id: 'mimo', label: 'Xiaomi MiMo', color: '#FF6900', prefixes: ['mimo-'] },
+    { id: 'mistral', label: 'Mistral', color: '#FA520F', prefixes: ['mistral', 'codestral', 'pixtral', 'ministral', 'devstral'] },
+    { id: 'minimax', label: 'MiniMax', color: '#F23F5D', prefixes: ['minimax'] },
+    { id: 'glm', label: 'Zhipu GLM', color: '#14B8A6', prefixes: ['glm-'] },
+    { id: 'kimi', label: 'Kimi', color: '#64748B', prefixes: ['kimi', 'moonshot'] },
+    { id: 'grok', label: 'xAI Grok', color: '#52525B', prefixes: ['grok'] },
+    { id: 'hunyuan', label: 'Hunyuan', color: '#0052D9', prefixes: ['hy', 'hunyuan'] },
+    { id: 'doubao', label: 'Doubao', color: '#2A88FF', prefixes: ['doubao', 'seed-'] },
+    { id: 'stepfun', label: 'StepFun', color: '#84CC16', prefixes: ['step-'] },
+    { id: 'microsoft', label: 'Microsoft', color: '#F59E0B', prefixes: ['mai-', 'phi-'] },
+    { id: 'nvidia', label: 'NVIDIA', color: '#76B900', prefixes: ['nemotron'] },
+    { id: 'cohere', label: 'Cohere', color: '#528B76', prefixes: ['command-'] },
+    { id: 'perplexity', label: 'Perplexity', color: '#20808D', prefixes: ['sonar'] },
+    { id: 'nova', label: 'Amazon Nova', color: '#FF9900', prefixes: ['nova-'] },
+    { id: 'ernie', label: 'ERNIE', color: '#167ADF', prefixes: ['ernie'] },
+    { id: 'tools', label: 'Coding Tools', color: '#EC4899', prefixes: ['cursor-', 'oswe-', 'big-pickle'] }
+  ];
+  const OTHER_VENDOR = { id: 'other', label: 'Other', color: '#94A3B8' };
+
   const state = {
     period: 'today',
     snapshot: null,
     expandedMemberId: null,
     showAllSiteModels: false,
     expandedMemberModels: new Set(),
+    expandedMemberBars: new Set(),
+    selectedChartDayByMember: new Map(),
+    selectedModelKeys: new Set(),
+    selectedSiteVendorId: null,
+    showExactKpiTokens: false,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
@@ -94,6 +125,127 @@
     }
   }
 
+  function formatExactTokens(tokenStr) {
+    try {
+      return formatBigIntWithCommas(BigInt(tokenStr || '0'));
+    } catch (_) {
+      return '0';
+    }
+  }
+
+  function formatExactPercent(partStr, totalStr) {
+    try {
+      const p = BigInt(partStr || '0');
+      const t = BigInt(totalStr || '0');
+      if (t <= 0n || p <= 0n) return '0.00%';
+      const bps = (p * 10000n + t / 2n) / t;
+      if (bps === 0n) return '<0.01%';
+      const clamped = bps > 10000n ? 10000n : bps;
+      const whole = clamped / 100n;
+      const frac = (clamped % 100n).toString().padStart(2, '0');
+      return `${whole.toString()}.${frac}%`;
+    } catch (_) {
+      return '0.00%';
+    }
+  }
+
+  function resolveAiVendor(modelName) {
+    const clean = String(modelName || '').trim().toLowerCase();
+    if (!clean || clean === 'other') return OTHER_VENDOR;
+    for (const v of AI_VENDORS) {
+      if (v.prefixes.some((px) => clean.startsWith(px))) return v;
+    }
+    return OTHER_VENDOR;
+  }
+
+  function aggregateModelsByVendor(models, totalTokensStr, totalCostMicroStr) {
+    const byVendor = new Map();
+    let modelTokSum = 0n;
+    let modelCostSum = 0n;
+    for (const item of (Array.isArray(models) ? models : [])) {
+      let t = 0n;
+      let c = 0n;
+      try { t = BigInt(item.totalTokens || '0'); } catch (_) {}
+      try { c = BigInt(item.costMicroUsd || '0'); } catch (_) {}
+      if (t <= 0n && c <= 0n) continue;
+      const vendor = resolveAiVendor(item.name);
+      let entry = byVendor.get(vendor.id);
+      if (!entry) {
+        entry = { vendor, tok: 0n, cost: 0n, modelCount: 0 };
+        byVendor.set(vendor.id, entry);
+      }
+      entry.tok += t;
+      entry.cost += c;
+      entry.modelCount += 1;
+      modelTokSum += t;
+      modelCostSum += c;
+    }
+
+    let totalTok = 0n;
+    let totalCost = 0n;
+    try { totalTok = BigInt(totalTokensStr || '0'); } catch (_) {}
+    try { totalCost = BigInt(totalCostMicroStr || '0'); } catch (_) {}
+
+    if (totalTok > modelTokSum) {
+      const remTok = totalTok - modelTokSum;
+      const remCost = totalCost > modelCostSum ? (totalCost - modelCostSum) : 0n;
+      let entry = byVendor.get(OTHER_VENDOR.id);
+      if (!entry) {
+        entry = { vendor: OTHER_VENDOR, tok: 0n, cost: 0n, modelCount: 0 };
+        byVendor.set(OTHER_VENDOR.id, entry);
+      }
+      entry.tok += remTok;
+      entry.cost += remCost;
+    }
+
+    const denom = totalTok > modelTokSum ? totalTok : modelTokSum;
+    const list = Array.from(byVendor.values())
+      .filter((e) => e.tok > 0n)
+      .sort((a, b) => (b.tok > a.tok ? 1 : b.tok < a.tok ? -1 : a.vendor.id.localeCompare(b.vendor.id)));
+
+    return list.map((e) => ({
+      vendor: e.vendor,
+      totalTokens: e.tok.toString(),
+      costMicroUsd: e.cost.toString(),
+      modelCount: e.modelCount,
+      widthPct: denom > 0n ? Number((e.tok * 10000n) / denom) / 100 : 0
+    }));
+  }
+
+  function makeVendorDot(color) {
+    const dot = el('span', 'vendor-dot');
+    dot.style.background = color;
+    dot.setAttribute('aria-hidden', 'true');
+    return dot;
+  }
+
+  function buildProportionalBarStack(models, totalTokensStr, totalCostMicroStr, outerPct, onSegClick = null) {
+    const stack = el('div', 'bar-stack');
+    stack.style.width = `${outerPct}%`;
+    const groups = aggregateModelsByVendor(models, totalTokensStr, totalCostMicroStr);
+    if (groups.length === 0) {
+      const seg = el('span', 'bar-seg');
+      seg.style.width = '100%';
+      seg.style.background = OTHER_VENDOR.color;
+      stack.appendChild(seg);
+      return stack;
+    }
+    for (const g of groups) {
+      const seg = el('span', 'bar-seg');
+      seg.style.width = `${g.widthPct}%`;
+      seg.style.background = g.vendor.color;
+      seg.title = `${g.vendor.label}: ${formatExactTokens(g.totalTokens)} Tokens (${formatExactPercent(g.totalTokens, totalTokensStr)})`;
+      if (typeof onSegClick === 'function') {
+        seg.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onSegClick(g.vendor.id);
+        });
+      }
+      stack.appendChild(seg);
+    }
+    return stack;
+  }
+
   function revokePreview(slotKey) {
     const oldUrl = state.activePreviewUrls.get(slotKey);
     if (oldUrl) {
@@ -167,7 +319,7 @@
     return box;
   }
 
-  function buildDailySvgChart(daily30, historyState) {
+  function buildDailySvgChart(memberId, daily30, historyState, shanghaiToday) {
     const wrap = el('div');
     if (!Array.isArray(daily30) || daily30.length === 0) {
       const msg = historyState === 'partial'
@@ -184,49 +336,131 @@
       if (t > maxTok) maxTok = t;
     }
 
+    const selectedDate = state.selectedChartDayByMember.get(memberId) || null;
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
-    svg.setAttribute('viewBox', '0 0 420 180');
+    svg.setAttribute('viewBox', '0 0 420 184');
     svg.setAttribute('class', 'chart-svg');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', '近 14 天每日用量柱状图');
+    svg.setAttribute('aria-label', '近 14 天每日用量柱状图，点击柱子可查看当日精确 Token 明细');
 
     const padLeft = 10;
-    const padBottom = 34;
-    const chartH = 128;
+    const topPad = 18;
+    const chartH = 126;
     const barGap = 6;
     const barW = Math.max(12, Math.floor((400 - barGap * (slice.length - 1)) / slice.length));
 
     slice.forEach((row, idx) => {
       const t = BigInt(row.totalTokens || '0');
       const ratio = Number((t * 1000n) / maxTok) / 1000;
-      const h = t > 0n ? Math.max(6, Math.round(ratio * chartH)) : 2;
+      const h = t > 0n ? Math.max(8, Math.round(ratio * chartH)) : 3;
       const x = padLeft + idx * (barW + barGap);
-      const y = 14 + (chartH - h);
+      const y = topPad + (chartH - h);
+      const isSelected = selectedDate === row.date;
+      const isToday = row.date === shanghaiToday;
 
-      const rect = document.createElementNS(ns, 'rect');
-      rect.setAttribute('x', String(x));
-      rect.setAttribute('y', String(y));
-      rect.setAttribute('width', String(barW));
-      rect.setAttribute('height', String(h));
-      rect.setAttribute('rx', '3');
-      rect.setAttribute('fill', idx === slice.length - 1 ? '#FF4D9D' : '#1E5EFF');
-      rect.setAttribute('stroke', '#111115');
-      rect.setAttribute('stroke-width', '2');
+      const group = document.createElementNS(ns, 'g');
+      group.setAttribute('class', isSelected ? 'chart-bar-group is-selected' : 'chart-bar-group');
+      group.setAttribute('tabindex', '0');
+      group.setAttribute('role', 'button');
+      group.setAttribute('data-date', row.date);
+      group.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      group.setAttribute('aria-label', `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens`);
+
+      // Full-column invisible hit target so short bars are easy to click
+      const hitRect = document.createElementNS(ns, 'rect');
+      hitRect.setAttribute('x', String(x));
+      hitRect.setAttribute('y', String(topPad - 6));
+      hitRect.setAttribute('width', String(barW));
+      hitRect.setAttribute('height', String(chartH + 12));
+      hitRect.setAttribute('fill', 'transparent');
+      group.appendChild(hitRect);
+
+      // Stacked proportional AI brand color segments (drawn bottom-to-top, zero clipPath/url(#) for strict CSP)
+      const groups = aggregateModelsByVendor(row.models, row.totalTokens, row.costMicroUsd);
+      if (t > 0n && groups.length > 0) {
+        let remainingH = h;
+        let curBottom = y + h;
+        groups.forEach((g, gIdx) => {
+          const isLast = gIdx === groups.length - 1;
+          let segH = isLast ? remainingH : Math.round((h * g.widthPct) / 100);
+          if (segH < 1 && remainingH > 0) segH = 1;
+          if (segH > remainingH) segH = remainingH;
+          if (segH <= 0) return;
+          const segY = curBottom - segH;
+          const segRect = document.createElementNS(ns, 'rect');
+          segRect.setAttribute('x', String(x + 1));
+          segRect.setAttribute('y', String(segY));
+          segRect.setAttribute('width', String(Math.max(1, barW - 2)));
+          segRect.setAttribute('height', String(segH));
+          segRect.setAttribute('fill', g.vendor.color);
+          group.appendChild(segRect);
+          curBottom = segY;
+          remainingH -= segH;
+        });
+      } else {
+        const baseRect = document.createElementNS(ns, 'rect');
+        baseRect.setAttribute('x', String(x + 1));
+        baseRect.setAttribute('y', String(y));
+        baseRect.setAttribute('width', String(Math.max(1, barW - 2)));
+        baseRect.setAttribute('height', String(h));
+        baseRect.setAttribute('fill', OTHER_VENDOR.color);
+        group.appendChild(baseRect);
+      }
+
+      // Crisp outer frame
+      const outline = document.createElementNS(ns, 'rect');
+      outline.setAttribute('x', String(x));
+      outline.setAttribute('y', String(y));
+      outline.setAttribute('width', String(barW));
+      outline.setAttribute('height', String(h));
+      outline.setAttribute('rx', '3');
+      outline.setAttribute('fill', 'none');
+      outline.setAttribute('class', 'chart-bar-outline');
+      outline.setAttribute('stroke-width', isSelected ? '3.5' : '2');
+      group.appendChild(outline);
+
+      if (isSelected) {
+        const marker = document.createElementNS(ns, 'circle');
+        marker.setAttribute('cx', String(x + Math.floor(barW / 2)));
+        marker.setAttribute('cy', String(Math.max(6, y - 7)));
+        marker.setAttribute('r', '4');
+        marker.setAttribute('fill', '#FF4D9D');
+        marker.setAttribute('class', 'chart-bar-outline');
+        marker.setAttribute('stroke-width', '1.5');
+        group.appendChild(marker);
+      }
 
       const title = document.createElementNS(ns, 'title');
-      title.textContent = `${row.date}: ${formatTokensDisplay(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}`;
-      rect.appendChild(title);
-      svg.appendChild(rect);
+      title.textContent = `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}（点击查看明细）`;
+      group.appendChild(title);
 
-      // Show first, middle, last date labels at >= 14px font-size
+      const toggleDay = () => {
+        if (state.selectedChartDayByMember.get(memberId) === row.date) {
+          state.selectedChartDayByMember.delete(memberId);
+        } else {
+          state.selectedChartDayByMember.set(memberId, row.date);
+        }
+        renderLeaderboard();
+      };
+      group.addEventListener('click', toggleDay);
+      group.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          toggleDay();
+        }
+      });
+
+      svg.appendChild(group);
+
+      // Show first, middle, last date labels (or selected day) at >= 14px font-size
       if (idx === 0 || idx === slice.length - 1 || idx === Math.floor(slice.length / 2)) {
         const label = document.createElementNS(ns, 'text');
         label.setAttribute('x', String(x + Math.floor(barW / 2)));
-        label.setAttribute('y', '168');
+        label.setAttribute('y', '172');
         label.setAttribute('text-anchor', 'middle');
         label.setAttribute('font-size', '14');
-        label.setAttribute('font-weight', '700');
+        label.setAttribute('font-weight', isToday || isSelected ? '900' : '700');
         label.setAttribute('fill', 'currentColor');
         label.textContent = row.date.slice(5);
         svg.appendChild(label);
@@ -234,6 +468,36 @@
     });
 
     wrap.appendChild(svg);
+
+    const selectedRow = selectedDate ? slice.find((r) => r.date === selectedDate) : null;
+    if (selectedRow) {
+      const panel = el('div', 'exact-detail-panel');
+      const head = el('div', 'exact-detail-head');
+      const dateLabel = selectedRow.date === shanghaiToday ? `${selectedRow.date}（今日实时）` : selectedRow.date;
+      head.appendChild(el('span', 'exact-detail-date', dateLabel));
+      head.appendChild(el('span', 'exact-detail-total', `${formatExactTokens(selectedRow.totalTokens)} Tokens · ${formatMicroUsdDisplay(selectedRow.costMicroUsd, true)}`));
+      panel.appendChild(head);
+
+      if (Array.isArray(selectedRow.models) && selectedRow.models.length > 0) {
+        const list = el('div', 'exact-detail-list');
+        for (const mod of selectedRow.models) {
+          const v = resolveAiVendor(mod.name);
+          const itemRow = el('div', 'exact-detail-item');
+          const nameWrap = el('span', 'exact-detail-name');
+          nameWrap.append(makeVendorDot(v.color), el('span', 'truncate-text', mod.name));
+          const valText = `${formatExactTokens(mod.totalTokens)} (${formatExactPercent(mod.totalTokens, selectedRow.totalTokens)})`;
+          itemRow.append(nameWrap, el('span', 'exact-detail-val', valText));
+          list.appendChild(itemRow);
+        }
+        panel.appendChild(list);
+      } else {
+        panel.appendChild(el('p', 'chart-click-hint', '该历史日期未上报分模型明细，仅含当日汇总'));
+      }
+      wrap.appendChild(panel);
+    } else {
+      wrap.appendChild(el('p', 'chart-click-hint', '点击任意柱子查看当日精确 Token 明细'));
+    }
+
     if (historyState === 'partial') {
       wrap.appendChild(el('p', 'muted-text', '提示：当前仅包含部分历史日期（未上报日期未计为 0）。'));
     }
@@ -246,8 +510,14 @@
 
     const pKey = state.period;
     const siteP = snap.summary.periods[pKey];
-    document.getElementById('kpiTotalTokens').textContent = formatTokensDisplay(siteP.totalTokens);
+    const kpiTokEl = document.getElementById('kpiTotalTokens');
+    kpiTokEl.textContent = state.showExactKpiTokens
+      ? formatExactTokens(siteP.totalTokens)
+      : formatTokensDisplay(siteP.totalTokens);
+    kpiTokEl.title = `精确 Token：${formatExactTokens(siteP.totalTokens)}（点击切换显示）`;
+    kpiTokEl.classList.add('is-clickable');
     document.getElementById('kpiTotalCost').textContent = formatMicroUsdDisplay(siteP.costMicroUsd);
+    document.getElementById('kpiTotalCost').title = `精确微美元估算：${formatMicroUsdDisplay(siteP.costMicroUsd, true)}`;
     document.getElementById('kpiMembers').textContent = `${snap.summary.onlineMembers} / ${snap.summary.memberCount}`;
     document.getElementById('calendarNote').textContent = `${snap.calendarLabel}（${snap.shanghaiToday}）`;
 
@@ -293,21 +563,34 @@
           chips.appendChild(el('span', 'model-chip', '暂无用量'));
         } else {
           for (const mod of topModels) {
-            chips.appendChild(el('span', 'model-chip', mod.name));
+            const chip = el('span', 'model-chip');
+            chip.append(makeVendorDot(resolveAiVendor(mod.name).color), el('span', 'truncate-text', mod.name));
+            chips.appendChild(chip);
           }
         }
         ident.appendChild(chips);
 
         const barWrap = el('div', 'bar-wrap');
-        const track = el('div', 'bar-track');
-        const fill = el('div', 'bar-fill');
-        const pct = bigPercent(mp.totalTokens, topTokens);
-        fill.style.width = `${pct}%`;
-        fill.style.background = APPROVED_COLORS.includes(m.avatarColor) ? m.avatarColor : '#FF4D9D';
-        track.appendChild(fill);
+        const track = el('div', 'bar-track is-interactive');
+        track.title = `精确 Token：${formatExactTokens(mp.totalTokens)}（点击查看各 AI 精确明细）`;
+        const rawPct = bigPercent(mp.totalTokens, topTokens);
+        const outerPct = BigInt(mp.totalTokens || '0') > 0n ? Math.max(1.5, rawPct) : 0;
+        track.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, outerPct));
+        const toggleMemberExact = (ev) => {
+          ev.stopPropagation();
+          if (state.expandedMemberBars.has(m.id)) {
+            state.expandedMemberBars.delete(m.id);
+          } else {
+            state.expandedMemberBars.add(m.id);
+          }
+          renderLeaderboard();
+        };
+        track.addEventListener('click', toggleMemberExact);
         barWrap.appendChild(track);
 
-        const nums = el('div', 'member-numbers');
+        const nums = el('div', 'member-numbers is-clickable');
+        nums.title = `精确 Token：${formatExactTokens(mp.totalTokens)}（点击查看精确明细）`;
+        nums.addEventListener('click', toggleMemberExact);
         nums.appendChild(el('p', 'num-tokens', `${formatTokensDisplay(mp.totalTokens)}`));
         const costP = el('p', 'num-cost', `估算 ${formatMicroUsdDisplay(mp.costMicroUsd)}`);
         costP.title = `精确微美元估算：${formatMicroUsdDisplay(mp.costMicroUsd, true)}`;
@@ -319,6 +602,29 @@
           renderLeaderboard();
         });
         card.appendChild(btn);
+
+        if (state.expandedMemberBars.has(m.id)) {
+          const exactStrip = el('div', 'member-exact-strip');
+          const exactHead = el('div', 'exact-detail-head');
+          exactHead.appendChild(el('span', 'exact-detail-date', `精确总计：${formatExactTokens(mp.totalTokens)} Tokens`));
+          exactHead.appendChild(el('span', 'exact-detail-total', `估算 ${formatMicroUsdDisplay(mp.costMicroUsd, true)}`));
+          exactStrip.appendChild(exactHead);
+
+          const vendorGroups = aggregateModelsByVendor(mp.models, mp.totalTokens, mp.costMicroUsd);
+          if (vendorGroups.length > 0) {
+            const pills = el('div', 'vendor-legend');
+            for (const vg of vendorGroups) {
+              const pill = el('span', 'vendor-pill is-static');
+              pill.append(
+                makeVendorDot(vg.vendor.color),
+                el('span', '', `${vg.vendor.label} ${formatExactTokens(vg.totalTokens)} (${formatExactPercent(vg.totalTokens, mp.totalTokens)})`)
+              );
+              pills.appendChild(pill);
+            }
+            exactStrip.appendChild(pills);
+          }
+          card.appendChild(exactStrip);
+        }
 
         if (state.expandedMemberId === m.id) {
           const drawer = el('div', 'member-drawer');
@@ -334,17 +640,54 @@
               ? mp.models
               : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
             for (const item of visibleMemberModels) {
-              const row = el('div', 'model-bar-row');
-              row.appendChild(el('span', 'model-bar-name', item.name));
+              const vendor = resolveAiVendor(item.name);
+              const mKey = `member:${m.id}:${pKey}:${item.name}`;
+              const isModelOpen = state.selectedModelKeys.has(mKey);
+
+              const rowWrap = el('div', 'model-row-wrap');
+              const row = el('div', isModelOpen ? 'model-bar-row is-clickable is-active' : 'model-bar-row is-clickable');
+              row.setAttribute('role', 'button');
+              row.tabIndex = 0;
+              row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
+              row.title = `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens（点击查看详情）`;
+
+              const nameEl = el('span', 'model-bar-name');
+              nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+              row.appendChild(nameEl);
+
               const mTrack = el('div', 'bar-track');
               const mFill = el('div', 'bar-fill');
               mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
+              mFill.style.background = vendor.color;
               mTrack.appendChild(mFill);
               row.appendChild(mTrack);
+
               const valEl = el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`);
-              valEl.title = formatMicroUsdDisplay(item.costMicroUsd);
+              valEl.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
               row.appendChild(valEl);
-              mList.appendChild(row);
+
+              const toggleModel = () => {
+                if (state.selectedModelKeys.has(mKey)) state.selectedModelKeys.delete(mKey);
+                else state.selectedModelKeys.add(mKey);
+                renderLeaderboard();
+              };
+              row.addEventListener('click', toggleModel);
+              row.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                  ev.preventDefault();
+                  toggleModel();
+                }
+              });
+
+              rowWrap.appendChild(row);
+              if (isModelOpen) {
+                rowWrap.appendChild(el(
+                  'div',
+                  'model-exact-subrow',
+                  `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens · 占比 ${formatExactPercent(item.totalTokens, mp.totalTokens)} · 估算 ${formatMicroUsdDisplay(item.costMicroUsd, true)}`
+                ));
+              }
+              mList.appendChild(rowWrap);
             }
             leftCol.appendChild(mList);
             if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
@@ -371,7 +714,7 @@
 
           const rightCol = el('div');
           rightCol.appendChild(el('h3', 'drawer-block-title', '近 14 天每日用量趋势'));
-          rightCol.appendChild(buildDailySvgChart(m.daily30, m.historyState));
+          rightCol.appendChild(buildDailySvgChart(m.id, m.daily30, m.historyState, snap.shanghaiToday));
 
           drawer.append(leftCol, rightCol);
           card.appendChild(drawer);
@@ -387,21 +730,98 @@
     if (!siteP.models || siteP.models.length === 0) {
       siteCard.appendChild(el('p', 'muted-text', '本周期暂无全站模型统计'));
     } else {
-      const palette = ['#FF4D9D', '#FFD000', '#1E5EFF', '#FF2E3B', '#00D2FF'];
+      const siteVendorGroups = aggregateModelsByVendor(siteP.models, siteP.totalTokens, siteP.costMicroUsd);
+      if (siteVendorGroups.length > 0) {
+        const overviewWrap = el('div', 'site-vendor-overview');
+        const toggleSiteVendor = (vendorId) => {
+          state.selectedSiteVendorId = state.selectedSiteVendorId === vendorId ? null : vendorId;
+          renderLeaderboard();
+        };
+        const bigTrack = el('div', 'bar-track bar-track-lg is-interactive');
+        bigTrack.appendChild(buildProportionalBarStack(siteP.models, siteP.totalTokens, siteP.costMicroUsd, 100, toggleSiteVendor));
+        overviewWrap.appendChild(bigTrack);
+
+        const legend = el('div', 'vendor-legend');
+        for (const vg of siteVendorGroups) {
+          const isAct = state.selectedSiteVendorId === vg.vendor.id;
+          const pillBtn = el('button', isAct ? 'vendor-pill is-active' : 'vendor-pill');
+          pillBtn.type = 'button';
+          pillBtn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+          pillBtn.append(
+            makeVendorDot(vg.vendor.color),
+            el('span', '', `${vg.vendor.label} ${formatExactPercent(vg.totalTokens, siteP.totalTokens)}`)
+          );
+          pillBtn.addEventListener('click', () => toggleSiteVendor(vg.vendor.id));
+          legend.appendChild(pillBtn);
+        }
+        overviewWrap.appendChild(legend);
+
+        const activeVendor = siteVendorGroups.find((vg) => vg.vendor.id === state.selectedSiteVendorId);
+        if (activeVendor) {
+          const vPanel = el('div', 'exact-detail-panel');
+          const vHead = el('div', 'exact-detail-head');
+          const vTitle = el('span', 'exact-detail-name');
+          vTitle.append(makeVendorDot(activeVendor.vendor.color), el('span', '', `${activeVendor.vendor.label}（${activeVendor.modelCount} 个模型）`));
+          vHead.append(
+            vTitle,
+            el('span', 'exact-detail-total', `${formatExactTokens(activeVendor.totalTokens)} Tokens (${formatExactPercent(activeVendor.totalTokens, siteP.totalTokens)}) · ${formatMicroUsdDisplay(activeVendor.costMicroUsd, true)}`)
+          );
+          vPanel.appendChild(vHead);
+          overviewWrap.appendChild(vPanel);
+        }
+        siteCard.appendChild(overviewWrap);
+      }
+
       const visibleSiteModels = state.showAllSiteModels
         ? siteP.models
         : siteP.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
-      visibleSiteModels.forEach((item, idx) => {
-        const row = el('div', 'model-bar-row');
-        row.appendChild(el('span', 'model-bar-name', item.name));
+      visibleSiteModels.forEach((item) => {
+        const vendor = resolveAiVendor(item.name);
+        const sKey = `site:${pKey}:${item.name}`;
+        const isModelOpen = state.selectedModelKeys.has(sKey);
+
+        const rowWrap = el('div', 'model-row-wrap');
+        const row = el('div', isModelOpen ? 'model-bar-row is-clickable is-active' : 'model-bar-row is-clickable');
+        row.setAttribute('role', 'button');
+        row.tabIndex = 0;
+        row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
+        row.title = `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens（点击查看详情）`;
+
+        const nameEl = el('span', 'model-bar-name');
+        nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+        row.appendChild(nameEl);
+
         const track = el('div', 'bar-track');
         const fill = el('div', 'bar-fill');
         fill.style.width = `${bigPercent(item.totalTokens, siteP.totalTokens)}%`;
-        fill.style.background = palette[idx % palette.length];
+        fill.style.background = vendor.color;
         track.appendChild(fill);
         row.appendChild(track);
+
         row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
-        siteCard.appendChild(row);
+
+        const toggleSiteModel = () => {
+          if (state.selectedModelKeys.has(sKey)) state.selectedModelKeys.delete(sKey);
+          else state.selectedModelKeys.add(sKey);
+          renderLeaderboard();
+        };
+        row.addEventListener('click', toggleSiteModel);
+        row.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            toggleSiteModel();
+          }
+        });
+
+        rowWrap.appendChild(row);
+        if (isModelOpen) {
+          rowWrap.appendChild(el(
+            'div',
+            'model-exact-subrow',
+            `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens · 占比 ${formatExactPercent(item.totalTokens, siteP.totalTokens)} · 估算 ${formatMicroUsdDisplay(item.costMicroUsd, true)}`
+          ));
+        }
+        siteCard.appendChild(rowWrap);
       });
       if (siteP.models.length > SITE_MODELS_COLLAPSED_COUNT) {
         const toggleRow = el('div', 'models-toggle-row');
@@ -1113,6 +1533,13 @@
   }
 
   // Boot: derive server origin & optional apex main-site link dynamically
+  const kpiTokNode = document.getElementById('kpiTotalTokens');
+  if (kpiTokNode) {
+    kpiTokNode.addEventListener('click', () => {
+      state.showExactKpiTokens = !state.showExactKpiTokens;
+      renderLeaderboard();
+    });
+  }
   const guideOriginEl = document.getElementById('guideServerOrigin');
   if (guideOriginEl) {
     guideOriginEl.textContent = window.location.origin;

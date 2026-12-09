@@ -362,7 +362,7 @@ class MinimalTenantStore {
               incomingDaily[dk] = { t: t.toString(), c: c.toString() };
               rawDailyByDate[dk] = row;
             }
-            const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-8);
+            const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-15);
             for (const dk of recentWeekKeys) {
               const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
               if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
@@ -502,7 +502,7 @@ class MinimalTenantStore {
             }
           }
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
-          trimDailyBuckets(weekDays, 8);
+          trimDailyBuckets(weekDays, 15);
 
           store.devices[opaqueId] = {
             lastReceivedAt: nowIso,
@@ -666,7 +666,7 @@ class MinimalTenantStore {
           };
         }
       }
-      trimDailyBuckets(weekDays, 8);
+      trimDailyBuckets(weekDays, 15);
 
       // If duplicate HMAC collides, merge deterministically or keep latest
       const fallbackNowIso = new Date(this.nowFn()).toISOString();

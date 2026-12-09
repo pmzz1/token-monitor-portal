@@ -16,7 +16,7 @@ const {
 const NICKNAME_RE = /^[\p{L}\p{N}_\- ]{2,20}$/u;
 const MODEL_SAFE_RE = /^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$/;
 const KNOWN_MODEL_PREFIXES = [
-  'claude-', 'gpt-', 'o1', 'o3', 'o4', 'gemini-', 'deepseek-', 'qwen',
+  'claude-', 'gpt-', 'o1', 'o3', 'o4', 'gemini-', 'deepseek-', 'qwen', 'qwq', 'qvq',
   'kimi', 'glm-', 'llama', 'mistral', 'codex', 'grok', 'sonnet', 'opus',
   'haiku', 'command-', 'minimax', 'doubao', 'yi-', 'ernie', 'moonshot',
   'step-', 'sonar', 'chatgpt-', 'gemma-', 'phi-', 'nova-', 'jamba-',
@@ -309,7 +309,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
           daily[dk] = { t: t.toString(), c: c.toString() };
         }
       }
-      const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-8);
+      const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-15);
       for (const dk of recentWeekKeys) {
         if (dk === todayKey) continue;
         const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
@@ -514,12 +514,66 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     else if (dev.historyState === 'partial') anyPartial = true;
     else if (dev.historyState === 'cleared') anyCleared = true;
 
-    if (dev.daily && typeof dev.daily === 'object') {
-      for (const [dk, row] of Object.entries(dev.daily)) {
-        if (!isValidDateKey(dk) || !row || typeof row !== 'object') continue;
-        if (!dailyAgg[dk]) dailyAgg[dk] = { t: 0n, c: 0n };
-        dailyAgg[dk].t += BigInt(row.t || '0');
-        dailyAgg[dk].c += BigInt(row.c || '0');
+    const devDailyObj = (dev.daily && typeof dev.daily === 'object') ? dev.daily : null;
+    const devDates = new Set(devDailyObj ? Object.keys(devDailyObj) : []);
+    const liveTodayObj = (isValidDateKey(devTodayKey) && dev.periods?.today && typeof dev.periods.today === 'object')
+      ? dev.periods.today
+      : null;
+    if (liveTodayObj) {
+      const liveTok = BigInt(liveTodayObj.totalTokens || '0');
+      const liveCost = BigInt(liveTodayObj.costMicroUsd || '0');
+      if (liveTok > 0n || liveCost > 0n) devDates.add(devTodayKey);
+    }
+
+    for (const dk of devDates) {
+      if (!isValidDateKey(dk)) continue;
+      const histRow = devDailyObj && devDailyObj[dk] && typeof devDailyObj[dk] === 'object' ? devDailyObj[dk] : null;
+      const histT = histRow ? BigInt(histRow.t || '0') : 0n;
+      const histC = histRow ? BigInt(histRow.c || '0') : 0n;
+
+      let useT = histT;
+      let useC = histC;
+      let srcModels = null;
+      let srcModelCosts = null;
+
+      if (liveTodayObj && dk === devTodayKey) {
+        const liveT = BigInt(liveTodayObj.totalTokens || '0');
+        const liveC = BigInt(liveTodayObj.costMicroUsd || '0');
+        if (!histRow || liveT >= histT) {
+          useT = liveT;
+          useC = liveC;
+          srcModels = liveTodayObj.models;
+          srcModelCosts = liveTodayObj.modelCosts;
+        } else {
+          const wd = dev.weekDays && typeof dev.weekDays === 'object' ? dev.weekDays[dk] : null;
+          srcModels = wd?.m || liveTodayObj.models;
+          srcModelCosts = wd?.mc || liveTodayObj.modelCosts;
+        }
+      } else {
+        if (!histRow) continue;
+        const wd = dev.weekDays && typeof dev.weekDays === 'object' ? dev.weekDays[dk] : null;
+        srcModels = wd?.m || null;
+        srcModelCosts = wd?.mc || null;
+      }
+
+      if (!dailyAgg[dk]) {
+        dailyAgg[dk] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
+      }
+      dailyAgg[dk].t += useT;
+      dailyAgg[dk].c += useC;
+      if (srcModels && typeof srcModels === 'object') {
+        for (const [mKey, mVal] of Object.entries(srcModels)) {
+          const canon = sanitizeModelName(mKey);
+          const mv = BigInt(mVal || '0');
+          if (mv > 0n) dailyAgg[dk].models[canon] = (dailyAgg[dk].models[canon] || 0n) + mv;
+        }
+      }
+      if (srcModelCosts && typeof srcModelCosts === 'object') {
+        for (const [mKey, cVal] of Object.entries(srcModelCosts)) {
+          const canon = sanitizeModelName(mKey);
+          const cv = BigInt(cVal || '0');
+          if (cv > 0n) dailyAgg[dk].modelCosts[canon] = (dailyAgg[dk].modelCosts[canon] || 0n) + cv;
+        }
       }
     }
   }
@@ -531,12 +585,31 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
 
   // Keep last 30 calendar days sorted ascending for public API trend charts
   const sortedDays = Object.keys(dailyAgg).sort().slice(-30);
-  const daily30 = sortedDays.map((date) => ({
-    date,
-    totalTokens: dailyAgg[date].t.toString(),
-    costMicroUsd: dailyAgg[date].c.toString(),
-    costUsdExact: formatMicroUsdExact(dailyAgg[date].c)
-  }));
+  const modelStartIdx = Math.max(0, sortedDays.length - 14);
+  const daily30 = sortedDays.map((date, idx) => {
+    const bucket = dailyAgg[date];
+    const entry = {
+      date,
+      totalTokens: bucket.t.toString(),
+      costMicroUsd: bucket.c.toString(),
+      costUsdExact: formatMicroUsdExact(bucket.c)
+    };
+    if (idx >= modelStartIdx && Object.keys(bucket.models).length > 0) {
+      const folded = foldModelsToCap(bucket.models, bucket.modelCosts, 32);
+      entry.models = Object.entries(folded.models)
+        .map(([name, tok]) => ({
+          name,
+          totalTokens: tok.toString(),
+          costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
+          costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
+        }))
+        .sort((a, b) => {
+          const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
+          return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
+        });
+    }
+    return entry;
+  });
 
   function serializePeriod(p) {
     const folded = foldModelsToCap(p.models, p.modelCosts, 32);

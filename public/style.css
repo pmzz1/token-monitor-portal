@@ -251,6 +251,10 @@ button, input, select, textarea, a, p, span, li, label, code {
   word-break: break-all;
 }
 
+.kpi-value.is-clickable {
+  cursor: pointer;
+}
+
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -387,7 +391,9 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .model-chip {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   padding: 3px 13px;
   font-size: 18px;
   font-weight: 700;
@@ -396,8 +402,23 @@ button, input, select, textarea, a, p, span, li, label, code {
   background: var(--surface-alt);
   max-width: 275px;
   overflow: hidden;
+  white-space: nowrap;
+}
+
+.vendor-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.truncate-text {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  min-width: 0;
 }
 
 .bar-wrap {
@@ -414,6 +435,38 @@ button, input, select, textarea, a, p, span, li, label, code {
   overflow: hidden;
 }
 
+.bar-track.is-interactive {
+  cursor: pointer;
+  transition: transform 0.1s ease, box-shadow 0.1s ease;
+}
+
+.bar-track.is-interactive:hover {
+  transform: translateY(-1px);
+  box-shadow: 2px 2px 0 var(--border);
+}
+
+.bar-track-lg {
+  height: 24px;
+}
+
+.bar-stack {
+  display: flex;
+  height: 100%;
+  min-width: 6px;
+  overflow: hidden;
+}
+
+.bar-seg {
+  height: 100%;
+  min-width: 2px;
+  border-right: 1.5px solid var(--border);
+  flex-shrink: 0;
+}
+
+.bar-seg:last-child {
+  border-right: none;
+}
+
 .bar-fill {
   height: 100%;
   background: var(--pink);
@@ -424,6 +477,19 @@ button, input, select, textarea, a, p, span, li, label, code {
   text-align: right;
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+.member-numbers.is-clickable {
+  cursor: pointer;
+}
+
+.member-exact-strip {
+  border-top: 2px dashed var(--border);
+  background: var(--surface-alt);
+  padding: 16px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .num-tokens {
@@ -461,6 +527,12 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 18px;
 }
 
+.model-row-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .model-bar-row {
   display: grid;
   grid-template-columns: minmax(175px, 300px) 1fr minmax(150px, auto);
@@ -468,12 +540,31 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 18px;
 }
 
+.model-bar-row.is-clickable {
+  cursor: pointer;
+  padding: 6px 10px;
+  margin: -6px -10px;
+  border-radius: 10px;
+  transition: background 0.12s ease;
+}
+
+.model-bar-row.is-clickable:hover,
+.model-bar-row.is-clickable.is-active {
+  background: var(--surface-alt);
+}
+
+.member-drawer .model-bar-row.is-clickable:hover,
+.member-drawer .model-bar-row.is-clickable.is-active {
+  background: var(--surface);
+}
+
 .model-bar-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
   font-size: 19px;
   font-weight: 800;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .model-bar-val {
@@ -482,6 +573,153 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-size: 19px;
   font-weight: 800;
   text-align: right;
+}
+
+.model-exact-subrow {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--surface-alt);
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 14px;
+}
+
+.member-drawer .model-exact-subrow {
+  background: var(--surface);
+}
+
+.site-vendor-overview {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 14px;
+  border-bottom: 2px dashed var(--border);
+}
+
+.vendor-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vendor-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  font-size: 18px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--border);
+  transition: transform 0.1s ease, background 0.1s ease;
+}
+
+.vendor-pill.is-static {
+  cursor: default;
+  box-shadow: none;
+}
+
+.vendor-pill:not(.is-static):hover {
+  transform: translate(-1px, -1px);
+  background: var(--surface-alt);
+}
+
+.vendor-pill.is-active {
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.exact-detail-panel {
+  margin-top: 10px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 2.5px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 3px 3px 0 var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.exact-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.exact-detail-date {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 900;
+}
+
+.exact-detail-total {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.exact-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 2px dashed var(--border);
+  padding-top: 8px;
+}
+
+.exact-detail-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.exact-detail-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.exact-detail-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.chart-bar-group {
+  cursor: pointer;
+}
+
+.chart-bar-group:hover .chart-bar-outline {
+  stroke-width: 3;
+}
+
+.chart-bar-outline {
+  stroke: var(--border);
+}
+
+.chart-click-hint {
+  margin: 6px 0 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
 .models-toggle-row {
@@ -844,6 +1082,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   }
   .btn-compact {
     padding: 8px 16px;
+    font-size: 16px;
+  }
+  .vendor-pill, .model-exact-subrow, .exact-detail-date, .exact-detail-total, .exact-detail-item, .exact-detail-val, .chart-click-hint {
     font-size: 16px;
   }
   .kpi-value {

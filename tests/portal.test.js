@@ -14,7 +14,7 @@ const { acquireInstanceLock } = require('../src/instanceLock');
 const { reconcileRestoredData } = require('../src/backupCoordinator');
 const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
 const { parseWireTokenBigInt, parseWireUsdToMicroBigInt, formatMicroUsdExact } = require('../src/wireNumbers');
-const { getShanghaiCalendarKeys } = require('../src/sanitizer');
+const { getShanghaiCalendarKeys, sanitizeModelName } = require('../src/sanitizer');
 
 const ORIGIN = 'https://token.example.com';
 const OWNER_SECRET = 'test-owner-secret-super-strong-001';
@@ -649,6 +649,16 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(kitaWeekBefore.periods.week.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
     assert.equal(kitaWeekBefore.periods.allTime.models.find((x) => x.name === 'muse-spark').totalTokens, '2000');
 
+    // Verify daily30['2026-12-31'] uses fresher live periods.today (1000 > stale 900) + headless muse (500) = 1500 with per-model breakdown!
+    const dec31Daily = kitaWeekBefore.daily30.find((d) => d.date === '2026-12-31');
+    assert.ok(dec31Daily, 'daily30 contains 2026-12-31');
+    assert.equal(dec31Daily.totalTokens, '1500', 'daily30 today reflects live periods.today + headless agent');
+    assert.equal(dec31Daily.models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '600');
+    assert.equal(dec31Daily.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
+    assert.equal(dec31Daily.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
+    assert.equal(sanitizeModelName('qwq-32b'), 'qwq-32b');
+    assert.equal(sanitizeModelName('qvq-max'), 'qvq-max');
+
     // Cross midnight into Friday 2027-01-01 00:01 Asia/Shanghai (still same ISO week Mon 2026-12-28..Sun 2027-01-03!)
     fakeNowMs = Date.parse('2026-12-31T16:01:00.000Z');
     await httpReq({
@@ -1241,6 +1251,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('showAllSiteModels'), true, 'Site-wide expand all models state present');
   assert.equal(js.includes('expandedMemberModels'), true, 'Per-member expand all models state present');
   assert.equal(js.includes('展开全部'), true, 'Expand all button label present');
+  assert.equal(js.includes('resolveAiVendor'), true, 'AI vendor color resolver present');
+  assert.equal(js.includes('formatExactTokens'), true, 'Exact token formatter present');
+  assert.equal(html.includes('/style.css?v=1.5'), true, 'CSS cache-buster v1.5 present');
+  assert.equal(html.includes('/app.js?v=1.5'), true, 'JS cache-buster v1.5 present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {
