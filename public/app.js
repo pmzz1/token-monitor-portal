@@ -471,17 +471,6 @@
       outline.setAttribute('stroke-width', isSelected ? '3.5' : '2');
       group.appendChild(outline);
 
-      if (isSelected) {
-        const marker = document.createElementNS(ns, 'circle');
-        marker.setAttribute('cx', String(x + Math.floor(barW / 2)));
-        marker.setAttribute('cy', String(Math.max(6, y - 7)));
-        marker.setAttribute('r', '4');
-        marker.setAttribute('fill', '#FF4D9D');
-        marker.setAttribute('class', 'chart-bar-outline');
-        marker.setAttribute('stroke-width', '1.5');
-        group.appendChild(marker);
-      }
-
       const title = document.createElementNS(ns, 'title');
       title.textContent = `${row.detailLabel}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}`;
       group.appendChild(title);
