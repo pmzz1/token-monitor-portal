@@ -341,7 +341,7 @@
     svg.setAttribute('viewBox', '0 0 420 184');
     svg.setAttribute('class', 'chart-svg');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', '近 14 天每日用量柱状图，点击柱子可查看当日精确 Token 明细');
+    svg.setAttribute('aria-label', '近 14 天每日用量柱状图');
 
     const padLeft = 10;
     const topPad = 18;
@@ -431,7 +431,7 @@
       }
 
       const title = document.createElementNS(ns, 'title');
-      title.textContent = `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}（点击查看明细）`;
+      title.textContent = `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}`;
       group.appendChild(title);
 
       const toggleDay = () => {
@@ -488,12 +488,8 @@
           list.appendChild(itemRow);
         }
         panel.appendChild(list);
-      } else {
-        panel.appendChild(el('p', 'chart-click-hint', '该历史日期未上报分模型明细，仅含当日汇总'));
       }
       wrap.appendChild(panel);
-    } else {
-      wrap.appendChild(el('p', 'chart-click-hint', '点击任意柱子查看当日精确 Token 明细'));
     }
 
     if (historyState === 'partial') {
@@ -512,7 +508,7 @@
     kpiTokEl.textContent = state.showExactKpiTokens
       ? formatExactTokens(siteP.totalTokens)
       : formatTokensDisplay(siteP.totalTokens);
-    kpiTokEl.title = `精确 Token：${formatExactTokens(siteP.totalTokens)}（点击切换显示）`;
+    kpiTokEl.title = `${formatExactTokens(siteP.totalTokens)} Tokens`;
     kpiTokEl.classList.add('is-clickable');
     document.getElementById('kpiTotalCost').textContent = formatMicroUsdDisplay(siteP.costMicroUsd);
     document.getElementById('kpiTotalCost').title = `精确微美元估算：${formatMicroUsdDisplay(siteP.costMicroUsd, true)}`;
@@ -620,7 +616,7 @@
               row.setAttribute('role', 'button');
               row.tabIndex = 0;
               row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
-              row.title = `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens（点击查看详情）`;
+              row.title = `${vendor.label} · ${formatExactTokens(item.totalTokens)} Tokens`;
 
               const nameEl = el('span', 'model-bar-name');
               nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
@@ -756,7 +752,7 @@
         row.setAttribute('role', 'button');
         row.tabIndex = 0;
         row.setAttribute('aria-expanded', isModelOpen ? 'true' : 'false');
-        row.title = `${vendor.label} · 精确 ${formatExactTokens(item.totalTokens)} Tokens（点击查看详情）`;
+        row.title = `${vendor.label} · ${formatExactTokens(item.totalTokens)} Tokens`;
 
         const nameEl = el('span', 'model-bar-name');
         nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));

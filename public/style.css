@@ -702,13 +702,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   stroke: var(--border);
 }
 
-.chart-click-hint {
-  margin: 6px 0 0;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
 .models-toggle-row {
   display: flex;
   justify-content: center;
@@ -1071,7 +1064,7 @@ button, input, select, textarea, a, p, span, li, label, code {
     padding: 8px 16px;
     font-size: 16px;
   }
-  .vendor-pill, .model-exact-subrow, .exact-detail-date, .exact-detail-total, .exact-detail-item, .exact-detail-val, .chart-click-hint {
+  .vendor-pill, .model-exact-subrow, .exact-detail-date, .exact-detail-total, .exact-detail-item, .exact-detail-val {
     font-size: 16px;
   }
   .kpi-value {
