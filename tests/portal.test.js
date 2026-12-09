@@ -1253,8 +1253,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('展开全部'), true, 'Expand all button label present');
   assert.equal(js.includes('resolveAiVendor'), true, 'AI vendor color resolver present');
   assert.equal(js.includes('formatExactTokens'), true, 'Exact token formatter present');
-  assert.equal(html.includes('/style.css?v=1.5'), true, 'CSS cache-buster v1.5 present');
-  assert.equal(html.includes('/app.js?v=1.5'), true, 'JS cache-buster v1.5 present');
+  assert.equal(js.includes('今日实时'), false, 'No 今日实时 suffix on today chart detail');
+  assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
+  assert.equal(html.includes('/style.css?v=1.6'), true, 'CSS cache-buster v1.6 present');
+  assert.equal(html.includes('/app.js?v=1.6'), true, 'JS cache-buster v1.6 present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {

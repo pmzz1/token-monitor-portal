@@ -479,19 +479,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-variant-numeric: tabular-nums;
 }
 
-.member-numbers.is-clickable {
-  cursor: pointer;
-}
-
-.member-exact-strip {
-  border-top: 2px dashed var(--border);
-  background: var(--surface-alt);
-  padding: 16px 26px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .num-tokens {
   font-size: 25px;
   font-weight: 900;

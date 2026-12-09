@@ -41,7 +41,6 @@
     expandedMemberId: null,
     showAllSiteModels: false,
     expandedMemberModels: new Set(),
-    expandedMemberBars: new Set(),
     selectedChartDayByMember: new Map(),
     selectedModelKeys: new Set(),
     selectedSiteVendorId: null,
@@ -473,8 +472,7 @@
     if (selectedRow) {
       const panel = el('div', 'exact-detail-panel');
       const head = el('div', 'exact-detail-head');
-      const dateLabel = selectedRow.date === shanghaiToday ? `${selectedRow.date}（今日实时）` : selectedRow.date;
-      head.appendChild(el('span', 'exact-detail-date', dateLabel));
+      head.appendChild(el('span', 'exact-detail-date', selectedRow.date));
       head.appendChild(el('span', 'exact-detail-total', `${formatExactTokens(selectedRow.totalTokens)} Tokens · ${formatMicroUsdDisplay(selectedRow.costMicroUsd, true)}`));
       panel.appendChild(head);
 
@@ -571,26 +569,13 @@
         ident.appendChild(chips);
 
         const barWrap = el('div', 'bar-wrap');
-        const track = el('div', 'bar-track is-interactive');
-        track.title = `精确 Token：${formatExactTokens(mp.totalTokens)}（点击查看各 AI 精确明细）`;
+        const track = el('div', 'bar-track');
         const rawPct = bigPercent(mp.totalTokens, topTokens);
         const outerPct = BigInt(mp.totalTokens || '0') > 0n ? Math.max(1.5, rawPct) : 0;
         track.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, outerPct));
-        const toggleMemberExact = (ev) => {
-          ev.stopPropagation();
-          if (state.expandedMemberBars.has(m.id)) {
-            state.expandedMemberBars.delete(m.id);
-          } else {
-            state.expandedMemberBars.add(m.id);
-          }
-          renderLeaderboard();
-        };
-        track.addEventListener('click', toggleMemberExact);
         barWrap.appendChild(track);
 
-        const nums = el('div', 'member-numbers is-clickable');
-        nums.title = `精确 Token：${formatExactTokens(mp.totalTokens)}（点击查看精确明细）`;
-        nums.addEventListener('click', toggleMemberExact);
+        const nums = el('div', 'member-numbers');
         nums.appendChild(el('p', 'num-tokens', `${formatTokensDisplay(mp.totalTokens)}`));
         const costP = el('p', 'num-cost', `估算 ${formatMicroUsdDisplay(mp.costMicroUsd)}`);
         costP.title = `精确微美元估算：${formatMicroUsdDisplay(mp.costMicroUsd, true)}`;
@@ -598,33 +583,19 @@
 
         btn.append(rank, avatar, ident, barWrap, nums);
         btn.addEventListener('click', () => {
-          state.expandedMemberId = state.expandedMemberId === m.id ? null : m.id;
+          if (state.expandedMemberId === m.id) {
+            state.expandedMemberId = null;
+            state.selectedChartDayByMember.delete(m.id);
+            const prefix = `member:${m.id}:`;
+            for (const key of Array.from(state.selectedModelKeys)) {
+              if (key.startsWith(prefix)) state.selectedModelKeys.delete(key);
+            }
+          } else {
+            state.expandedMemberId = m.id;
+          }
           renderLeaderboard();
         });
         card.appendChild(btn);
-
-        if (state.expandedMemberBars.has(m.id)) {
-          const exactStrip = el('div', 'member-exact-strip');
-          const exactHead = el('div', 'exact-detail-head');
-          exactHead.appendChild(el('span', 'exact-detail-date', `精确总计：${formatExactTokens(mp.totalTokens)} Tokens`));
-          exactHead.appendChild(el('span', 'exact-detail-total', `估算 ${formatMicroUsdDisplay(mp.costMicroUsd, true)}`));
-          exactStrip.appendChild(exactHead);
-
-          const vendorGroups = aggregateModelsByVendor(mp.models, mp.totalTokens, mp.costMicroUsd);
-          if (vendorGroups.length > 0) {
-            const pills = el('div', 'vendor-legend');
-            for (const vg of vendorGroups) {
-              const pill = el('span', 'vendor-pill is-static');
-              pill.append(
-                makeVendorDot(vg.vendor.color),
-                el('span', '', `${vg.vendor.label} ${formatExactTokens(vg.totalTokens)} (${formatExactPercent(vg.totalTokens, mp.totalTokens)})`)
-              );
-              pills.appendChild(pill);
-            }
-            exactStrip.appendChild(pills);
-          }
-          card.appendChild(exactStrip);
-        }
 
         if (state.expandedMemberId === m.id) {
           const drawer = el('div', 'member-drawer');
@@ -861,6 +832,34 @@
     } catch (_) {}
   }
 
+  let isPointerDown = false;
+  let pointerSafetyTimer = null;
+  let pendingSseRender = false;
+
+  function flushDeferredSseRender() {
+    isPointerDown = false;
+    if (pointerSafetyTimer) {
+      clearTimeout(pointerSafetyTimer);
+      pointerSafetyTimer = null;
+    }
+    if (pendingSseRender) {
+      setTimeout(() => {
+        if (!isPointerDown && pendingSseRender) {
+          pendingSseRender = false;
+          renderLeaderboard();
+        }
+      }, 0);
+    }
+  }
+
+  window.addEventListener('pointerdown', () => {
+    isPointerDown = true;
+    if (pointerSafetyTimer) clearTimeout(pointerSafetyTimer);
+    pointerSafetyTimer = setTimeout(flushDeferredSseRender, 600);
+  }, true);
+  window.addEventListener('pointerup', flushDeferredSseRender, true);
+  window.addEventListener('pointercancel', flushDeferredSseRender, true);
+
   function connectSse() {
     if (state.sse) {
       try { state.sse.close(); } catch (_) {}
@@ -873,7 +872,12 @@
         state.snapshot = JSON.parse(ev.data);
         setLiveIndicator(state.snapshot.ownerStatus === 'degraded' ? 'degraded' : 'online',
           state.snapshot.ownerStatus === 'degraded' ? '实时连接（站长源降级）' : '实时推送已连接');
-        renderLeaderboard();
+        if (isPointerDown) {
+          pendingSseRender = true;
+        } else {
+          pendingSseRender = false;
+          renderLeaderboard();
+        }
       } catch (_) {}
     });
     es.addEventListener('error', () => {
