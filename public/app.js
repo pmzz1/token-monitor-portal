@@ -43,7 +43,6 @@
     expandedMemberModels: new Set(),
     selectedChartDayByMember: new Map(),
     selectedModelKeys: new Set(),
-    selectedSiteVendorId: null,
     showExactKpiTokens: false,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
@@ -218,7 +217,7 @@
     return dot;
   }
 
-  function buildProportionalBarStack(models, totalTokensStr, totalCostMicroStr, outerPct, onSegClick = null) {
+  function buildProportionalBarStack(models, totalTokensStr, totalCostMicroStr, outerPct) {
     const stack = el('div', 'bar-stack');
     stack.style.width = `${outerPct}%`;
     const groups = aggregateModelsByVendor(models, totalTokensStr, totalCostMicroStr);
@@ -234,12 +233,6 @@
       seg.style.width = `${g.widthPct}%`;
       seg.style.background = g.vendor.color;
       seg.title = `${g.vendor.label}: ${formatExactTokens(g.totalTokens)} Tokens (${formatExactPercent(g.totalTokens, totalTokensStr)})`;
-      if (typeof onSegClick === 'function') {
-        seg.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          onSegClick(g.vendor.id);
-        });
-      }
       stack.appendChild(seg);
     }
     return stack;
@@ -762,44 +755,9 @@
     } else {
       const siteVendorGroups = aggregateModelsByVendor(siteP.models, siteP.totalTokens, siteP.costMicroUsd);
       if (siteVendorGroups.length > 0) {
-        const overviewWrap = el('div', 'site-vendor-overview');
-        const toggleSiteVendor = (vendorId) => {
-          state.selectedSiteVendorId = state.selectedSiteVendorId === vendorId ? null : vendorId;
-          renderLeaderboard();
-        };
-        const bigTrack = el('div', 'bar-track bar-track-lg is-interactive');
-        bigTrack.appendChild(buildProportionalBarStack(siteP.models, siteP.totalTokens, siteP.costMicroUsd, 100, toggleSiteVendor));
-        overviewWrap.appendChild(bigTrack);
-
-        const legend = el('div', 'vendor-legend');
-        for (const vg of siteVendorGroups) {
-          const isAct = state.selectedSiteVendorId === vg.vendor.id;
-          const pillBtn = el('button', isAct ? 'vendor-pill is-active' : 'vendor-pill');
-          pillBtn.type = 'button';
-          pillBtn.setAttribute('aria-pressed', isAct ? 'true' : 'false');
-          pillBtn.append(
-            makeVendorDot(vg.vendor.color),
-            el('span', '', `${vg.vendor.label} ${formatExactPercent(vg.totalTokens, siteP.totalTokens)}`)
-          );
-          pillBtn.addEventListener('click', () => toggleSiteVendor(vg.vendor.id));
-          legend.appendChild(pillBtn);
-        }
-        overviewWrap.appendChild(legend);
-
-        const activeVendor = siteVendorGroups.find((vg) => vg.vendor.id === state.selectedSiteVendorId);
-        if (activeVendor) {
-          const vPanel = el('div', 'exact-detail-panel');
-          const vHead = el('div', 'exact-detail-head');
-          const vTitle = el('span', 'exact-detail-name');
-          vTitle.append(makeVendorDot(activeVendor.vendor.color), el('span', '', `${activeVendor.vendor.label}（${activeVendor.modelCount} 个模型）`));
-          vHead.append(
-            vTitle,
-            el('span', 'exact-detail-total', `${formatExactTokens(activeVendor.totalTokens)} Tokens (${formatExactPercent(activeVendor.totalTokens, siteP.totalTokens)}) · ${formatMicroUsdDisplay(activeVendor.costMicroUsd, true)}`)
-          );
-          vPanel.appendChild(vHead);
-          overviewWrap.appendChild(vPanel);
-        }
-        siteCard.appendChild(overviewWrap);
+        const bigTrack = el('div', 'bar-track bar-track-lg');
+        bigTrack.appendChild(buildProportionalBarStack(siteP.models, siteP.totalTokens, siteP.costMicroUsd, 100));
+        siteCard.appendChild(bigTrack);
       }
 
       const visibleSiteModels = state.showAllSiteModels

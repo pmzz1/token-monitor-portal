@@ -436,16 +436,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   overflow: hidden;
 }
 
-.bar-track.is-interactive {
-  cursor: pointer;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
-}
-
-.bar-track.is-interactive:hover {
-  transform: translateY(-1px);
-  box-shadow: 2px 2px 0 var(--border);
-}
-
 .bar-track-lg {
   height: 24px;
 }
@@ -583,53 +573,6 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .member-drawer .model-exact-subrow {
   background: var(--surface);
-}
-
-.site-vendor-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-bottom: 14px;
-  border-bottom: 2px dashed var(--border);
-}
-
-.vendor-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.vendor-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px;
-  font-size: 18px;
-  font-weight: 800;
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  color: var(--ink);
-  background: var(--surface);
-  border: 2px solid var(--border);
-  border-radius: 999px;
-  cursor: pointer;
-  box-shadow: 2px 2px 0 var(--border);
-  transition: transform 0.1s ease, background 0.1s ease;
-}
-
-.vendor-pill.is-static {
-  cursor: default;
-  box-shadow: none;
-}
-
-.vendor-pill:not(.is-static):hover {
-  transform: translate(-1px, -1px);
-  background: var(--surface-alt);
-}
-
-.vendor-pill.is-active {
-  background: var(--ink);
-  color: var(--bg);
 }
 
 .exact-detail-panel {
@@ -1104,9 +1047,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   }
   .models-card {
     padding: 18px 16px;
-  }
-  .vendor-pill {
-    font-size: 15px;
   }
   .model-exact-subrow {
     font-size: 15px;

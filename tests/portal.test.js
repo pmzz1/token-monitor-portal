@@ -1273,8 +1273,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=1.9'), true, 'CSS cache-buster v1.9 present');
-  assert.equal(html.includes('/app.js?v=1.9'), true, 'JS cache-buster v1.9 present');
+  assert.equal(html.includes('/style.css?v=2.0'), true, 'CSS cache-buster v2.0 present');
+  assert.equal(html.includes('/app.js?v=2.0'), true, 'JS cache-buster v2.0 present');
+  assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
   assert.equal(js.includes('近 12 周每周用量趋势'), true, 'Weekly 12-week chart title present');
   assert.equal(js.includes('近 12 个月每月用量趋势'), true, 'Monthly 12-month chart title present');
 
