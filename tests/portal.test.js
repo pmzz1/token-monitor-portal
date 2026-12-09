@@ -656,6 +656,22 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(dec31Daily.models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '600');
     assert.equal(dec31Daily.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
     assert.equal(dec31Daily.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
+
+    // Verify daily14, weekly12, monthly12 period-linked trend series
+    assert.equal(kitaWeekBefore.daily14.length, 14, 'daily14 has 14 consecutive calendar days');
+    assert.equal(kitaWeekBefore.daily14[13].date, '2026-12-31');
+    assert.equal(kitaWeekBefore.daily14[13].totalTokens, '1500');
+    assert.equal(kitaWeekBefore.weekly12.length, 12, 'weekly12 has 12 consecutive ISO weeks');
+    assert.equal(kitaWeekBefore.weekly12[11].weekStart, '2026-12-28');
+    assert.equal(kitaWeekBefore.weekly12[11].weekEnd, '2027-01-03');
+    assert.equal(kitaWeekBefore.weekly12[11].totalTokens, '3500', 'weekly12 current week matches periods.week');
+    assert.equal(kitaWeekBefore.weekly12[11].models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
+    assert.equal(kitaWeekBefore.weekly12[11].models.find((x) => x.name === 'muse-spark').totalTokens, '300');
+    assert.equal(kitaWeekBefore.monthly12.length, 12, 'monthly12 has 12 consecutive calendar months');
+    assert.equal(kitaWeekBefore.monthly12[11].month, '2026-12');
+    assert.equal(kitaWeekBefore.monthly12[11].totalTokens, kitaWeekBefore.periods.month.totalTokens, 'monthly12 current month matches periods.month 1:1');
+    assert.ok(kitaWeekBefore.monthly12[11].models.some((x) => x.name === 'muse-spark'), 'monthly12 current month includes headless muse-spark');
+
     assert.equal(sanitizeModelName('qwq-32b'), 'qwq-32b');
     assert.equal(sanitizeModelName('qvq-max'), 'qvq-max');
 
@@ -1257,8 +1273,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=1.7'), true, 'CSS cache-buster v1.7 present');
-  assert.equal(html.includes('/app.js?v=1.7'), true, 'JS cache-buster v1.7 present');
+  assert.equal(html.includes('/style.css?v=1.8'), true, 'CSS cache-buster v1.8 present');
+  assert.equal(html.includes('/app.js?v=1.8'), true, 'JS cache-buster v1.8 present');
+  assert.equal(js.includes('近 12 周每周用量趋势'), true, 'Weekly 12-week chart title present');
+  assert.equal(js.includes('近 12 个月每月用量趋势'), true, 'Monthly 12-month chart title present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {

@@ -4,6 +4,8 @@ const http = require('node:http');
 const { URL } = require('node:url');
 const {
   getShanghaiCalendarKeys,
+  addDaysToDateKey,
+  addMonthsToMonthKey,
   extractSanitizedDevicesFromHub,
   projectSanitizedDevicesToPublic,
   foldModelsToCap
@@ -258,7 +260,23 @@ class SnapshotEngine {
       allTime: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) }
     };
     const siteDaily = Object.create(null);
+    const siteWeekly = Object.create(null);
+    const siteMonthly = Object.create(null);
     let onlineMembers = 0;
+
+    function addRowToSeriesBucket(mapObj, key, row) {
+      if (!mapObj[key]) {
+        mapObj[key] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
+      }
+      mapObj[key].t += BigInt(row.totalTokens || '0');
+      mapObj[key].c += BigInt(row.costMicroUsd || '0');
+      if (Array.isArray(row.models)) {
+        for (const item of row.models) {
+          mapObj[key].models[item.name] = (mapObj[key].models[item.name] || 0n) + BigInt(item.totalTokens || '0');
+          mapObj[key].modelCosts[item.name] = (mapObj[key].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd || '0');
+        }
+      }
+    }
 
     for (const m of members) {
       if (m.online) onlineMembers += 1;
@@ -271,18 +289,14 @@ class SnapshotEngine {
           sitePeriods[pName].modelCosts[item.name] = (sitePeriods[pName].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd);
         }
       }
-      for (const row of m.daily30) {
-        if (!siteDaily[row.date]) {
-          siteDaily[row.date] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
-        }
-        siteDaily[row.date].t += BigInt(row.totalTokens);
-        siteDaily[row.date].c += BigInt(row.costMicroUsd);
-        if (Array.isArray(row.models)) {
-          for (const item of row.models) {
-            siteDaily[row.date].models[item.name] = (siteDaily[row.date].models[item.name] || 0n) + BigInt(item.totalTokens || '0');
-            siteDaily[row.date].modelCosts[item.name] = (siteDaily[row.date].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd || '0');
-          }
-        }
+      for (const row of (m.daily30 || [])) {
+        addRowToSeriesBucket(siteDaily, row.date, row);
+      }
+      for (const row of (m.weekly12 || [])) {
+        addRowToSeriesBucket(siteWeekly, row.weekStart, row);
+      }
+      for (const row of (m.monthly12 || [])) {
+        addRowToSeriesBucket(siteMonthly, row.month, row);
       }
     }
 
@@ -307,6 +321,22 @@ class SnapshotEngine {
       };
     }
 
+    function formatSiteModels(modelsObj, modelCostsObj) {
+      if (!modelsObj || Object.keys(modelsObj).length === 0) return [];
+      const folded = foldModelsToCap(modelsObj, modelCostsObj || Object.create(null), 32);
+      return Object.entries(folded.models)
+        .map(([name, tok]) => ({
+          name,
+          totalTokens: tok.toString(),
+          costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
+          costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
+        }))
+        .sort((a, b) => {
+          const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
+          return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
+        });
+    }
+
     const sortedSiteDays = Object.keys(siteDaily).sort().slice(-30);
     const siteModelStartIdx = Math.max(0, sortedSiteDays.length - 14);
     const siteDaily30 = sortedSiteDays.map((date, idx) => {
@@ -318,21 +348,66 @@ class SnapshotEngine {
         costUsdExact: formatMicroUsdExact(bucket.c)
       };
       if (idx >= siteModelStartIdx && Object.keys(bucket.models).length > 0) {
-        const folded = foldModelsToCap(bucket.models, bucket.modelCosts, 32);
-        entry.models = Object.entries(folded.models)
-          .map(([name, tok]) => ({
-            name,
-            totalTokens: tok.toString(),
-            costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
-            costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
-          }))
-          .sort((a, b) => {
-            const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
-            return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
-          });
+        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
       }
       return entry;
     });
+
+    const siteDaily14 = [];
+    for (let i = 0; i < 14; i += 1) {
+      const date = addDaysToDateKey(shanghaiToday, i - 13);
+      const bucket = siteDaily[date];
+      const t = bucket ? bucket.t : 0n;
+      const c = bucket ? bucket.c : 0n;
+      const entry = {
+        date,
+        totalTokens: t.toString(),
+        costMicroUsd: c.toString(),
+        costUsdExact: formatMicroUsdExact(c)
+      };
+      if (bucket && Object.keys(bucket.models).length > 0) {
+        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
+      }
+      siteDaily14.push(entry);
+    }
+
+    const siteWeekly12 = [];
+    for (let i = 0; i < 12; i += 1) {
+      const weekStart = addDaysToDateKey(shanghaiWeekStart, (i - 11) * 7);
+      const weekEnd = addDaysToDateKey(weekStart, 6);
+      const bucket = siteWeekly[weekStart];
+      const t = bucket ? bucket.t : 0n;
+      const c = bucket ? bucket.c : 0n;
+      const entry = {
+        weekStart,
+        weekEnd,
+        totalTokens: t.toString(),
+        costMicroUsd: c.toString(),
+        costUsdExact: formatMicroUsdExact(c)
+      };
+      if (bucket && Object.keys(bucket.models).length > 0) {
+        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
+      }
+      siteWeekly12.push(entry);
+    }
+
+    const siteMonthly12 = [];
+    for (let i = 0; i < 12; i += 1) {
+      const month = addMonthsToMonthKey(shanghaiMonth, i - 11);
+      const bucket = siteMonthly[month];
+      const t = bucket ? bucket.t : 0n;
+      const c = bucket ? bucket.c : 0n;
+      const entry = {
+        month,
+        totalTokens: t.toString(),
+        costMicroUsd: c.toString(),
+        costUsdExact: formatMicroUsdExact(c)
+      };
+      if (bucket && Object.keys(bucket.models).length > 0) {
+        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
+      }
+      siteMonthly12.push(entry);
+    }
 
     // Final visibilityRevision re-check right before publishing!
     if (this.visibilityRevision !== startRev || this.closed) {
@@ -359,7 +434,10 @@ class SnapshotEngine {
           month: formatSitePeriod(sitePeriods.month),
           allTime: formatSitePeriod(sitePeriods.allTime)
         },
-        daily30: siteDaily30
+        daily30: siteDaily30,
+        daily14: siteDaily14,
+        weekly12: siteWeekly12,
+        monthly12: siteMonthly12
       },
       members
     };

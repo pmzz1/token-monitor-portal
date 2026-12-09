@@ -21,6 +21,7 @@ const {
 const {
   isValidDateKey,
   isValidMonthKey,
+  getIsoWeekStartKey,
   resolveFallbackCalendarKeysFromTimestamp,
   sanitizeModelName,
   foldModelsToCap,
@@ -146,10 +147,12 @@ function serializeAndCompactMinimalStore(storeObj) {
     return { json, byteLen, compacted: true };
   }
 
-  // Extreme fallback: drop daily rows down to 7 days and strip weekly per-model breakdown if needed
+  // Extreme fallback: drop daily rows down to 7 days and strip weekly/monthly per-model breakdown if needed
   for (const dev of Object.values(storeObj.devices || {})) {
     if (!dev) continue;
     if (dev.weekDays) dev.weekDays = {};
+    if (dev.weekModels) dev.weekModels = {};
+    if (dev.months) dev.months = {};
     if (!dev.daily) continue;
     const didTrunc = trimDailyBuckets(dev.daily, 7);
     if (didTrunc) dev.historyState = 'partial';
@@ -335,6 +338,8 @@ class MinimalTenantStore {
       let historyAction = 'preserve'; // preserve | clear | merge_partial | replace_complete
       const incomingDaily = Object.create(null);
       const incomingWeekDays = Object.create(null);
+      const incomingWeekModels = Object.create(null);
+      const incomingMonths = Object.create(null);
 
       if (hasHistoryProp) {
         const h = payload.history;
@@ -345,12 +350,13 @@ class MinimalTenantStore {
           const activeDaysComplete = h.summary?.activeDaysComplete;
           const dailyArr = Array.isArray(h.daily) ? h.daily : null;
           const dailyTotalsObj = (h.dailyTotals && typeof h.dailyTotals === 'object' && !Array.isArray(h.dailyTotals)) ? h.dailyTotals : null;
+          const monthlyArr = Array.isArray(h.monthly) ? h.monthly : null;
+          const rawDailyByDate = Object.create(null);
 
           if (dailyArr) {
             if (dailyArr.length > 2000) {
               throw Object.assign(new Error('too_many_daily_rows'), { status: 400, code: 'too_many_daily_rows' });
             }
-            const rawDailyByDate = Object.create(null);
             for (const row of dailyArr) {
               if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
               const dk = row.date || row.day || row.key;
@@ -362,11 +368,36 @@ class MinimalTenantStore {
               incomingDaily[dk] = { t: t.toString(), c: c.toString() };
               rawDailyByDate[dk] = row;
             }
-            const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-15);
+            const sortedRawDates = Object.keys(rawDailyByDate).sort();
+            const recentWeekKeys = sortedRawDates.slice(-15);
             for (const dk of recentWeekKeys) {
               const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
               if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
                 incomingWeekDays[dk] = { t: incomingDaily[dk].t, c: incomingDaily[dk].c, m: pm.m, mc: pm.mc };
+              }
+            }
+            const weekAcc = Object.create(null);
+            for (const dk of sortedRawDates.slice(-98)) {
+              if (dk === periodWindows.todayKey) continue;
+              const wk = getIsoWeekStartKey(dk);
+              if (!wk) continue;
+              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              if (Object.keys(pm.m).length === 0 && Object.keys(pm.mc).length === 0) continue;
+              if (!weekAcc[wk]) weekAcc[wk] = { m: Object.create(null), mc: Object.create(null) };
+              for (const [mKey, mv] of Object.entries(pm.m)) {
+                weekAcc[wk].m[mKey] = addDerived20(weekAcc[wk].m[mKey] || 0n, BigInt(mv), 'min_wm_tok');
+              }
+              for (const [mKey, cv] of Object.entries(pm.mc)) {
+                weekAcc[wk].mc[mKey] = addDerived20(weekAcc[wk].mc[mKey] || 0n, BigInt(cv), 'min_wm_cost');
+              }
+            }
+            for (const wk of Object.keys(weekAcc).sort().slice(-13)) {
+              const folded = foldModelsToCap(weekAcc[wk].m, weekAcc[wk].mc, MAX_MODELS_TOTAL);
+              if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+                incomingWeekModels[wk] = {
+                  m: mapBigIntToStringObj(folded.models),
+                  mc: mapBigIntToStringObj(folded.modelCosts)
+                };
               }
             }
           }
@@ -385,13 +416,66 @@ class MinimalTenantStore {
             }
           }
 
+          const explicitMonths = new Set();
+          if (monthlyArr) {
+            if (monthlyArr.length > 600) {
+              throw Object.assign(new Error('too_many_monthly_rows'), { status: 400, code: 'too_many_monthly_rows' });
+            }
+            for (const row of monthlyArr) {
+              if (!row || typeof row !== 'object' || Array.isArray(row)) continue;
+              const mk = row.month || row.key;
+              if (!isValidMonthKey(mk)) continue;
+              const tKey = Object.hasOwn(row, 'totalTokens') ? 'totalTokens' : 'tokens';
+              const cKey = Object.hasOwn(row, 'costUsd') ? 'costUsd' : 'cost';
+              const t = Object.hasOwn(row, tKey) ? parseWireTokenBigInt(getWireSource(row, tKey), row[tKey]) : 0n;
+              const c = Object.hasOwn(row, cKey) ? parseWireUsdToMicroBigInt(getWireSource(row, cKey), row[cKey]) : 0n;
+              const pm = extractPerModelFromDailyRow(row, getWireSource);
+              const entry = { t: t.toString(), c: c.toString() };
+              if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
+                entry.m = pm.m;
+                entry.mc = pm.mc;
+              }
+              incomingMonths[mk] = entry;
+              explicitMonths.add(mk);
+            }
+          }
+          const fallbackMonthAcc = Object.create(null);
+          for (const [dk, dRow] of Object.entries(incomingDaily)) {
+            const mk = dk.slice(0, 7);
+            if (!isValidMonthKey(mk) || explicitMonths.has(mk)) continue;
+            if (!fallbackMonthAcc[mk]) {
+              fallbackMonthAcc[mk] = { t: 0n, c: 0n, m: Object.create(null), mc: Object.create(null) };
+            }
+            fallbackMonthAcc[mk].t = addDerived20(fallbackMonthAcc[mk].t, BigInt(dRow.t || '0'), 'min_fm_tok');
+            fallbackMonthAcc[mk].c = addDerived20(fallbackMonthAcc[mk].c, BigInt(dRow.c || '0'), 'min_fm_cost');
+            if (rawDailyByDate[dk]) {
+              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              for (const [mKey, mv] of Object.entries(pm.m)) {
+                fallbackMonthAcc[mk].m[mKey] = addDerived20(fallbackMonthAcc[mk].m[mKey] || 0n, BigInt(mv), 'min_fm_mtok');
+              }
+              for (const [mKey, cv] of Object.entries(pm.mc)) {
+                fallbackMonthAcc[mk].mc[mKey] = addDerived20(fallbackMonthAcc[mk].mc[mKey] || 0n, BigInt(cv), 'min_fm_mcost');
+              }
+            }
+          }
+          for (const [mk, acc] of Object.entries(fallbackMonthAcc)) {
+            const entry = { t: acc.t.toString(), c: acc.c.toString() };
+            const folded = foldModelsToCap(acc.m, acc.mc, MAX_MODELS_TOTAL);
+            if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+              entry.m = mapBigIntToStringObj(folded.models);
+              entry.mc = mapBigIntToStringObj(folded.modelCosts);
+            }
+            incomingMonths[mk] = entry;
+          }
+          trimDailyBuckets(incomingMonths, 13);
+
           const hasTruncMarker = (Number.isFinite(omittedCount) && omittedCount > 0) || activeDaysComplete === false;
           const incomingKeys = Object.keys(incomingDaily);
           if (hasTruncMarker) {
             historyAction = 'merge_partial';
-          } else if (dailyArr && dailyArr.length === 0 && incomingKeys.length === 0 && (!h.summary || Number(h.summary.activeDays || 0) === 0)) {
+          } else if (dailyArr && dailyArr.length === 0 && incomingKeys.length === 0 && Object.keys(incomingMonths).length === 0 && (!h.summary || Number(h.summary.activeDays || 0) === 0)) {
             historyAction = 'clear';
-          } else if (incomingKeys.length > 0) {
+          } else if (incomingKeys.length > 0 || Object.keys(incomingMonths).length > 0) {
             historyAction = 'replace_complete';
           } else {
             historyAction = 'preserve';
@@ -407,7 +491,9 @@ class MinimalTenantStore {
         periods: { today: todayP, month: monthP, allTime: allTimeP },
         historyAction,
         incomingDaily,
-        incomingWeekDays
+        incomingWeekDays,
+        incomingWeekModels,
+        incomingMonths
       };
     }
 
@@ -449,6 +535,8 @@ class MinimalTenantStore {
         } else {
           const daily = Object.create(null);
           const weekDays = Object.create(null);
+          const weekModels = Object.create(null);
+          const months = Object.create(null);
           let historyState = existingDev ? existingDev.historyState : 'omitted';
 
           if (builtRecord.historyAction === 'preserve') {
@@ -457,6 +545,12 @@ class MinimalTenantStore {
             }
             if (existingDev && existingDev.weekDays) {
               Object.assign(weekDays, existingDev.weekDays);
+            }
+            if (existingDev && existingDev.weekModels) {
+              Object.assign(weekModels, existingDev.weekModels);
+            }
+            if (existingDev && existingDev.months) {
+              Object.assign(months, existingDev.months);
             }
           } else if (builtRecord.historyAction === 'clear') {
             historyState = 'cleared';
@@ -467,13 +561,23 @@ class MinimalTenantStore {
             if (existingDev && existingDev.weekDays) {
               Object.assign(weekDays, existingDev.weekDays);
             }
+            if (existingDev && existingDev.weekModels) {
+              Object.assign(weekModels, existingDev.weekModels);
+            }
+            if (existingDev && existingDev.months) {
+              Object.assign(months, existingDev.months);
+            }
             Object.assign(daily, builtRecord.incomingDaily);
             Object.assign(weekDays, builtRecord.incomingWeekDays);
+            Object.assign(weekModels, builtRecord.incomingWeekModels);
+            Object.assign(months, builtRecord.incomingMonths);
             trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = 'partial';
           } else if (builtRecord.historyAction === 'replace_complete') {
             Object.assign(daily, builtRecord.incomingDaily);
             Object.assign(weekDays, builtRecord.incomingWeekDays);
+            Object.assign(weekModels, builtRecord.incomingWeekModels);
+            Object.assign(months, builtRecord.incomingMonths);
             const didTrunc = trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = didTrunc ? 'partial' : 'complete';
           }
@@ -481,16 +585,44 @@ class MinimalTenantStore {
           // Archive previous day's live periods.today when rolling to a new todayKey so delta-only
           // devices retain weekly models, and never duplicate current todayKey inside weekDays.
           const tk = builtRecord.periodWindows.todayKey;
+          const mk = builtRecord.periodWindows.monthKey;
           if (builtRecord.historyAction !== 'clear') {
             const prevTk = existingDev?.periodWindows?.todayKey;
             const prevTp = existingDev?.periods?.today;
             if (isValidDateKey(prevTk) && prevTk !== tk && prevTp && typeof prevTp === 'object') {
+              const prevAlreadyInDaily = Boolean(existingDev?.daily?.[prevTk]);
               if (!daily[prevTk] || BigInt(prevTp.totalTokens || '0') >= BigInt(daily[prevTk].t || '0')) {
                 daily[prevTk] = { t: prevTp.totalTokens, c: prevTp.costMicroUsd };
               }
               const prevHasModels = Object.keys(prevTp.models || {}).length > 0 || Object.keys(prevTp.modelCosts || {}).length > 0;
               if (prevHasModels && (!weekDays[prevTk] || BigInt(prevTp.totalTokens || '0') >= BigInt(weekDays[prevTk].t || '0'))) {
                 weekDays[prevTk] = { t: prevTp.totalTokens, c: prevTp.costMicroUsd, m: prevTp.models, mc: prevTp.modelCosts };
+              }
+              if (prevHasModels && builtRecord.historyAction === 'preserve' && !prevAlreadyInDaily) {
+                const prevWk = getIsoWeekStartKey(prevTk);
+                if (prevWk) {
+                  const curWm = weekModels[prevWk] || { m: {}, mc: {} };
+                  const mBig = Object.create(null);
+                  const mcBig = Object.create(null);
+                  for (const [k, v] of Object.entries(curWm.m || {})) mBig[k] = BigInt(v || '0');
+                  for (const [k, v] of Object.entries(curWm.mc || {})) mcBig[k] = BigInt(v || '0');
+                  for (const [k, v] of Object.entries(prevTp.models || {})) mBig[k] = addDerived20(mBig[k] || 0n, BigInt(v || '0'), 'roll_wm_tok');
+                  for (const [k, v] of Object.entries(prevTp.modelCosts || {})) mcBig[k] = addDerived20(mcBig[k] || 0n, BigInt(v || '0'), 'roll_wm_cost');
+                  const folded = foldModelsToCap(mBig, mcBig, MAX_MODELS_TOTAL);
+                  weekModels[prevWk] = { m: mapBigIntToStringObj(folded.models), mc: mapBigIntToStringObj(folded.modelCosts) };
+                }
+              }
+            }
+            const prevMk = existingDev?.periodWindows?.monthKey;
+            const prevMp = existingDev?.periods?.month;
+            if (isValidMonthKey(prevMk) && prevMk !== mk && prevMp && typeof prevMp === 'object') {
+              if (!months[prevMk] || BigInt(prevMp.totalTokens || '0') >= BigInt(months[prevMk].t || '0')) {
+                const entry = { t: prevMp.totalTokens, c: prevMp.costMicroUsd };
+                if (Object.keys(prevMp.models || {}).length > 0 || Object.keys(prevMp.modelCosts || {}).length > 0) {
+                  entry.m = prevMp.models;
+                  entry.mc = prevMp.modelCosts;
+                }
+                months[prevMk] = entry;
               }
             }
             if (isValidDateKey(tk)) {
@@ -503,6 +635,8 @@ class MinimalTenantStore {
           }
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
           trimDailyBuckets(weekDays, 15);
+          trimDailyBuckets(weekModels, 13);
+          trimDailyBuckets(months, 13);
 
           store.devices[opaqueId] = {
             lastReceivedAt: nowIso,
@@ -511,7 +645,9 @@ class MinimalTenantStore {
             periods: builtRecord.periods,
             historyState,
             daily,
-            weekDays
+            weekDays,
+            weekModels,
+            months
           };
         }
 
@@ -668,6 +804,42 @@ class MinimalTenantStore {
       }
       trimDailyBuckets(weekDays, 15);
 
+      const weekModels = Object.create(null);
+      for (const [wk, row] of Object.entries(extracted.weekModels || {})) {
+        if (!isValidDateKey(wk) || !row || typeof row !== 'object') continue;
+        const mBig = Object.create(null);
+        const mcBig = Object.create(null);
+        for (const [mKey, mv] of Object.entries(row.m || {})) mBig[mKey] = parseBigIntString(String(mv), 'conv_wm_tok');
+        for (const [mKey, cv] of Object.entries(row.mc || {})) mcBig[mKey] = parseBigIntString(String(cv), 'conv_wm_cost');
+        const folded = foldModelsToCap(mBig, mcBig, MAX_MODELS_TOTAL);
+        if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+          weekModels[wk] = {
+            m: mapBigIntToStringObj(folded.models),
+            mc: mapBigIntToStringObj(folded.modelCosts)
+          };
+        }
+      }
+      trimDailyBuckets(weekModels, 13);
+
+      const months = Object.create(null);
+      for (const [mk, row] of Object.entries(extracted.months || {})) {
+        if (!isValidMonthKey(mk) || !row || typeof row !== 'object') continue;
+        const t = parseBigIntString(String(row.t || '0'), 'conv_mon_tok');
+        const c = parseBigIntString(String(row.c || '0'), 'conv_mon_cost');
+        const entry = { t: t.toString(), c: c.toString() };
+        const mBig = Object.create(null);
+        const mcBig = Object.create(null);
+        for (const [mKey, mv] of Object.entries(row.m || {})) mBig[mKey] = parseBigIntString(String(mv), 'conv_mon_m_tok');
+        for (const [mKey, cv] of Object.entries(row.mc || {})) mcBig[mKey] = parseBigIntString(String(cv), 'conv_mon_m_cost');
+        const folded = foldModelsToCap(mBig, mcBig, MAX_MODELS_TOTAL);
+        if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+          entry.m = mapBigIntToStringObj(folded.models);
+          entry.mc = mapBigIntToStringObj(folded.modelCosts);
+        }
+        months[mk] = entry;
+      }
+      trimDailyBuckets(months, 13);
+
       // If duplicate HMAC collides, merge deterministically or keep latest
       const fallbackNowIso = new Date(this.nowFn()).toISOString();
       minStore.devices[opaqueId] = {
@@ -677,7 +849,9 @@ class MinimalTenantStore {
         periods: closedPeriods,
         historyState,
         daily,
-        weekDays
+        weekDays,
+        weekModels,
+        months
       };
     }
 

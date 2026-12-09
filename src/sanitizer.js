@@ -64,6 +64,36 @@ function getCurrentWeekDateKeys(weekStartKey, todayKey) {
   return out;
 }
 
+function getIsoWeekStartKey(dateKey) {
+  if (!isValidDateKey(dateKey)) return null;
+  const utcMidnight = Date.UTC(
+    Number(dateKey.slice(0, 4)),
+    Number(dateKey.slice(5, 7)) - 1,
+    Number(dateKey.slice(8, 10))
+  );
+  const dayOfWeek = new Date(utcMidnight).getUTCDay();
+  const daysSinceMonday = (dayOfWeek + 6) % 7;
+  return new Date(utcMidnight - daysSinceMonday * 86400000).toISOString().slice(0, 10);
+}
+
+function addDaysToDateKey(dateKey, deltaDays) {
+  const utcMidnight = Date.UTC(
+    Number(dateKey.slice(0, 4)),
+    Number(dateKey.slice(5, 7)) - 1,
+    Number(dateKey.slice(8, 10))
+  );
+  return new Date(utcMidnight + deltaDays * 86400000).toISOString().slice(0, 10);
+}
+
+function addMonthsToMonthKey(monthKey, deltaMonths) {
+  const y = Number(monthKey.slice(0, 4));
+  const m = Number(monthKey.slice(5, 7)) - 1;
+  const total = y * 12 + m + deltaMonths;
+  const ny = Math.floor(total / 12);
+  const nm = ((total % 12) + 12) % 12 + 1;
+  return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`;
+}
+
 function extractPerModelFromDailyRow(row, getWireSource = null) {
   const modelsBig = Object.create(null);
   const costsBig = Object.create(null);
@@ -283,11 +313,14 @@ function extractSanitizedDevicesFromHub(hubDevices) {
 
     const daily = Object.create(null);
     const weekDays = Object.create(null);
+    const weekModels = Object.create(null);
+    const months = Object.create(null);
     const rawDailyByDate = Object.create(null);
     let historyState = 'omitted';
     if (dev.history && typeof dev.history === 'object') {
       const dailyArr = Array.isArray(dev.history.daily) ? dev.history.daily : [];
       const dailyTotals = dev.history.dailyTotals && typeof dev.history.dailyTotals === 'object' ? dev.history.dailyTotals : null;
+      const monthlyArr = Array.isArray(dev.history.monthly) ? dev.history.monthly : [];
       for (const row of dailyArr) {
         if (!row || typeof row !== 'object') continue;
         const dk = row.date || row.day || row.key;
@@ -309,7 +342,8 @@ function extractSanitizedDevicesFromHub(hubDevices) {
           daily[dk] = { t: t.toString(), c: c.toString() };
         }
       }
-      const recentWeekKeys = Object.keys(rawDailyByDate).sort().slice(-15);
+      const sortedRawDates = Object.keys(rawDailyByDate).sort();
+      const recentWeekKeys = sortedRawDates.slice(-15);
       for (const dk of recentWeekKeys) {
         if (dk === todayKey) continue;
         const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
@@ -317,6 +351,87 @@ function extractSanitizedDevicesFromHub(hubDevices) {
           weekDays[dk] = { t: daily[dk].t, c: daily[dk].c, m: pm.m, mc: pm.mc };
         }
       }
+
+      // Pre-aggregate per-week models for last 13 ISO weeks (excluding todayKey so live periods.today never double-counts)
+      const weekAcc = Object.create(null);
+      for (const dk of sortedRawDates.slice(-98)) {
+        if (dk === todayKey) continue;
+        const wk = getIsoWeekStartKey(dk);
+        if (!wk) continue;
+        const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+        if (Object.keys(pm.m).length === 0 && Object.keys(pm.mc).length === 0) continue;
+        if (!weekAcc[wk]) weekAcc[wk] = { m: Object.create(null), mc: Object.create(null) };
+        for (const [mk, mv] of Object.entries(pm.m)) {
+          weekAcc[wk].m[mk] = addDerived20(weekAcc[wk].m[mk] || 0n, BigInt(mv), 'wm_tok');
+        }
+        for (const [mk, cv] of Object.entries(pm.mc)) {
+          weekAcc[wk].mc[mk] = addDerived20(weekAcc[wk].mc[mk] || 0n, BigInt(cv), 'wm_cost');
+        }
+      }
+      for (const wk of Object.keys(weekAcc).sort().slice(-13)) {
+        const folded = foldModelsToCap(weekAcc[wk].m, weekAcc[wk].mc, 32);
+        if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+          weekModels[wk] = {
+            m: mapBigIntToStringObj(folded.models),
+            mc: mapBigIntToStringObj(folded.modelCosts)
+          };
+        }
+      }
+
+      // Extract monthly totals + per-model breakdown (prefer explicit history.monthly; fall back to daily rollup)
+      const explicitMonths = new Set();
+      for (const row of monthlyArr) {
+        if (!row || typeof row !== 'object') continue;
+        const mk = row.month || row.key;
+        if (!isValidMonthKey(mk)) continue;
+        let t = 0n;
+        let c = 0n;
+        try { t = parseWireTokenBigInt(undefined, Math.round(Number(row.totalTokens ?? row.tokens ?? 0))); } catch (_) {}
+        try { c = parseWireUsdToMicroBigInt(undefined, Number(row.costUsd ?? row.cost ?? 0)); } catch (_) {}
+        const pm = extractPerModelFromDailyRow(row, null);
+        const entry = { t: t.toString(), c: c.toString() };
+        if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
+          entry.m = pm.m;
+          entry.mc = pm.mc;
+        }
+        months[mk] = entry;
+        explicitMonths.add(mk);
+      }
+      const fallbackMonthAcc = Object.create(null);
+      for (const [dk, dRow] of Object.entries(daily)) {
+        const mk = dk.slice(0, 7);
+        if (!isValidMonthKey(mk) || explicitMonths.has(mk)) continue;
+        if (!fallbackMonthAcc[mk]) {
+          fallbackMonthAcc[mk] = { t: 0n, c: 0n, m: Object.create(null), mc: Object.create(null) };
+        }
+        fallbackMonthAcc[mk].t = addDerived20(fallbackMonthAcc[mk].t, BigInt(dRow.t || '0'), 'fm_tok');
+        fallbackMonthAcc[mk].c = addDerived20(fallbackMonthAcc[mk].c, BigInt(dRow.c || '0'), 'fm_cost');
+        if (rawDailyByDate[dk]) {
+          const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+          for (const [mKey, mv] of Object.entries(pm.m)) {
+            fallbackMonthAcc[mk].m[mKey] = addDerived20(fallbackMonthAcc[mk].m[mKey] || 0n, BigInt(mv), 'fm_mtok');
+          }
+          for (const [mKey, cv] of Object.entries(pm.mc)) {
+            fallbackMonthAcc[mk].mc[mKey] = addDerived20(fallbackMonthAcc[mk].mc[mKey] || 0n, BigInt(cv), 'fm_mcost');
+          }
+        }
+      }
+      for (const [mk, acc] of Object.entries(fallbackMonthAcc)) {
+        const entry = { t: acc.t.toString(), c: acc.c.toString() };
+        const folded = foldModelsToCap(acc.m, acc.mc, 32);
+        if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
+          entry.m = mapBigIntToStringObj(folded.models);
+          entry.mc = mapBigIntToStringObj(folded.modelCosts);
+        }
+        months[mk] = entry;
+      }
+      const allMonthKeys = Object.keys(months).sort();
+      if (allMonthKeys.length > 13) {
+        for (const dropMk of allMonthKeys.slice(0, allMonthKeys.length - 13)) {
+          delete months[dropMk];
+        }
+      }
+
       if (Number(dev.history.dailyTotalsOmitted || 0) > 0 || dev.history.summary?.activeDaysComplete === false) {
         historyState = 'partial';
       } else if (Object.keys(daily).length > 0) {
@@ -336,7 +451,9 @@ function extractSanitizedDevicesFromHub(hubDevices) {
       periods,
       historyState,
       daily,
-      weekDays
+      weekDays,
+      weekModels,
+      months
     });
   }
   return out;
@@ -411,6 +528,16 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     allTime: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) }
   };
   const dailyAgg = Object.create(null);
+  const weekModelAgg = Object.create(null);
+  const monthlyAgg = Object.create(null);
+  const targetWeeks12 = [];
+  for (let i = 0; i < 12; i += 1) {
+    targetWeeks12.push(addDaysToDateKey(shanghaiWeekStart, (i - 11) * 7));
+  }
+  const targetMonths12 = [];
+  for (let i = 0; i < 12; i += 1) {
+    targetMonths12.push(addMonthsToMonthKey(shanghaiMonth, i - 11));
+  }
   let onlineDevices = 0;
   let lastSeenAt = null;
   let lastSeenMs = 0;
@@ -525,6 +652,23 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       if (liveTok > 0n || liveCost > 0n) devDates.add(devTodayKey);
     }
 
+    let devTodayModels = null;
+    let devTodayModelCosts = null;
+    if (liveTodayObj) {
+      const histTodayRow = devDailyObj && devDailyObj[devTodayKey] && typeof devDailyObj[devTodayKey] === 'object' ? devDailyObj[devTodayKey] : null;
+      const histTodayT = histTodayRow ? BigInt(histTodayRow.t || '0') : 0n;
+      const liveTodayT = BigInt(liveTodayObj.totalTokens || '0');
+      if (!histTodayRow || liveTodayT >= histTodayT) {
+        devTodayModels = liveTodayObj.models;
+        devTodayModelCosts = liveTodayObj.modelCosts;
+      } else {
+        const wd = dev.weekDays && typeof dev.weekDays === 'object' ? dev.weekDays[devTodayKey] : null;
+        devTodayModels = wd?.m || liveTodayObj.models;
+        devTodayModelCosts = wd?.mc || liveTodayObj.modelCosts;
+      }
+    }
+
+    const devDailyEffective = Object.create(null);
     for (const dk of devDates) {
       if (!isValidDateKey(dk)) continue;
       const histRow = devDailyObj && devDailyObj[dk] && typeof devDailyObj[dk] === 'object' ? devDailyObj[dk] : null;
@@ -542,19 +686,17 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
         if (!histRow || liveT >= histT) {
           useT = liveT;
           useC = liveC;
-          srcModels = liveTodayObj.models;
-          srcModelCosts = liveTodayObj.modelCosts;
-        } else {
-          const wd = dev.weekDays && typeof dev.weekDays === 'object' ? dev.weekDays[dk] : null;
-          srcModels = wd?.m || liveTodayObj.models;
-          srcModelCosts = wd?.mc || liveTodayObj.modelCosts;
         }
+        srcModels = devTodayModels;
+        srcModelCosts = devTodayModelCosts;
       } else {
         if (!histRow) continue;
         const wd = dev.weekDays && typeof dev.weekDays === 'object' ? dev.weekDays[dk] : null;
         srcModels = wd?.m || null;
         srcModelCosts = wd?.mc || null;
       }
+
+      devDailyEffective[dk] = { t: useT, c: useC, m: srcModels, mc: srcModelCosts };
 
       if (!dailyAgg[dk]) {
         dailyAgg[dk] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
@@ -576,6 +718,135 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
         }
       }
     }
+
+    // Weekly per-model aggregation across the 12 target ISO weeks
+    const devTodayWeekKey = isValidDateKey(devTodayKey) ? getIsoWeekStartKey(devTodayKey) : null;
+    const hasWeekModelsMap = dev.weekModels && typeof dev.weekModels === 'object' && Object.keys(dev.weekModels).length > 0;
+    for (const wk of targetWeeks12) {
+      if (!weekModelAgg[wk]) {
+        weekModelAgg[wk] = { models: Object.create(null), modelCosts: Object.create(null) };
+      }
+      const addModelMaps = (mObj, mcObj) => {
+        if (mObj && typeof mObj === 'object') {
+          for (const [mKey, mVal] of Object.entries(mObj)) {
+            const canon = sanitizeModelName(mKey);
+            const mv = BigInt(mVal || '0');
+            if (mv > 0n) weekModelAgg[wk].models[canon] = (weekModelAgg[wk].models[canon] || 0n) + mv;
+          }
+        }
+        if (mcObj && typeof mcObj === 'object') {
+          for (const [mKey, cVal] of Object.entries(mcObj)) {
+            const canon = sanitizeModelName(mKey);
+            const cv = BigInt(cVal || '0');
+            if (cv > 0n) weekModelAgg[wk].modelCosts[canon] = (weekModelAgg[wk].modelCosts[canon] || 0n) + cv;
+          }
+        }
+      };
+
+      if (hasWeekModelsMap) {
+        const wm = dev.weekModels[wk];
+        if (wm && typeof wm === 'object') {
+          addModelMaps(wm.m, wm.mc);
+        }
+        if (devTodayWeekKey === wk && liveTodayObj) {
+          addModelMaps(devTodayModels, devTodayModelCosts);
+        }
+      } else {
+        // Fallback for older minimal.json without weekModels: sum available weekDays + live today
+        for (let offset = 0; offset < 7; offset += 1) {
+          const dk = addDaysToDateKey(wk, offset);
+          const eff = devDailyEffective[dk];
+          if (eff) addModelMaps(eff.m, eff.mc);
+        }
+      }
+    }
+
+    // Monthly aggregation per device: explicit dev.months + daily fallback + live dev.periods.month override
+    const devExplicitMonths = (dev.months && typeof dev.months === 'object') ? dev.months : null;
+    const devMonthBuckets = Object.create(null);
+    if (devExplicitMonths) {
+      for (const [mk, row] of Object.entries(devExplicitMonths)) {
+        if (!isValidMonthKey(mk) || !row || typeof row !== 'object') continue;
+        devMonthBuckets[mk] = {
+          t: BigInt(row.t || '0'),
+          c: BigInt(row.c || '0'),
+          m: row.m || null,
+          mc: row.mc || null
+        };
+      }
+    }
+    for (const [dk, eff] of Object.entries(devDailyEffective)) {
+      const mk = dk.slice(0, 7);
+      if (!isValidMonthKey(mk)) continue;
+      if (devExplicitMonths && Object.hasOwn(devExplicitMonths, mk)) continue;
+      if (!devMonthBuckets[mk]) {
+        devMonthBuckets[mk] = { t: 0n, c: 0n, m: Object.create(null), mc: Object.create(null) };
+      }
+      devMonthBuckets[mk].t += eff.t;
+      devMonthBuckets[mk].c += eff.c;
+      if (eff.m && typeof eff.m === 'object') {
+        for (const [mKey, mVal] of Object.entries(eff.m)) {
+          const canon = sanitizeModelName(mKey);
+          const mv = BigInt(mVal || '0');
+          if (mv > 0n) devMonthBuckets[mk].m[canon] = (devMonthBuckets[mk].m[canon] || 0n) + mv;
+        }
+      }
+      if (eff.mc && typeof eff.mc === 'object') {
+        for (const [mKey, cVal] of Object.entries(eff.mc)) {
+          const canon = sanitizeModelName(mKey);
+          const cv = BigInt(cVal || '0');
+          if (cv > 0n) devMonthBuckets[mk].mc[canon] = (devMonthBuckets[mk].mc[canon] || 0n) + cv;
+        }
+      }
+    }
+    if (devMonthKey === shanghaiMonth) {
+      if (dev.periods?.month && typeof dev.periods.month === 'object') {
+        devMonthBuckets[shanghaiMonth] = {
+          t: BigInt(dev.periods.month.totalTokens || '0'),
+          c: BigInt(dev.periods.month.costMicroUsd || '0'),
+          m: dev.periods.month.models || null,
+          mc: dev.periods.month.modelCosts || null
+        };
+      } else {
+        delete devMonthBuckets[shanghaiMonth];
+      }
+    } else {
+      delete devMonthBuckets[shanghaiMonth];
+      if (isValidMonthKey(devMonthKey) && dev.periods?.month && typeof dev.periods.month === 'object') {
+        const liveMT = BigInt(dev.periods.month.totalTokens || '0');
+        const liveMC = BigInt(dev.periods.month.costMicroUsd || '0');
+        const histM = devMonthBuckets[devMonthKey] || null;
+        if ((!histM && (liveMT > 0n || liveMC > 0n)) || (histM && liveMT >= histM.t)) {
+          devMonthBuckets[devMonthKey] = {
+            t: liveMT,
+            c: liveMC,
+            m: dev.periods.month.models || null,
+            mc: dev.periods.month.modelCosts || null
+          };
+        }
+      }
+    }
+    for (const [mk, b] of Object.entries(devMonthBuckets)) {
+      if (!monthlyAgg[mk]) {
+        monthlyAgg[mk] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
+      }
+      monthlyAgg[mk].t += b.t;
+      monthlyAgg[mk].c += b.c;
+      if (b.m && typeof b.m === 'object') {
+        for (const [mKey, mVal] of Object.entries(b.m)) {
+          const canon = sanitizeModelName(mKey);
+          const mv = typeof mVal === 'bigint' ? mVal : BigInt(mVal || '0');
+          if (mv > 0n) monthlyAgg[mk].models[canon] = (monthlyAgg[mk].models[canon] || 0n) + mv;
+        }
+      }
+      if (b.mc && typeof b.mc === 'object') {
+        for (const [mKey, cVal] of Object.entries(b.mc)) {
+          const canon = sanitizeModelName(mKey);
+          const cv = typeof cVal === 'bigint' ? cVal : BigInt(cVal || '0');
+          if (cv > 0n) monthlyAgg[mk].modelCosts[canon] = (monthlyAgg[mk].modelCosts[canon] || 0n) + cv;
+        }
+      }
+    }
   }
 
   let historyState = 'omitted';
@@ -583,7 +854,23 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
   else if (anyComplete) historyState = 'complete';
   else if (anyCleared) historyState = 'cleared';
 
-  // Keep last 30 calendar days sorted ascending for public API trend charts
+  function serializeModelsFromBuckets(modelsObj, modelCostsObj) {
+    if (!modelsObj || Object.keys(modelsObj).length === 0) return [];
+    const folded = foldModelsToCap(modelsObj, modelCostsObj || Object.create(null), 32);
+    return Object.entries(folded.models)
+      .map(([name, tok]) => ({
+        name,
+        totalTokens: tok.toString(),
+        costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
+        costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
+      }))
+      .sort((a, b) => {
+        const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
+        return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
+      });
+  }
+
+  // Keep last 30 active calendar days sorted ascending for backward-compatible API consumers
   const sortedDays = Object.keys(dailyAgg).sort().slice(-30);
   const modelStartIdx = Math.max(0, sortedDays.length - 14);
   const daily30 = sortedDays.map((date, idx) => {
@@ -595,35 +882,76 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       costUsdExact: formatMicroUsdExact(bucket.c)
     };
     if (idx >= modelStartIdx && Object.keys(bucket.models).length > 0) {
-      const folded = foldModelsToCap(bucket.models, bucket.modelCosts, 32);
-      entry.models = Object.entries(folded.models)
-        .map(([name, tok]) => ({
-          name,
-          totalTokens: tok.toString(),
-          costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
-          costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
-        }))
-        .sort((a, b) => {
-          const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
-          return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
-        });
+      entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
+    }
+    return entry;
+  });
+
+  // 14 consecutive calendar days ending at shanghaiToday
+  const daily14 = [];
+  for (let i = 0; i < 14; i += 1) {
+    const date = addDaysToDateKey(shanghaiToday, i - 13);
+    const bucket = dailyAgg[date];
+    const t = bucket ? bucket.t : 0n;
+    const c = bucket ? bucket.c : 0n;
+    const entry = {
+      date,
+      totalTokens: t.toString(),
+      costMicroUsd: c.toString(),
+      costUsdExact: formatMicroUsdExact(c)
+    };
+    if (bucket && Object.keys(bucket.models).length > 0) {
+      entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
+    }
+    daily14.push(entry);
+  }
+
+  // 12 consecutive ISO weeks (Mon..Sun) ending at shanghaiWeekStart
+  const weekly12 = targetWeeks12.map((weekStart) => {
+    const weekEnd = addDaysToDateKey(weekStart, 6);
+    let t = 0n;
+    let c = 0n;
+    for (let offset = 0; offset < 7; offset += 1) {
+      const dk = addDaysToDateKey(weekStart, offset);
+      const b = dailyAgg[dk];
+      if (b) {
+        t += b.t;
+        c += b.c;
+      }
+    }
+    const entry = {
+      weekStart,
+      weekEnd,
+      totalTokens: t.toString(),
+      costMicroUsd: c.toString(),
+      costUsdExact: formatMicroUsdExact(c)
+    };
+    const wmBucket = weekModelAgg[weekStart];
+    if (wmBucket && Object.keys(wmBucket.models).length > 0) {
+      entry.models = serializeModelsFromBuckets(wmBucket.models, wmBucket.modelCosts);
+    }
+    return entry;
+  });
+
+  // 12 consecutive calendar months ending at shanghaiMonth
+  const monthly12 = targetMonths12.map((month) => {
+    const bucket = monthlyAgg[month];
+    const t = bucket ? bucket.t : 0n;
+    const c = bucket ? bucket.c : 0n;
+    const entry = {
+      month,
+      totalTokens: t.toString(),
+      costMicroUsd: c.toString(),
+      costUsdExact: formatMicroUsdExact(c)
+    };
+    if (bucket && Object.keys(bucket.models).length > 0) {
+      entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
     }
     return entry;
   });
 
   function serializePeriod(p) {
-    const folded = foldModelsToCap(p.models, p.modelCosts, 32);
-    const modelsList = Object.entries(folded.models)
-      .map(([name, tok]) => ({
-        name,
-        totalTokens: tok.toString(),
-        costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
-        costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
-      }))
-      .sort((a, b) => {
-        const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
-        return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
-      });
+    const modelsList = serializeModelsFromBuckets(p.models, p.modelCosts);
     return {
       totalTokens: p.totalTokens.toString(),
       costMicroUsd: p.costMicroUsd.toString(),
@@ -647,13 +975,19 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       month: serializePeriod(agg.month),
       allTime: serializePeriod(agg.allTime)
     },
-    daily30
+    daily30,
+    daily14,
+    weekly12,
+    monthly12
   };
 }
 
 module.exports = {
   getShanghaiCalendarKeys,
   getCurrentWeekDateKeys,
+  getIsoWeekStartKey,
+  addDaysToDateKey,
+  addMonthsToMonthKey,
   extractPerModelFromDailyRow,
   isValidDateKey,
   isValidMonthKey,

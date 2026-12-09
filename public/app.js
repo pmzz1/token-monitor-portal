@@ -318,30 +318,90 @@
     return box;
   }
 
-  function buildDailySvgChart(memberId, daily30, historyState, shanghaiToday) {
+  function getTrendChartSpec(member, pKey, snap) {
+    if (pKey === 'week') {
+      const raw = Array.isArray(member.weekly12) ? member.weekly12 : [];
+      return {
+        mode: 'weekly',
+        title: '近 12 周每周用量趋势',
+        ariaLabel: '近 12 周每周用量柱状图',
+        emptyText: '暂无每周趋势历史数据',
+        items: raw.map((r) => ({
+          key: r.weekStart,
+          axisLabel: String(r.weekStart || '').slice(5),
+          detailLabel: `${r.weekStart} ~ ${String(r.weekEnd || '').slice(5)}`,
+          isCurrent: r.weekStart === snap.shanghaiWeekStart,
+          totalTokens: r.totalTokens,
+          costMicroUsd: r.costMicroUsd,
+          models: r.models
+        }))
+      };
+    }
+    if (pKey === 'month' || pKey === 'allTime') {
+      const raw = Array.isArray(member.monthly12) ? member.monthly12 : [];
+      return {
+        mode: 'monthly',
+        title: '近 12 个月每月用量趋势',
+        ariaLabel: '近 12 个月每月用量柱状图',
+        emptyText: '暂无每月趋势历史数据',
+        items: raw.map((r) => ({
+          key: r.month,
+          axisLabel: String(r.month || '').slice(2),
+          detailLabel: r.month,
+          isCurrent: r.month === snap.shanghaiMonth,
+          totalTokens: r.totalTokens,
+          costMicroUsd: r.costMicroUsd,
+          models: r.models
+        }))
+      };
+    }
+    const raw = Array.isArray(member.daily14) && member.daily14.length > 0
+      ? member.daily14
+      : (Array.isArray(member.daily30) ? member.daily30.slice(-14) : []);
+    return {
+      mode: 'daily',
+      title: '近 14 天每日用量趋势',
+      ariaLabel: '近 14 天每日用量柱状图',
+      emptyText: '暂无每日趋势历史数据',
+      items: raw.map((r) => ({
+        key: r.date,
+        axisLabel: String(r.date || '').slice(5),
+        detailLabel: r.date,
+        isCurrent: r.date === snap.shanghaiToday,
+        totalTokens: r.totalTokens,
+        costMicroUsd: r.costMicroUsd,
+        models: r.models
+      }))
+    };
+  }
+
+  function buildTrendSvgChart(member, pKey, snap) {
+    const spec = getTrendChartSpec(member, pKey, snap);
     const wrap = el('div');
-    if (!Array.isArray(daily30) || daily30.length === 0) {
-      const msg = historyState === 'partial'
+    const slice = spec.items;
+    const hasAnyValue = slice.some((r) => BigInt(r.totalTokens || '0') > 0n);
+    if (slice.length === 0 || (!hasAnyValue && member.historyState === 'omitted')) {
+      const msg = member.historyState === 'partial'
         ? '暂无完整历史数据（设备仅上报了部分周期）'
-        : '暂无每日趋势历史数据';
+        : spec.emptyText;
       wrap.appendChild(el('p', 'muted-text', msg));
       return wrap;
     }
 
-    const slice = daily30.slice(-14);
     let maxTok = 1n;
     for (const row of slice) {
       const t = BigInt(row.totalTokens || '0');
       if (t > maxTok) maxTok = t;
     }
 
-    const selectedDate = state.selectedChartDayByMember.get(memberId) || null;
+    const selStateKey = `${member.id}:${spec.mode}`;
+    const selectedKey = state.selectedChartDayByMember.get(selStateKey) || null;
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 420 184');
     svg.setAttribute('class', 'chart-svg');
     svg.setAttribute('role', 'img');
-    svg.setAttribute('aria-label', '近 14 天每日用量柱状图');
+    svg.setAttribute('aria-label', spec.ariaLabel);
 
     const padLeft = 10;
     const topPad = 18;
@@ -355,16 +415,16 @@
       const h = t > 0n ? Math.max(8, Math.round(ratio * chartH)) : 3;
       const x = padLeft + idx * (barW + barGap);
       const y = topPad + (chartH - h);
-      const isSelected = selectedDate === row.date;
-      const isToday = row.date === shanghaiToday;
+      const isSelected = selectedKey === row.key;
 
       const group = document.createElementNS(ns, 'g');
       group.setAttribute('class', isSelected ? 'chart-bar-group is-selected' : 'chart-bar-group');
       group.setAttribute('tabindex', '0');
       group.setAttribute('role', 'button');
-      group.setAttribute('data-date', row.date);
+      group.setAttribute('data-date', row.key);
+      group.setAttribute('data-key', row.key);
       group.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-      group.setAttribute('aria-label', `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens`);
+      group.setAttribute('aria-label', `${row.detailLabel}: ${formatExactTokens(row.totalTokens)} Tokens`);
 
       // Full-column invisible hit target so short bars are easy to click
       const hitRect = document.createElementNS(ns, 'rect');
@@ -431,48 +491,48 @@
       }
 
       const title = document.createElementNS(ns, 'title');
-      title.textContent = `${row.date}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}`;
+      title.textContent = `${row.detailLabel}: ${formatExactTokens(row.totalTokens)} Tokens / ${formatMicroUsdDisplay(row.costMicroUsd)}`;
       group.appendChild(title);
 
-      const toggleDay = () => {
-        if (state.selectedChartDayByMember.get(memberId) === row.date) {
-          state.selectedChartDayByMember.delete(memberId);
+      const toggleBucket = () => {
+        if (state.selectedChartDayByMember.get(selStateKey) === row.key) {
+          state.selectedChartDayByMember.delete(selStateKey);
         } else {
-          state.selectedChartDayByMember.set(memberId, row.date);
+          state.selectedChartDayByMember.set(selStateKey, row.key);
         }
         renderLeaderboard();
       };
-      group.addEventListener('click', toggleDay);
+      group.addEventListener('click', toggleBucket);
       group.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
-          toggleDay();
+          toggleBucket();
         }
       });
 
       svg.appendChild(group);
 
-      // Show first, middle, last date labels (or selected day) at >= 14px font-size
+      // Show first, middle, last labels at >= 14px font-size
       if (idx === 0 || idx === slice.length - 1 || idx === Math.floor(slice.length / 2)) {
         const label = document.createElementNS(ns, 'text');
         label.setAttribute('x', String(x + Math.floor(barW / 2)));
         label.setAttribute('y', '172');
         label.setAttribute('text-anchor', 'middle');
         label.setAttribute('font-size', '14');
-        label.setAttribute('font-weight', isToday || isSelected ? '900' : '700');
+        label.setAttribute('font-weight', row.isCurrent || isSelected ? '900' : '700');
         label.setAttribute('fill', 'currentColor');
-        label.textContent = row.date.slice(5);
+        label.textContent = row.axisLabel;
         svg.appendChild(label);
       }
     });
 
     wrap.appendChild(svg);
 
-    const selectedRow = selectedDate ? slice.find((r) => r.date === selectedDate) : null;
+    const selectedRow = selectedKey ? slice.find((r) => r.key === selectedKey) : null;
     if (selectedRow) {
       const panel = el('div', 'exact-detail-panel');
       const head = el('div', 'exact-detail-head');
-      head.appendChild(el('span', 'exact-detail-date', selectedRow.date));
+      head.appendChild(el('span', 'exact-detail-date', selectedRow.detailLabel));
       head.appendChild(el('span', 'exact-detail-total', `${formatExactTokens(selectedRow.totalTokens)} Tokens · ${formatMicroUsdDisplay(selectedRow.costMicroUsd, true)}`));
       panel.appendChild(head);
 
@@ -492,7 +552,7 @@
       wrap.appendChild(panel);
     }
 
-    if (historyState === 'partial') {
+    if (member.historyState === 'partial') {
       wrap.appendChild(el('p', 'muted-text', '提示：当前仅包含部分历史日期（未上报日期未计为 0）。'));
     }
     return wrap;
@@ -581,7 +641,9 @@
         btn.addEventListener('click', () => {
           if (state.expandedMemberId === m.id) {
             state.expandedMemberId = null;
-            state.selectedChartDayByMember.delete(m.id);
+            state.selectedChartDayByMember.delete(`${m.id}:daily`);
+            state.selectedChartDayByMember.delete(`${m.id}:weekly`);
+            state.selectedChartDayByMember.delete(`${m.id}:monthly`);
             const prefix = `member:${m.id}:`;
             for (const key of Array.from(state.selectedModelKeys)) {
               if (key.startsWith(prefix)) state.selectedModelKeys.delete(key);
@@ -680,8 +742,9 @@
           }
 
           const rightCol = el('div');
-          rightCol.appendChild(el('h3', 'drawer-block-title', '近 14 天每日用量趋势'));
-          rightCol.appendChild(buildDailySvgChart(m.id, m.daily30, m.historyState, snap.shanghaiToday));
+          const trendSpec = getTrendChartSpec(m, pKey, snap);
+          rightCol.appendChild(el('h3', 'drawer-block-title', trendSpec.title));
+          rightCol.appendChild(buildTrendSvgChart(m, pKey, snap));
 
           drawer.append(leftCol, rightCol);
           card.appendChild(drawer);
