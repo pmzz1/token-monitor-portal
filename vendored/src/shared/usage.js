@@ -1712,13 +1712,27 @@ function mergeDeviceLimits(existingRecord, incomingRecord) {
   return normalizeLimitsSummary({ ...incomingLimits, multiAccountProviders, providers });
 }
 
+function ensureZeroUsageHistory(record) {
+  if (record && record.historyAvailable === true && !hasOwn(record, 'history')
+    && record.allTimeTokensUnavailable !== true
+    && PERIODS.every((p) => (record.periods?.[p]?.totalTokens || 0) === 0 && (record.periods?.[p]?.costUsd || 0) === 0)) {
+    record.history = {
+      daily: [],
+      monthly: [],
+      summary: { activeDays: 0, activeDaysComplete: true },
+      dailyTotals: []
+    };
+  }
+  return record;
+}
+
 function mergeDeviceRecord(existing, incoming) {
   const hasExisting = existing && typeof existing === 'object';
   const hasIncomingLimits = incoming && typeof incoming === 'object' && Object.prototype.hasOwnProperty.call(incoming, 'limits');
   const hasIncomingHistory = incoming && typeof incoming === 'object' && Object.prototype.hasOwnProperty.call(incoming, 'history');
   const hasIncomingTrackedClients = hasOwn(incoming, 'trackedClients');
   const normalizedIncoming = normalizeDeviceRecord(incoming || {});
-  if (!hasExisting) return normalizedIncoming;
+  if (!hasExisting) return ensureZeroUsageHistory(normalizedIncoming);
 
   const normalizedExisting = normalizeDeviceRecord(existing);
   if (!hasOwn(normalizedIncoming, 'deviceKind') && hasOwn(normalizedExisting, 'deviceKind')) {
@@ -1783,6 +1797,7 @@ function mergeDeviceRecord(existing, incoming) {
       normalizedIncoming.allTimeProjectsIncomplete = true;
     }
   }
+  ensureZeroUsageHistory(normalizedIncoming);
   return normalizedIncoming;
 }
 

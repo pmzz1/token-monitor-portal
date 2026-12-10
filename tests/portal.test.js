@@ -1307,6 +1307,63 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     assert.ok(favPng.headers['content-type'].includes('image/png'));
     assert.equal(favIco.status, 200);
     assert.ok(favIco.headers['content-type'].includes('image/x-icon'));
+
+    // Verify zero-usage device with historyAvailable:true & omitted history exposes empty history.daily array
+    // 1) Owner Hub (including gzipped /api/devices response >= 1 KiB)
+    const padHost = 'cage-vm-' + 'x'.repeat(1200);
+    const ownerIngest = await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${OWNER_SECRET}` },
+      body: JSON.stringify({
+        deviceId: 'zero-usage-cage',
+        hostname: padHost,
+        historyAvailable: true,
+        today: { totalTokens: 0, costUsd: 0 },
+        month: { totalTokens: 0, costUsd: 0 },
+        allTime: { totalTokens: 0, costUsd: 0 }
+      })
+    });
+    assert.equal(ownerIngest.status, 200);
+    const ownerDevsGz = await httpReq({
+      port: h.port, path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'accept-encoding': 'gzip' }
+    });
+    assert.equal(ownerDevsGz.status, 200);
+    const ownerDevsJson = ownerDevsGz.headers['content-encoding'] === 'gzip'
+      ? JSON.parse(zlib.gunzipSync(ownerDevsGz.rawBuf).toString('utf8'))
+      : ownerDevsGz.json;
+    const cageDev = ownerDevsJson.devices.find((d) => d.deviceId === 'zero-usage-cage');
+    assert.ok(cageDev, 'Owner zero-usage device present');
+    assert.equal(cageDev.historyAvailable, true);
+    assert.equal(Array.isArray(cageDev.history?.daily), true, 'Owner zero-usage device must expose history.daily array');
+
+    // 2) Full-sync tenant Hub
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 2 });
+    const fullReg = (await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'ZeroHistFull', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+    const fullIngest = await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${fullReg.key}` },
+      body: JSON.stringify({
+        deviceId: 'tenant-zero-cage',
+        historyAvailable: true,
+        today: { totalTokens: 0, costUsd: 0 },
+        month: { totalTokens: 0, costUsd: 0 },
+        allTime: { totalTokens: 0, costUsd: 0 }
+      })
+    });
+    assert.equal(fullIngest.status, 200);
+    const fullDevs = (await httpReq({
+      port: h.port, path: '/api/devices',
+      headers: { authorization: `Bearer ${fullReg.key}` }
+    })).json;
+    const tDev = fullDevs.devices.find((d) => d.deviceId === 'tenant-zero-cage');
+    assert.ok(tDev);
+    assert.equal(Array.isArray(tDev.history?.daily), true, 'Full tenant zero-usage device must expose history.daily array');
   } finally {
     await h.teardown();
   }

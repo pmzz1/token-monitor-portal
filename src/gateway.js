@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const http = require('node:http');
+const zlib = require('node:zlib');
 const { URL } = require('node:url');
 const { sha256Hex } = require('./db');
 const { WireNumberError } = require('./wireNumbers');
@@ -424,11 +425,90 @@ class HubGateway {
     return sendJson(res, 403, { error: 'forbidden' });
   }
 
+  _proxyOwnerDevicesNormalized(req, res, pathWithQuery) {
+    return new Promise((resolve) => {
+      const headers = buildSanitizedForwardHeaders(req, this.config.ownerSecret, null);
+      const upstreamReq = http.request({
+        hostname: this.ownerTarget.hostname,
+        port: Number(this.ownerTarget.port) || 80,
+        path: pathWithQuery,
+        method: 'GET',
+        headers,
+        timeout: 25000
+      }, (upstreamRes) => {
+        const status = upstreamRes.statusCode || 502;
+        const respHeaders = sanitizeUpstreamResponseHeaders(upstreamRes.headers);
+        const chunks = [];
+        upstreamRes.on('data', (chunk) => chunks.push(chunk));
+        upstreamRes.on('end', () => {
+          let outBuf = Buffer.concat(chunks);
+          if (status === 200 && outBuf.length > 0) {
+            try {
+              const isGzip = String(upstreamRes.headers['content-encoding'] || '').trim().toLowerCase() === 'gzip';
+              const decoded = isGzip ? zlib.gunzipSync(outBuf) : outBuf;
+              const parsed = JSON.parse(decoded.toString('utf8'));
+              if (parsed && Array.isArray(parsed.devices)) {
+                let mutated = false;
+                for (const dev of parsed.devices) {
+                  if (dev && typeof dev === 'object' && dev.historyAvailable === true
+                    && !Object.hasOwn(dev, 'history') && dev.allTimeTokensUnavailable !== true
+                    && ['today', 'month', 'allTime'].every((p) => (
+                      Number(dev.periods?.[p]?.totalTokens ?? dev[p]?.totalTokens ?? 0) === 0
+                      && Number(dev.periods?.[p]?.costUsd ?? dev[p]?.costUsd ?? 0) === 0
+                    ))) {
+                    dev.history = {
+                      daily: [],
+                      monthly: [],
+                      summary: { activeDays: 0, activeDaysComplete: true },
+                      dailyTotals: []
+                    };
+                    mutated = true;
+                  }
+                }
+                if (mutated) {
+                  const jsonBuf = Buffer.from(JSON.stringify(parsed), 'utf8');
+                  outBuf = isGzip ? zlib.gzipSync(jsonBuf, { level: zlib.constants.Z_BEST_SPEED }) : jsonBuf;
+                  respHeaders['content-length'] = String(outBuf.byteLength);
+                }
+              }
+            } catch (_) {
+              // Forward unmodified upstream bytes if payload shape is non-JSON
+            }
+          }
+          if (!res.writableEnded && !res.destroyed) {
+            res.writeHead(status, respHeaders);
+            res.end(outBuf);
+          }
+          resolve({ status, ok: true });
+        });
+        upstreamRes.on('error', () => {
+          if (!res.writableEnded && !res.destroyed) res.destroy();
+          resolve({ status, ok: false });
+        });
+      });
+
+      upstreamReq.on('timeout', () => {
+        upstreamReq.destroy(new Error('upstream_timeout'));
+      });
+      upstreamReq.on('error', () => {
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          sendJson(res, 502, { error: 'upstream_unavailable' });
+        }
+        resolve({ status: 502, ok: false });
+      });
+      upstreamReq.end();
+    });
+  }
+
   async _handleOwnerRequest(req, res, urlObj) {
     const method = req.method || 'GET';
     const pathname = urlObj.pathname;
     const isMut = isHubMutation(method, pathname);
     const isSse = method === 'GET' && pathname === '/api/stats/stream';
+
+    if (method === 'GET' && pathname === '/api/devices') {
+      return this._proxyOwnerDevicesNormalized(req, res, urlObj.pathname + urlObj.search);
+    }
 
     let bodyBuf = null;
     if (isMut && method !== 'DELETE') {
