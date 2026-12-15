@@ -1,9 +1,15 @@
 {
   "name": "token-monitor-standalone-hub-local",
-  "version": "0.108.0",
+  "version": "0.109.0",
   "private": true,
   "type": "commonjs",
-  "scripts": {"start": "node src/hub/server.js"},
-  "engines": {"node": ">=22.22.0"},
-  "dependencies": {"dotenv": "17.4.2"}
+  "scripts": {
+    "start": "node src/hub/server.js"
+  },
+  "engines": {
+    "node": ">=22.22.0"
+  },
+  "dependencies": {
+    "dotenv": "17.4.2"
+  }
 }

@@ -191,7 +191,7 @@ function isAllowedHubRoute(method, pathname) {
   if (method === 'POST' && ['/api/ingest', '/api/ingest/delta', '/api/ingest/compact'].includes(pathname)) {
     return true;
   }
-  if (method === 'PUT' && ['/api/all-time-projects', '/api/fixed-ranges', '/api/subscriptions'].includes(pathname)) {
+  if (method === 'PUT' && ['/api/all-time-projects', '/api/fixed-ranges', '/api/subscriptions', '/api/v2/subscriptions'].includes(pathname)) {
     return true;
   }
   if ((method === 'GET' || method === 'PUT') && /^\/api\/sync\/settings\/(modelAliases|customPricing|limitAccountPresentation)$/.test(pathname)) {
@@ -565,7 +565,7 @@ class HubGateway {
       });
     }
 
-    if (pathname === '/api/subscriptions' || /^\/api\/sync\/settings\//.test(pathname)) {
+    if (pathname === '/api/subscriptions' || pathname === '/api/v2/subscriptions' || /^\/api\/sync\/settings\//.test(pathname)) {
       return sendJson(res, 403, { error: 'full_sync_required' });
     }
 

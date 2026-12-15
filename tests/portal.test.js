@@ -237,8 +237,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthAnon.json.ok, true);
     assert.equal(healthAnon.json.version, 1);
     assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthAnon.json.hubBuild?.coreRevision, 156);
-    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 20);
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 171);
+    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 23);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
     // Public /portal/api/ready -> 404; internal loopback -> 200
@@ -286,8 +286,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthMin.status, 200);
     assert.equal(healthMin.json.version, 1);
     assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthMin.json.hubBuild?.coreRevision, 156);
-    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 20);
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 171);
+    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 23);
 
     const gzipReq = await httpReq({
       port: h.port,
@@ -461,6 +461,7 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     assert.equal(syncContent.status, 200);
     assert.equal(syncContent.json.sharedSettings, false);
     assert.equal((await httpReq({ port: h.port, path: '/api/subscriptions', headers: { authorization: `Bearer ${winner.key}` } })).status, 403);
+    assert.equal((await httpReq({ port: h.port, method: 'PUT', path: '/api/v2/subscriptions', headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' }, body: JSON.stringify({ subscriptions: [] }) })).status, 403);
     assert.equal((await httpReq({ port: h.port, path: '/api/sync/settings/customPricing', headers: { authorization: `Bearer ${winner.key}` } })).status, 403);
     assert.equal((await httpReq({ port: h.port, method: 'POST', path: '/api/ingest/delta', headers: { authorization: `Bearer ${winner.key}` }, body: '{}' })).status, 409);
     assert.equal((await httpReq({ port: h.port, method: 'POST', path: '/api/ingest/compact', headers: { authorization: `Bearer ${winner.key}` }, body: '{}' })).status, 409);
@@ -533,6 +534,26 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     const events = h.portal.db.listConsentEvents(winner.userId);
     assert.ok(events.some((e) => e.event_type === 'register' && e.accepted_full_sync === 0));
     assert.ok(events.some((e) => e.event_type === 'enable_full_sync' && e.accepted_full_sync === 1));
+
+    // Upgraded full tenant supports v0.109.0+ hubBuild and v2 subscriptions write route
+    const fullHealth = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${winner.key}` } });
+    assert.equal(fullHealth.status, 200);
+    assert.ok(fullHealth.json.hubBuild.coreRevision >= 171);
+    assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 23);
+    const v1SubPut = await httpReq({
+      port: h.port, method: 'PUT', path: '/api/subscriptions',
+      headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ subscriptions: [] })
+    });
+    assert.equal(v1SubPut.status, 426);
+    assert.equal(v1SubPut.json.error, 'client_outdated');
+    const v2SubPut = await httpReq({
+      port: h.port, method: 'PUT', path: '/api/v2/subscriptions',
+      headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ subscriptions: [] })
+    });
+    assert.equal(v2SubPut.status, 200);
+    assert.equal(v2SubPut.json.ok, true);
   } finally {
     await h.teardown();
   }

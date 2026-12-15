@@ -55,7 +55,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/api/sync/content') return 'api_sync_content';
   if (pathname.startsWith('/api/sync/settings/')) return 'api_sync_settings';
   if (pathname.startsWith('/api/sync/titles/')) return 'api_sync_titles';
-  if (pathname === '/api/subscriptions') return 'api_subscriptions';
+  if (pathname === '/api/subscriptions' || pathname === '/api/v2/subscriptions') return 'api_subscriptions';
   if (pathname === '/portal/api/health') return 'portal_health';
   if (pathname === '/portal/api/ready') return 'portal_ready';
   if (pathname === '/portal/api/leaderboard') return 'portal_leaderboard';
