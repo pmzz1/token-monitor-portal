@@ -337,25 +337,9 @@ class SnapshotEngine {
         });
     }
 
-    const sortedSiteDays = Object.keys(siteDaily).sort().slice(-30);
-    const siteModelStartIdx = Math.max(0, sortedSiteDays.length - 14);
-    const siteDaily30 = sortedSiteDays.map((date, idx) => {
-      const bucket = siteDaily[date];
-      const entry = {
-        date,
-        totalTokens: bucket.t.toString(),
-        costMicroUsd: bucket.c.toString(),
-        costUsdExact: formatMicroUsdExact(bucket.c)
-      };
-      if (idx >= siteModelStartIdx && Object.keys(bucket.models).length > 0) {
-        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
-      }
-      return entry;
-    });
-
-    const siteDaily14 = [];
-    for (let i = 0; i < 14; i += 1) {
-      const date = addDaysToDateKey(shanghaiToday, i - 13);
+    const siteDaily30 = [];
+    for (let i = 0; i < 30; i += 1) {
+      const date = addDaysToDateKey(shanghaiToday, i - 29);
       const bucket = siteDaily[date];
       const t = bucket ? bucket.t : 0n;
       const c = bucket ? bucket.c : 0n;
@@ -368,8 +352,10 @@ class SnapshotEngine {
       if (bucket && Object.keys(bucket.models).length > 0) {
         entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
       }
-      siteDaily14.push(entry);
+      siteDaily30.push(entry);
     }
+
+    const siteDaily14 = siteDaily30.slice(-14);
 
     const siteWeekly12 = [];
     for (let i = 0; i < 12; i += 1) {

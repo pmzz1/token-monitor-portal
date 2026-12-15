@@ -369,7 +369,7 @@ class MinimalTenantStore {
               rawDailyByDate[dk] = row;
             }
             const sortedRawDates = Object.keys(rawDailyByDate).sort();
-            const recentWeekKeys = sortedRawDates.slice(-15);
+            const recentWeekKeys = sortedRawDates.slice(-31);
             for (const dk of recentWeekKeys) {
               const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
               if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
@@ -634,7 +634,7 @@ class MinimalTenantStore {
             }
           }
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
-          trimDailyBuckets(weekDays, 15);
+          trimDailyBuckets(weekDays, 31);
           trimDailyBuckets(weekModels, 13);
           trimDailyBuckets(months, 13);
 
@@ -802,7 +802,7 @@ class MinimalTenantStore {
           };
         }
       }
-      trimDailyBuckets(weekDays, 15);
+      trimDailyBuckets(weekDays, 31);
 
       const weekModels = Object.create(null);
       for (const [wk, row] of Object.entries(extracted.weekModels || {})) {

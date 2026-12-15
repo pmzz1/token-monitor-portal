@@ -678,7 +678,11 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(dec31Daily.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
     assert.equal(dec31Daily.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
 
-    // Verify daily14, weekly12, monthly12 period-linked trend series
+    // Verify daily30, daily14, weekly12, monthly12 period-linked trend series
+    assert.equal(kitaWeekBefore.daily30.length, 30, 'daily30 has 30 consecutive calendar days');
+    assert.equal(kitaWeekBefore.daily30[0].date, '2026-12-02');
+    assert.equal(kitaWeekBefore.daily30[29].date, '2026-12-31');
+    assert.equal(kitaWeekBefore.daily30[29].totalTokens, '1500');
     assert.equal(kitaWeekBefore.daily14.length, 14, 'daily14 has 14 consecutive calendar days');
     assert.equal(kitaWeekBefore.daily14[13].date, '2026-12-31');
     assert.equal(kitaWeekBefore.daily14[13].totalTokens, '1500');
@@ -1294,12 +1298,13 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.3'), true, 'CSS cache-buster v2.3 present');
-  assert.equal(html.includes('/app.js?v=2.3'), true, 'JS cache-buster v2.3 present');
+  assert.equal(html.includes('/style.css?v=2.4'), true, 'CSS cache-buster v2.4 present');
+  assert.equal(html.includes('/app.js?v=2.4'), true, 'JS cache-buster v2.4 present');
   assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
   assert.equal(js.includes('model-exact-subrow'), false, 'No expandable model exact subrow');
-  assert.equal(js.includes('近 12 周每周用量趋势'), true, 'Weekly 12-week chart title present');
-  assert.equal(js.includes('近 12 个月每月用量趋势'), true, 'Monthly 12-month chart title present');
+  assert.equal(js.includes('近 12 周趋势'), true, 'Weekly 12-week chart title present');
+  assert.equal(js.includes('近 12 月趋势'), true, 'Monthly 12-month chart title present');
+  assert.equal(js.includes('trend-range-tabs'), true, 'Trend range switcher (7d/14d/30d) present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {

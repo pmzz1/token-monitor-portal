@@ -343,7 +343,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         }
       }
       const sortedRawDates = Object.keys(rawDailyByDate).sort();
-      const recentWeekKeys = sortedRawDates.slice(-15);
+      const recentWeekKeys = sortedRawDates.slice(-31);
       for (const dk of recentWeekKeys) {
         if (dk === todayKey) continue;
         const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
@@ -870,27 +870,10 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       });
   }
 
-  // Keep last 30 active calendar days sorted ascending for backward-compatible API consumers
-  const sortedDays = Object.keys(dailyAgg).sort().slice(-30);
-  const modelStartIdx = Math.max(0, sortedDays.length - 14);
-  const daily30 = sortedDays.map((date, idx) => {
-    const bucket = dailyAgg[date];
-    const entry = {
-      date,
-      totalTokens: bucket.t.toString(),
-      costMicroUsd: bucket.c.toString(),
-      costUsdExact: formatMicroUsdExact(bucket.c)
-    };
-    if (idx >= modelStartIdx && Object.keys(bucket.models).length > 0) {
-      entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
-    }
-    return entry;
-  });
-
-  // 14 consecutive calendar days ending at shanghaiToday
-  const daily14 = [];
-  for (let i = 0; i < 14; i += 1) {
-    const date = addDaysToDateKey(shanghaiToday, i - 13);
+  // 30 consecutive calendar days ending at shanghaiToday (with per-model breakdown)
+  const daily30 = [];
+  for (let i = 0; i < 30; i += 1) {
+    const date = addDaysToDateKey(shanghaiToday, i - 29);
     const bucket = dailyAgg[date];
     const t = bucket ? bucket.t : 0n;
     const c = bucket ? bucket.c : 0n;
@@ -903,8 +886,11 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     if (bucket && Object.keys(bucket.models).length > 0) {
       entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
     }
-    daily14.push(entry);
+    daily30.push(entry);
   }
+
+  // 14 consecutive calendar days ending at shanghaiToday
+  const daily14 = daily30.slice(-14);
 
   // 12 consecutive ISO weeks (Mon..Sun) ending at shanghaiWeekStart
   const weekly12 = targetWeeks12.map((weekStart) => {

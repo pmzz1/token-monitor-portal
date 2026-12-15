@@ -502,6 +502,85 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-weight: 900;
 }
 
+.drawer-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.drawer-chart-head .drawer-block-title {
+  margin: 0;
+}
+
+.trend-range-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.trend-range-btn {
+  padding: 4px 11px;
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--ink);
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.1s ease;
+}
+
+.trend-range-btn:hover {
+  transform: translateY(-1px);
+}
+
+.trend-range-btn.is-active {
+  background: var(--ink);
+  color: var(--surface);
+}
+
+.trend-chart-wrap {
+  min-width: 0;
+}
+
+.trend-range-summary {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 2px 0 6px;
+  margin: 0;
+  background: transparent;
+  border: none;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.trend-range-summary:hover .trend-summary-total {
+  opacity: 0.78;
+}
+
+.trend-summary-total {
+  font-size: 17px;
+  font-weight: 900;
+}
+
+.trend-summary-span {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
 .models-card {
   padding: 28px 30px;
   display: flex;
@@ -556,7 +635,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .exact-detail-date {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
   font-size: 18px;
   font-weight: 900;
 }
@@ -1002,6 +1082,19 @@ button, input, select, textarea, a, p, span, li, label, code {
   .member-drawer {
     padding: 18px 16px;
     gap: 22px;
+  }
+  .drawer-chart-head {
+    gap: 8px;
+  }
+  .drawer-chart-head .drawer-block-title {
+    font-size: 18px;
+  }
+  .trend-range-btn {
+    padding: 4px 9px;
+    font-size: 14px;
+  }
+  .trend-summary-total {
+    font-size: 16px;
   }
   .models-card {
     padding: 18px 16px;
