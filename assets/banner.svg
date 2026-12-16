@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="token-monitor-portal project banner">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0b0d13"/>
+      <stop offset="55%" stop-color="#10131c"/>
+      <stop offset="100%" stop-color="#14111d"/>
+    </linearGradient>
+    <linearGradient id="kessokuAccent" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff4d9d"/>
+      <stop offset="50%" stop-color="#00d2ff"/>
+      <stop offset="100%" stop-color="#facc15"/>
+    </linearGradient>
+    <linearGradient id="panelGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#171b26"/>
+      <stop offset="100%" stop-color="#10131b"/>
+    </linearGradient>
+    <pattern id="dotGrid" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.05"/>
+    </pattern>
+  </defs>
+
+  <!-- Base canvas & grid -->
+  <rect width="1200" height="300" rx="16" fill="url(#bgGrad)"/>
+  <rect width="1200" height="300" rx="16" fill="url(#dotGrid)"/>
+  <rect x="0" y="0" width="1200" height="4" fill="url(#kessokuAccent)"/>
+  <rect x="1" y="1" width="1198" height="298" rx="15" fill="none" stroke="#252a38" stroke-width="1.5"/>
+
+  <!-- Subtle architectural divider lines -->
+  <line x1="778" y1="28" x2="778" y2="272" stroke="#232836" stroke-width="1" stroke-dasharray="4 4"/>
+
+  <!-- Left Column: Eyebrow with Twin-Cube Accent -->
+  <g transform="translate(56, 44)">
+    <rect x="0" y="0" width="486" height="26" rx="5" fill="#161a24" stroke="#2b3244" stroke-width="1"/>
+    <rect x="10" y="8" width="9" height="9" rx="2" fill="#ff4d9d"/>
+    <rect x="23" y="8" width="9" height="9" rx="2" fill="#00d2ff"/>
+    <text x="40" y="17.5" fill="#d8dee9" font-family="JetBrains Mono, Consolas, ui-monospace, monospace" font-size="11.5" font-weight="600" letter-spacing="0.7">MULTI-TENANT GATEWAY  ·  PRIVACY-FIRST LEADERBOARD</text>
+  </g>
+
+  <!-- Left Column: Title & Subtitles -->
+  <text x="56" y="132" fill="#f8fafc" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="45" font-weight="800" letter-spacing="-0.8">token-monitor-portal</text>
+  <text x="56" y="168" fill="#a3adc2" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="17" font-weight="500">Invite Key Gateway, Closed-Schema Minimal Usage Store &amp; Live Token Rank Portal</text>
+  <text x="56" y="194" fill="#6e788f" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="13.5" font-weight="400">Zero-Intrusion Owner Passthrough  ·  HMAC Device Anonymization  ·  Exact BigInt Wire Precision</text>
+
+  <!-- Left Column: Tech Stack Pills (x: 56..752) -->
+  <g transform="translate(56, 224)" font-family="JetBrains Mono, Consolas, ui-monospace, monospace" font-size="12" font-weight="600">
+    <rect x="0" y="0" width="134" height="30" rx="6" fill="#131f1a" stroke="#1f4734" stroke-width="1"/>
+    <text x="67" y="19" fill="#4ade80" text-anchor="middle">Node.js &gt;= 22.22</text>
+
+    <rect x="144" y="0" width="132" height="30" rx="6" fill="#131c27" stroke="#223e5c" stroke-width="1"/>
+    <text x="210" y="19" fill="#38bdf8" text-anchor="middle">node:sqlite WAL</text>
+
+    <rect x="286" y="0" width="136" height="30" rx="6" fill="#221420" stroke="#522344" stroke-width="1"/>
+    <text x="354" y="19" fill="#f472b6" text-anchor="middle">BigInt Exact</text>
+
+    <rect x="432" y="0" width="122" height="30" rx="6" fill="#1e1b13" stroke="#4d411c" stroke-width="1"/>
+    <text x="493" y="19" fill="#facc15" text-anchor="middle">Live SSE</text>
+
+    <rect x="564" y="0" width="138" height="30" rx="6" fill="#171923" stroke="#30364a" stroke-width="1"/>
+    <text x="633" y="19" fill="#cbd5e1" text-anchor="middle">Read-Only Root</text>
+  </g>
+
+  <!-- Right Column: Token Rank & Gateway Telemetry Card (x: 804..1152) -->
+  <g transform="translate(804, 34)">
+    <rect x="0" y="0" width="348" height="232" rx="12" fill="url(#panelGrad)" stroke="#2b3245" stroke-width="1.5"/>
+
+    <!-- Card Header with Twin Isometric Cubes Icon -->
+    <g transform="translate(16, 12) scale(0.38)">
+      <polygon points="18,4 32,11 18,18 4,11" fill="#ff8ac0"/>
+      <polygon points="4,11 18,18 18,33 4,26" fill="#ff4d9d"/>
+      <polygon points="18,18 32,11 32,26 18,33" fill="#e0247a"/>
+      <polygon points="36,16 50,23 36,30 22,23" fill="#7cebff"/>
+      <polygon points="22,23 36,30 36,45 22,38" fill="#00d2ff"/>
+      <polygon points="36,30 50,23 50,38 36,45" fill="#009fcc"/>
+    </g>
+    <text x="44" y="25" fill="#f1f5f9" font-family="JetBrains Mono, Consolas, ui-monospace, monospace" font-size="11.5" font-weight="700" letter-spacing="0.6">TOKEN RANK GATEWAY</text>
+    <text x="332" y="25" fill="#64748b" font-family="JetBrains Mono, Consolas, ui-monospace, monospace" font-size="11" text-anchor="end">:17321 / :17322</text>
+    <line x1="16" y1="38" x2="332" y2="38" stroke="#252b3b" stroke-width="1"/>
+
+    <!-- Stacked AI Brand Trend Bars (14d / 12w / 12m View) -->
+    <g transform="translate(16, 48)">
+      <rect x="0" y="0" width="316" height="72" rx="7" fill="#0d1017" stroke="#212636" stroke-width="1"/>
+      <text x="12" y="17" fill="#64748b" font-family="JetBrains Mono, Consolas, ui-monospace, monospace" font-size="9.5">TREND 7D / 14D / 30D  ·  PROPORTIONAL MODELS</text>
+      <!-- 10 stacked bars -->
+      <rect x="16" y="44" width="18" height="18" rx="2" fill="#00d2ff"/>
+      <rect x="16" y="34" width="18" height="9" rx="2" fill="#ff4d9d"/>
+
+      <rect x="44" y="40" width="18" height="22" rx="2" fill="#00d2ff"/>
+      <rect x="44" y="28" width="18" height="11" rx="2" fill="#ff4d9d"/>
+
+      <rect x="72" y="46" width="18" height="16" rx="2" fill="#00d2ff"/>
+      <rect x="72" y="37" width="18" height="8" rx="2" fill="#a855f7"/>
+
+      <rect x="100" y="36" width="18" height="26" rx="2" fill="#00d2ff"/>
+      <rect x="100" y="24" width="18" height="11" rx="2" fill="#ff4d9d"/>
+
+      <rect x="128" y="32" width="18" height="30" rx="2" fill="#00d2ff"/>
+      <rect x="128" y="22" width="18" height="9" rx="2" fill="#facc15"/>
+
+      <rect x="156" y="42" width="18" height="20" rx="2" fill="#00d2ff"/>
+      <rect x="156" y="31" width="18" height="10" rx="2" fill="#ff4d9d"/>
+
+      <rect x="184" y="35" width="18" height="27" rx="2" fill="#00d2ff"/>
+      <rect x="184" y="23" width="18" height="11" rx="2" fill="#a855f7"/>
+
+      <rect x="212" y="30" width="18" height="32" rx="2" fill="#00d2ff"/>
+      <rect x="212" y="19" width="18" height="10" rx="2" fill="#ff4d9d"/>
+
+      <rect x="240" y="38" width="18" height="24" rx="2" fill="#00d2ff"/>
+      <rect x="240" y="26" width="18" height="11" rx="2" fill="#4ade80"/>
+
+      <rect x="268" y="28" width="18" height="34" rx="2" fill="#00d2ff"/>
+      <rect x="268" y="16" width="18" height="11" rx="2" fill="#ff4d9d"/>
+    </g>
+
+    <!-- Tenant Routing & Privacy Mode Rows -->
+    <g transform="translate(16, 130)" font-family="JetBrains Mono, Consolas, ui-monospace, monospace">
+      <rect x="0" y="0" width="316" height="27" rx="5" fill="#141824" stroke="#262d40" stroke-width="1"/>
+      <rect x="0" y="0" width="4" height="27" rx="2" fill="#ff4d9d"/>
+      <text x="12" y="17.5" fill="#f8fafc" font-size="10.5" font-weight="700">OWNER</text>
+      <text x="74" y="17.5" fill="#94a3b8" font-size="10.5">Passthrough Hub</text>
+      <text x="304" y="17.5" fill="#f472b6" font-size="10.5" font-weight="600" text-anchor="end">1.84B</text>
+
+      <rect x="0" y="33" width="316" height="27" rx="5" fill="#141824" stroke="#262d40" stroke-width="1"/>
+      <rect x="0" y="33" width="4" height="27" rx="2" fill="#00d2ff"/>
+      <text x="12" y="50.5" fill="#f8fafc" font-size="10.5" font-weight="700">MINIMAL</text>
+      <text x="74" y="50.5" fill="#94a3b8" font-size="10.5">HMAC dev_8f3a.. (1MiB)</text>
+      <text x="304" y="50.5" fill="#38bdf8" font-size="10.5" font-weight="600" text-anchor="end">942.6M</text>
+
+      <rect x="0" y="66" width="316" height="27" rx="5" fill="#141824" stroke="#262d40" stroke-width="1"/>
+      <rect x="0" y="66" width="4" height="27" rx="2" fill="#4ade80"/>
+      <text x="12" y="83.5" fill="#f8fafc" font-size="10.5" font-weight="700">FULL</text>
+      <text x="74" y="83.5" fill="#94a3b8" font-size="10.5">Opt-In LRU Hub (8MiB)</text>
+      <text x="304" y="83.5" fill="#4ade80" font-size="10.5" font-weight="600" text-anchor="end">615.1M</text>
+    </g>
+  </g>
+</svg>

@@ -1,17 +1,46 @@
+# =============================================================================
+# token-monitor-portal Recommended .gitignore
+# Stack: Node.js >= 22.22 (node:sqlite WAL, worker_threads) + Docker Compose
+# =============================================================================
+
+# --- Dependencies ---
 node_modules/
+npm-debug.log*
+
+# --- Runtime Tenant Storage, Secrets & Backups ---
 portal-data/
+owner-data/
 secrets/
 backups/
-antigravity_process/
+
+# --- Local Environment & Instantiated Compose Overrides ---
 .env
 .env.*
 !.env.example
+docker-compose.yml
+docker-compose.override.yml
+!docker-compose.example.yml
+
+# --- SQLite Databases, WAL Sidecars & Lock Files ---
 *.db
 *.db-wal
 *.db-shm
+*.sqlite
+*.sqlite3
+.portal-instance.lock
+
+# --- TLS Keys, Archives, Logs & Coverage ---
 *.pem
 *.key
+*.crt
 *.log
 *.tar.gz
+*.tgz
+coverage/
+
+# --- Local Processing Scratch & Editor Directories ---
+antigravity_process/
+.vscode/
+.idea/
 .DS_Store
 Thumbs.db
