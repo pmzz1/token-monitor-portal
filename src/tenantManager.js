@@ -9,7 +9,7 @@ const {
   extractSanitizedDevicesFromHub
 } = require('./sanitizer');
 
-const FULL_TENANT_MAX_BYTES = 8_388_608; // Exact 8 MiB UTF-8 serialized limit
+const FULL_TENANT_MAX_BYTES = 67_108_864; // Exact 64 MiB UTF-8 serialized limit
 const MAX_WRITE_WAITERS_PER_TENANT = 4; // 1 active writer + 4 waiters
 const RETRY_DELAYS_MS = [15000, 30000, 60000];
 

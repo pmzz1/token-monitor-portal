@@ -14,7 +14,8 @@ const { acquireInstanceLock } = require('../src/instanceLock');
 const { reconcileRestoredData } = require('../src/backupCoordinator');
 const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
 const { parseWireTokenBigInt, parseWireUsdToMicroBigInt, formatMicroUsdExact } = require('../src/wireNumbers');
-const { getShanghaiCalendarKeys, sanitizeModelName } = require('../src/sanitizer');
+const { getShanghaiCalendarKeys, sanitizeModelName, extractSanitizedDevicesFromHub } = require('../src/sanitizer');
+const { FULL_TENANT_MAX_BYTES } = require('../src/tenantManager');
 
 const ORIGIN = 'https://token.example.com';
 const OWNER_SECRET = 'test-owner-secret-super-strong-001';
@@ -1237,6 +1238,34 @@ test('Suite 8: Full mode exact 8 MiB quota, absent-ID DELETE zero tombstone, max
     assert.equal((await httpReq({ port: h.port, path: '/api/stats', headers: { authorization: `Bearer ${reg3.key}` } })).status, 200);
     assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 2);
 
+    // Verify full tenant quota is raised to exact 64 MiB (67,108,864 B)
+    assert.equal(FULL_TENANT_MAX_BYTES, 67_108_864, 'Full tenant quota must be exact 64 MiB');
+
+    // Verify dailyTotalsOmitted is not misclassified as partial when history.daily already covers all active days
+    const completeByDaily = extractSanitizedDevicesFromHub([{
+      deviceId: 'full-hist-dev',
+      updatedAt: '2026-12-17T02:00:00.000Z',
+      history: {
+        daily: [
+          { date: '2026-12-16', tokens: 1000, cost: 0.1 },
+          { date: '2026-12-17', tokens: 2000, cost: 0.2 }
+        ],
+        dailyTotalsOmitted: 2,
+        summary: { activeDays: 2, activeDaysComplete: false }
+      }
+    }]);
+    assert.equal(completeByDaily[0].historyState, 'complete');
+    const genuinelyPartial = extractSanitizedDevicesFromHub([{
+      deviceId: 'partial-hist-dev',
+      updatedAt: '2026-12-17T02:00:00.000Z',
+      history: {
+        daily: [{ date: '2026-12-17', tokens: 2000, cost: 0.2 }],
+        dailyTotalsOmitted: 5,
+        summary: { activeDays: 5, activeDaysComplete: false }
+      }
+    }]);
+    assert.equal(genuinelyPartial[0].historyState, 'partial');
+
     // Test exact 8,388,608 B vs 8,388,609 B UTF-8 boundary directly on vendored createHub
     const qDir = makeTempDir('tm-quota-');
     try {
@@ -1298,8 +1327,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.4'), true, 'CSS cache-buster v2.4 present');
-  assert.equal(html.includes('/app.js?v=2.4'), true, 'JS cache-buster v2.4 present');
+  assert.equal(html.includes('/style.css?v=2.5'), true, 'CSS cache-buster v2.5 present');
+  assert.equal(html.includes('/app.js?v=2.5'), true, 'JS cache-buster v2.5 present');
+  assert.equal(js.includes('当前仅包含部分历史日期'), false, 'No noisy partial history footer hint');
   assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
   assert.equal(js.includes('model-exact-subrow'), false, 'No expandable model exact subrow');
   assert.equal(js.includes('近 12 周趋势'), true, 'Weekly 12-week chart title present');

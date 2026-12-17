@@ -432,9 +432,16 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         }
       }
 
-      if (Number(dev.history.dailyTotalsOmitted || 0) > 0 || dev.history.summary?.activeDaysComplete === false) {
+      const dailyCount = Object.keys(daily).length;
+      const omittedCount = Number(dev.history.dailyTotalsOmitted || 0);
+      const summaryActiveDays = Number(dev.history.summary?.activeDays || 0);
+      const dailyCoversReportedHistory = dailyCount > 0
+        && (omittedCount === 0 || dailyCount >= omittedCount)
+        && (summaryActiveDays === 0 || dailyCount >= summaryActiveDays);
+
+      if (!dailyCoversReportedHistory && (omittedCount > 0 || dev.history.summary?.activeDaysComplete === false)) {
         historyState = 'partial';
-      } else if (Object.keys(daily).length > 0) {
+      } else if (dailyCount > 0) {
         historyState = 'complete';
       } else {
         historyState = 'cleared';

@@ -673,9 +673,6 @@
       ));
     }
 
-    if (member.historyState === 'partial') {
-      wrap.appendChild(el('p', 'muted-text', '提示：当前仅包含部分历史日期（未上报日期未计为 0）。'));
-    }
     return wrap;
   }
 
