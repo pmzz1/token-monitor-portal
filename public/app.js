@@ -1735,20 +1735,18 @@
         const badge = el('span', 'qs-badge', row.badge || '');
         const modelEl = el('strong', 'qs-alert-model', row.model || '');
         const tierEl = el('span', row.tier ? 'qs-tier' : 'qs-tier is-empty', row.tier || '');
-
-        const changeEl = el('span', 'qs-change');
-        if (row.before && row.after) {
-          changeEl.appendChild(el('span', 'qs-before', row.before));
-          const arrowEl = el('span', 'qs-arrow', ' → ');
-          arrowEl.setAttribute('aria-label', '调整为');
-          changeEl.appendChild(arrowEl);
-          changeEl.appendChild(el('strong', 'qs-after', row.after));
-        } else {
-          changeEl.appendChild(el('strong', 'qs-after', row.after || row.detail || ''));
-        }
-
         const dateEl = el('time', 'qs-date', row.date || '');
-        li.append(badge, modelEl, tierEl, changeEl, dateEl);
+
+        if (row.before && row.after) {
+          const beforeEl = el('span', 'qs-before', row.before);
+          const arrowEl = el('span', 'qs-arrow', '→');
+          arrowEl.setAttribute('aria-label', '调整为');
+          const afterEl = el('strong', 'qs-after', row.after);
+          li.append(badge, modelEl, tierEl, beforeEl, arrowEl, afterEl, dateEl);
+        } else {
+          const afterSpan = el('strong', 'qs-after qs-after-span', row.after || row.detail || '');
+          li.append(badge, modelEl, tierEl, afterSpan, dateEl);
+        }
         list.appendChild(li);
       }
 

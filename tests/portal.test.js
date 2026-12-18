@@ -1333,10 +1333,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.18'), true, 'CSS cache-buster v2.18 present');
-  assert.equal(html.includes('/app.js?v=2.18'), true, 'JS cache-buster v2.18 present');
-  assert.equal(html.includes('/cast.js?v=2.18'), true, 'cast.js cache-buster v2.18 present');
-  assert.equal(html.includes('/hits.js?v=2.18'), true, 'hits.js cache-buster v2.18 present');
+  assert.equal(html.includes('/style.css?v=2.19'), true, 'CSS cache-buster v2.19 present');
+  assert.equal(html.includes('/app.js?v=2.19'), true, 'JS cache-buster v2.19 present');
+  assert.equal(html.includes('/cast.js?v=2.19'), true, 'cast.js cache-buster v2.19 present');
+  assert.equal(html.includes('/hits.js?v=2.19'), true, 'hits.js cache-buster v2.19 present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(js.includes('fetchQuotaIntel'), true, 'Quota intel loader present in app.js');
