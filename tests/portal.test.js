@@ -1331,10 +1331,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.6'), true, 'CSS cache-buster v2.6 present');
-  assert.equal(html.includes('/app.js?v=2.6'), true, 'JS cache-buster v2.6 present');
-  assert.equal(html.includes('/cast.js?v=2.6'), true, 'cast.js cache-buster v2.6 present');
-  assert.equal(html.includes('/hits.js?v=2.6'), true, 'hits.js cache-buster v2.6 present');
+  assert.equal(html.includes('/style.css?v=2.7'), true, 'CSS cache-buster v2.7 present');
+  assert.equal(html.includes('/app.js?v=2.7'), true, 'JS cache-buster v2.7 present');
+  assert.equal(html.includes('/cast.js?v=2.7'), true, 'cast.js cache-buster v2.7 present');
+  assert.equal(html.includes('/hits.js?v=2.7'), true, 'hits.js cache-buster v2.7 present');
+  assert.equal(html.includes('我的次数只存本机'), false, 'Privacy footer line removed');
+  assert.equal(html.includes('tk-hit-privacy'), false, 'Privacy footer element removed');
   assert.equal(html.includes('data-count-endpoint="/portal/api/token-hits"'), true, 'Cast widget endpoint configured');
   assert.equal(js.includes('当前仅包含部分历史日期'), false, 'No noisy partial history footer hint');
   assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
