@@ -1807,6 +1807,6 @@
 
   fetchLeaderboardInitial();
   fetchQuotaIntel();
-  setInterval(fetchQuotaIntel, 10 * 60 * 1000);
+  setInterval(fetchQuotaIntel, 60 * 60 * 1000);
   connectSse();
 })();

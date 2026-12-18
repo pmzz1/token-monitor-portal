@@ -145,7 +145,7 @@ function loadConfig(overrides = {}) {
     quotaIntelUrl: overrides.quotaIntelUrl !== undefined
       ? String(overrides.quotaIntelUrl).trim()
       : String(process.env.QUOTA_INTEL_URL !== undefined ? process.env.QUOTA_INTEL_URL : 'https://dot.nosleeplu.com/tokens/latest.json').trim(),
-    quotaIntelPollMs: Number(overrides.quotaIntelPollMs ?? process.env.QUOTA_INTEL_POLL_MS ?? 15 * 60 * 1000),
+    quotaIntelPollMs: Number(overrides.quotaIntelPollMs ?? process.env.QUOTA_INTEL_POLL_MS ?? 60 * 60 * 1000),
     adminSessionTtlMs: Number(overrides.adminSessionTtlMs ?? process.env.ADMIN_SESSION_TTL_MS ?? 8 * 60 * 60 * 1000),
     cookieSecure: overrides.cookieSecure !== undefined
       ? Boolean(overrides.cookieSecure)

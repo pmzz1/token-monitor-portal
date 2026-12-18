@@ -211,7 +211,7 @@ class QuotaIntelService {
   constructor({
     url = '',
     dataDir = '',
-    pollIntervalMs = 15 * 60 * 1000,
+    pollIntervalMs = 60 * 60 * 1000,
     timeoutMs = 8000,
     nowFn = () => Date.now()
   } = {}) {
