@@ -20,6 +20,7 @@ const { SnapshotEngine } = require('./snapshotEngine');
 const { HubGateway, sendJson, timingSafeEqualText, readBoundedBody } = require('./gateway');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const CAST_ASSET_RE = /^\/cast-assets\/((?:claude|chatgpt|gemini)-(?:idle|watch|hit-left|hit-right|dizzy|counter)\.webp|hammer-cursor\.svg)$/;
 
 const CSP_HEADER = [
   "default-src 'self'",
@@ -39,7 +40,8 @@ const ALLOWED_METHODS_LABEL = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'D
 function classifyRouteLabel(pathname) {
   if (pathname === '/' || pathname === '/index.html') return 'spa_root';
   if (pathname === '/style.css') return 'static_css';
-  if (pathname === '/app.js') return 'static_js';
+  if (pathname === '/app.js' || pathname === '/cast.js' || pathname === '/hits.js') return 'static_js';
+  if (CAST_ASSET_RE.test(pathname)) return 'static_cast_asset';
   if (pathname === '/favicon.svg' || pathname === '/favicon.png' || pathname === '/favicon.ico') return 'static_icon';
   if (pathname === '/api/health') return 'api_health';
   if (pathname === '/api/ingest') return 'api_ingest';
@@ -60,6 +62,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/portal/api/ready') return 'portal_ready';
   if (pathname === '/portal/api/leaderboard') return 'portal_leaderboard';
   if (pathname === '/portal/api/leaderboard/stream') return 'portal_leaderboard_stream';
+  if (pathname === '/portal/api/token-hits') return 'portal_token_hits';
   if (pathname === '/portal/api/register') return 'portal_register';
   if (pathname === '/portal/api/me') return 'portal_me';
   if (pathname === '/portal/api/me/rotate-key') return 'portal_me_rotate';
@@ -286,7 +289,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     return user;
   }
 
-  function serveStaticAsset(res, filename, contentType) {
+  function serveStaticAsset(req, res, filename, contentType, cacheControlOverride = null) {
     const filePath = path.join(PUBLIC_DIR, filename);
     let buf;
     try {
@@ -297,12 +300,14 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     res.writeHead(200, {
       'content-type': contentType,
       'content-length': String(buf.byteLength),
-      'cache-control': filename === 'index.html' ? 'no-cache' : 'public, max-age=300',
+      'cache-control': cacheControlOverride || (filename === 'index.html' ? 'no-cache' : 'public, max-age=300'),
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
+      'cross-origin-resource-policy': 'same-origin',
       'content-security-policy': CSP_HEADER
     });
-    res.end(buf);
+    if (req.method === 'HEAD') res.end();
+    else res.end(buf);
   }
 
   async function handlePortalAvatarRoute(req, res, pathname) {
@@ -362,6 +367,63 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     if (method === 'GET' && pathname === '/portal/api/leaderboard/stream') {
       await snapshotEngine.attachPublicSse(req, res);
       return;
+    }
+
+    if (pathname === '/portal/api/token-hits') {
+      if (method !== 'GET' && method !== 'POST') {
+        return sendJson(res, 405, { error: 'method_not_allowed' });
+      }
+      const origin = String(req.headers.origin || '').trim();
+      const sfs = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+      if (origin && origin !== config.publicOrigin) {
+        return sendJson(res, 403, { error: 'origin' });
+      }
+      if (method === 'GET') {
+        if (sfs && sfs !== 'same-origin' && sfs !== 'none') {
+          return sendJson(res, 403, { error: 'origin' });
+        }
+        return sendJson(res, 200, { counts: db.getTapCounts() }, { 'cross-origin-resource-policy': 'same-origin' });
+      }
+      // POST: require exact same-origin Origin header
+      if (origin !== config.publicOrigin || (sfs && sfs !== 'same-origin')) {
+        return sendJson(res, 403, { error: 'origin' });
+      }
+      const ct = String(req.headers['content-type'] || '').trim();
+      const ce = String(req.headers['content-encoding'] || '').trim().toLowerCase();
+      if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct) || (ce && ce !== 'identity')) {
+        return sendJson(res, 415, { error: 'unsupported_media_type' });
+      }
+      let buf;
+      try {
+        buf = await readBoundedBody(req, 192, 5000);
+      } catch (err) {
+        if (err.code === 'payload_too_large') return sendJson(res, 413, { error: 'payload_too_large' });
+        return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
+      }
+      if (!buf.length) {
+        return sendJson(res, 400, { error: 'content_length' });
+      }
+      let obj;
+      try {
+        const rawText = buf.toString('utf8');
+        if ((rawText.match(/"character"\s*:/g) || []).length !== 1 || (rawText.match(/"id"\s*:/g) || []).length !== 1) {
+          return sendJson(res, 400, { error: 'invalid_hit' });
+        }
+        obj = JSON.parse(rawText);
+      } catch (_) {
+        return sendJson(res, 400, { error: 'invalid_hit' });
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)
+        || Object.keys(obj).length !== 2 || !Object.hasOwn(obj, 'character') || !Object.hasOwn(obj, 'id')) {
+        return sendJson(res, 400, { error: 'invalid_hit' });
+      }
+      try {
+        const counts = db.recordTapHit(obj.character, obj.id, testHooks?.tapHitOptions || {});
+        return sendJson(res, 200, { counts }, { 'cross-origin-resource-policy': 'same-origin' });
+      } catch (err) {
+        const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
+        return sendJson(res, err.status || 400, { error: err.code || 'invalid_hit' }, extra);
+      }
     }
 
     if (method === 'POST' && pathname === '/portal/api/register') {
@@ -965,27 +1027,42 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
       }
       if (req.method === 'GET' || req.method === 'HEAD') {
         if (pathname === '/' || pathname === '/index.html') {
-          serveStaticAsset(res, 'index.html', 'text/html; charset=utf-8');
+          serveStaticAsset(req, res, 'index.html', 'text/html; charset=utf-8');
           return;
         }
         if (pathname === '/style.css') {
-          serveStaticAsset(res, 'style.css', 'text/css; charset=utf-8');
+          serveStaticAsset(req, res, 'style.css', 'text/css; charset=utf-8');
           return;
         }
         if (pathname === '/app.js') {
-          serveStaticAsset(res, 'app.js', 'application/javascript; charset=utf-8');
+          serveStaticAsset(req, res, 'app.js', 'application/javascript; charset=utf-8');
+          return;
+        }
+        if (pathname === '/cast.js') {
+          serveStaticAsset(req, res, 'cast.js', 'application/javascript; charset=utf-8');
+          return;
+        }
+        if (pathname === '/hits.js') {
+          serveStaticAsset(req, res, 'hits.js', 'application/javascript; charset=utf-8');
+          return;
+        }
+        const castMatch = pathname.match(CAST_ASSET_RE);
+        if (castMatch) {
+          const fname = castMatch[1];
+          const ct = fname.endsWith('.svg') ? 'image/svg+xml; charset=utf-8' : 'image/webp';
+          serveStaticAsset(req, res, path.join('cast-assets', fname), ct, 'public, max-age=86400');
           return;
         }
         if (pathname === '/favicon.svg') {
-          serveStaticAsset(res, 'favicon.svg', 'image/svg+xml; charset=utf-8');
+          serveStaticAsset(req, res, 'favicon.svg', 'image/svg+xml; charset=utf-8');
           return;
         }
         if (pathname === '/favicon.png') {
-          serveStaticAsset(res, 'favicon.png', 'image/png');
+          serveStaticAsset(req, res, 'favicon.png', 'image/png');
           return;
         }
         if (pathname === '/favicon.ico') {
-          serveStaticAsset(res, 'favicon.ico', 'image/x-icon');
+          serveStaticAsset(req, res, 'favicon.ico', 'image/x-icon');
           return;
         }
       }

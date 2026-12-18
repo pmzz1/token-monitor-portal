@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.4">
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=1.4">
   <link rel="icon" href="/favicon.ico?v=1.4">
-  <link rel="stylesheet" href="/style.css?v=2.5">
+  <link rel="stylesheet" href="/style.css?v=2.6">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -79,6 +79,73 @@
           <p class="kpi-value" id="kpiMembers">--</p>
         </article>
       </div>
+    </section>
+
+    <!-- Section 1.5: AI Character Tap Stage -->
+    <section class="cast-section" aria-label="AI 角色互动">
+      <aside class="tk-cast" id="tk-cast" data-count-endpoint="/portal/api/token-hits" aria-label="三个 AI 角色">
+        <p class="tk-cast-quote" data-speaker="" role="status" aria-live="polite" aria-atomic="true"><strong id="tk-cast-speaker" hidden></strong><span id="tk-cast-line">把鼠标移过去，她们会看你。敲一下试试。</span></p>
+        <span id="tk-counter-announcement" class="tk-cast-sr" role="status" aria-live="polite" aria-atomic="true"></span>
+        <div class="tk-cast-row">
+          <div class="tk-cast-card">
+            <button class="tk-character tk-character-claude" type="button" aria-describedby="tk-counts-claude" data-character="claude" aria-label="轻戳 Claude，触发街机效果">
+              <span class="tk-cast-portrait" data-phase="idle">
+                <span class="tk-cast-floor" aria-hidden="true"></span>
+                <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
+                  <img src="/cast-assets/claude-idle.webp" data-cast-frame="idle" alt="" decoding="async">
+                  <img src="/cast-assets/claude-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
+                </span>
+                <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+              </span>
+              <span class="tk-character-name">Claude</span>
+            </button>
+            <div class="tk-cast-counts" id="tk-counts-claude"><span>我的 <b data-my-hits="claude">0</b></span><span data-global-slot hidden>全球 <b data-global-hits="claude">—</b></span></div>
+          </div>
+
+          <div class="tk-cast-card">
+            <button class="tk-character tk-character-chatgpt" type="button" aria-describedby="tk-counts-chatgpt" data-character="chatgpt" aria-label="轻戳 ChatGPT，触发街机效果">
+              <span class="tk-cast-portrait" data-phase="idle">
+                <span class="tk-cast-floor" aria-hidden="true"></span>
+                <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
+                  <img src="/cast-assets/chatgpt-idle.webp" data-cast-frame="idle" alt="" decoding="async">
+                  <img src="/cast-assets/chatgpt-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
+                </span>
+                <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+              </span>
+              <span class="tk-character-name">ChatGPT</span>
+            </button>
+            <div class="tk-cast-counts" id="tk-counts-chatgpt"><span>我的 <b data-my-hits="chatgpt">0</b></span><span data-global-slot hidden>全球 <b data-global-hits="chatgpt">—</b></span></div>
+          </div>
+
+          <div class="tk-cast-card">
+            <button class="tk-character tk-character-gemini" type="button" aria-describedby="tk-counts-gemini" data-character="gemini" aria-label="轻戳 Gemini，触发街机效果">
+              <span class="tk-cast-portrait" data-phase="idle">
+                <span class="tk-cast-floor" aria-hidden="true"></span>
+                <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
+                  <img src="/cast-assets/gemini-idle.webp" data-cast-frame="idle" alt="" decoding="async">
+                  <img src="/cast-assets/gemini-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
+                </span>
+                <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+              </span>
+              <span class="tk-character-name">Gemini</span>
+            </button>
+            <div class="tk-cast-counts" id="tk-counts-gemini"><span>我的 <b data-my-hits="gemini">0</b></span><span data-global-slot hidden>全球 <b data-global-hits="gemini">—</b></span></div>
+          </div>
+        </div>
+        <p class="tk-hit-privacy" id="tk-hit-privacy"><span aria-hidden="true">🔨</span> <span class="tk-hit-status-text">我的次数只存本机；全球次数来自服务器。</span></p>
+      </aside>
     </section>
 
     <!-- Section 2: Member Leaderboard -->
@@ -336,6 +403,8 @@
     </div>
   </div>
 
-  <script src="/app.js?v=2.5"></script>
+  <script src="/cast.js?v=2.6"></script>
+  <script src="/hits.js?v=2.6"></script>
+  <script src="/app.js?v=2.6"></script>
 </body>
 </html>

@@ -1136,3 +1136,565 @@ button, input, select, textarea, a, p, span, li, label, code {
     padding: 20px;
   }
 }
+
+/* --- AI Character Tap Stage (frameless directly above leaderboard) --- */
+.cast-section {
+  --cast-warm: #A64B2A;
+  --cast-mint: #1F6A58;
+  --cast-blue: #3B55AD;
+  --cast-bubble-border: #DEDAD0;
+  --cast-bubble-bg: var(--surface);
+  margin: -6px 0 -4px;
+}
+
+[data-theme="dark"] .cast-section {
+  --cast-warm: #F0AA8B;
+  --cast-mint: #86D9C0;
+  --cast-blue: #9FB5FF;
+  --cast-bubble-border: #3A3A48;
+  --cast-bubble-bg: var(--surface);
+}
+
+.cast-section [hidden] {
+  display: none !important;
+}
+
+.cast-section .tk-cast {
+  width: 100%;
+  max-width: 820px;
+  margin: 0 auto;
+  text-align: center;
+  isolation: isolate;
+}
+
+.cast-section .tk-cast-quote {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 0 auto 10px;
+  padding: 8px 22px;
+  border: 1.5px solid var(--cast-bubble-border);
+  border-radius: 22px;
+  background: var(--cast-bubble-bg);
+  color: var(--ink);
+  font-size: 17px;
+  line-height: 1.4;
+  box-shadow: 0 2px 8px rgba(17, 17, 21, 0.04);
+  text-wrap: pretty;
+}
+
+.cast-section .tk-cast-quote::after {
+  content: "";
+  display: block;
+  position: absolute;
+  left: var(--bubble-tail, 50%);
+  top: 100%;
+  width: 8px;
+  height: 8px;
+  border-bottom: 1.5px solid var(--cast-bubble-border);
+  border-right: 1.5px solid var(--cast-bubble-border);
+  background: var(--cast-bubble-bg);
+  transform: translate(-50%, -3.5px) rotate(45deg);
+}
+
+.cast-section .tk-cast-quote[data-speaker="claude"] {
+  --bubble-tail: 22%;
+  --voice: var(--cast-warm);
+}
+
+.cast-section .tk-cast-quote[data-speaker="chatgpt"] {
+  --bubble-tail: 50%;
+  --voice: var(--cast-mint);
+}
+
+.cast-section .tk-cast-quote[data-speaker="gemini"] {
+  --bubble-tail: 78%;
+  --voice: var(--cast-blue);
+}
+
+.cast-section .tk-cast-quote strong {
+  color: var(--voice, var(--ink));
+  font-weight: 800;
+}
+
+.cast-section .tk-cast-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cast-section .tk-cast-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: clamp(8px, 2.5vw, 28px);
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.cast-section .tk-cast-card {
+  min-width: 0;
+}
+
+.cast-section .tk-character {
+  width: 100%;
+  font: inherit;
+  color: var(--voice, var(--ink));
+  display: grid;
+  grid-template-rows: auto auto;
+  justify-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .cast-section .tk-character {
+    cursor: url("/cast-assets/hammer-cursor.svg") 3 10, pointer;
+  }
+}
+
+.cast-section .tk-character:focus-visible {
+  outline: 2.5px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.cast-section .tk-character:has(.tk-impact-fx) {
+  z-index: 1;
+}
+
+.cast-section .tk-character-claude {
+  --voice: var(--cast-warm);
+  --idle-period: 3.8s;
+  --idle-delay: -0.3s;
+}
+
+.cast-section .tk-character-chatgpt {
+  --voice: var(--cast-mint);
+  --idle-period: 4.25s;
+  --idle-delay: -1.65s;
+}
+
+.cast-section .tk-character-gemini {
+  --voice: var(--cast-blue);
+  --idle-period: 3.6s;
+  --idle-delay: -2.35s;
+}
+
+.cast-section .tk-cast-portrait {
+  display: block;
+  position: relative;
+  width: 100%;
+  max-width: 226px;
+  height: clamp(185px, 17vw, 228px);
+  margin: 0 auto;
+  isolation: isolate;
+}
+
+.cast-section .tk-cast-portrait::before {
+  content: "";
+  position: absolute;
+  inset: 24% 4% 1%;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 62%, color-mix(in srgb, var(--voice, #61469e) 13%, transparent), transparent 71%);
+}
+
+.cast-section .tk-cast-floor {
+  position: absolute;
+  inset: auto 16% 0;
+  height: 10px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(30, 23, 62, 0.28) 0%, transparent 72%);
+  filter: blur(1px);
+  pointer-events: none;
+}
+
+.cast-section .tk-cast-frames {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: 50% 86%;
+}
+
+.cast-section .tk-cast-frames img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+  transform-origin: 50% 86%;
+  contain: layout paint;
+  visibility: hidden;
+  margin: 0;
+}
+
+.cast-section .tk-cast-frames[data-frame="idle"] img[data-cast-frame="idle"],
+.cast-section .tk-cast-frames[data-frame="watch"] img[data-cast-frame="watch"],
+.cast-section .tk-cast-frames[data-frame="hit-left"] img[data-cast-frame="hit-left"],
+.cast-section .tk-cast-frames[data-frame="hit-right"] img[data-cast-frame="hit-right"],
+.cast-section .tk-cast-frames[data-frame="dizzy"] img[data-cast-frame="dizzy"],
+.cast-section .tk-cast-frames[data-frame="counter"] img[data-cast-frame="counter"] {
+  visibility: visible;
+}
+
+.cast-section .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-breath var(--idle-period, 4s) var(--idle-delay, 0s) ease-in-out infinite;
+  transform-origin: 50% 95%;
+}
+
+@keyframes tap-kit-tk-cast-breath {
+  0%, 100% { transform: translateY(0) rotate(-0.9deg) scaleY(1); }
+  50% { transform: translateY(-3px) rotate(0.8deg) scale(1.006, 1.018); }
+}
+
+.cast-section .tk-character-name {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.cast-section .tk-character:is(:focus-visible, :hover) .tk-character-name {
+  text-decoration: underline;
+}
+
+.cast-section .tk-cast-counts {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  line-height: 1.35;
+  padding-top: 4px;
+  font-size: 15px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.cast-section .tk-cast-counts > span {
+  white-space: nowrap;
+}
+
+.cast-section .tk-cast-counts b {
+  font-size: 17px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.cast-section .tk-hit-privacy {
+  margin: 10px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.4;
+  text-align: center;
+}
+
+.cast-section .tk-hit-status-text {
+  overflow-wrap: anywhere;
+}
+
+/* Impact FX */
+.cast-section .tk-impact-fx {
+  position: absolute;
+  left: var(--impact-x, 50%);
+  top: var(--impact-y, 48%);
+  z-index: 2;
+  pointer-events: none;
+  width: 0;
+  height: 0;
+}
+
+.cast-section .tk-impact-word,
+.cast-section .tk-impact-star,
+.cast-section .tk-impact-ring {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+.cast-section .tk-impact-word {
+  z-index: 2;
+  left: 5px;
+  top: -11px;
+  white-space: nowrap;
+  color: var(--voice, var(--ink));
+  font-family: var(--font-sans);
+  font-size: 24px;
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.06em;
+  text-shadow: -1.5px -1.5px var(--surface), 1.5px -1.5px var(--surface), -1.5px 1.5px var(--surface), 1.5px 1.5px var(--surface);
+  transform-origin: left center;
+  animation: tap-kit-tk-hit-word 0.58s cubic-bezier(0.17, 0.72, 0.27, 1) both;
+}
+
+.cast-section .tk-impact-left .tk-impact-word {
+  left: auto;
+  right: 4px;
+  transform-origin: right center;
+}
+
+.cast-section .tk-impact-star {
+  left: -0.4em;
+  top: -0.5em;
+  color: var(--voice, var(--ink));
+  font-size: 16px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 1px var(--surface);
+  animation: tap-kit-tk-hit-star 0.52s ease-out both;
+}
+
+.cast-section .tk-impact-star:nth-child(2n) {
+  font-size: 19px;
+}
+
+.cast-section .tk-impact-ring {
+  left: -12px;
+  top: -12px;
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--voice, var(--ink));
+  border-radius: 50%;
+  animation: tap-kit-tk-hit-ring 0.35s ease-out both;
+}
+
+@keyframes tap-kit-tk-hit-word {
+  0% { transform: translateY(5px) scale(0.58) rotate(-11deg); opacity: 0; }
+  17% { transform: translateY(-5px) scale(1.28) rotate(5deg); opacity: 1; }
+  55% { transform: translateY(-11px) scale(1) rotate(-3deg); opacity: 1; }
+  100% { transform: translateY(-19px) scale(0.82) rotate(-3deg); opacity: 0; }
+}
+
+@keyframes tap-kit-tk-hit-star {
+  0% { transform: translate(0, 0) rotate(0) scale(0.24); opacity: 0.2; }
+  25% { transform: translate(calc(var(--dx) * 0.55), calc(var(--dy) * 0.55)) rotate(var(--twist)) scale(1.1); opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) rotate(var(--twist)) scale(0.65); opacity: 0; }
+}
+
+@keyframes tap-kit-tk-hit-ring {
+  0% { transform: scale(0.4); opacity: 0.75; }
+  100% { transform: scale(2.75); opacity: 0; }
+}
+
+/* Dizzy stars & counter lunge */
+.cast-section .tk-dizzy-stars {
+  display: none;
+  position: absolute;
+  z-index: 3;
+  inset: 9% 12% auto;
+  height: 28px;
+  pointer-events: none;
+  color: #FFC95B;
+  text-shadow: 0 1px 2px rgba(33, 32, 57, 0.55);
+}
+
+.cast-section .tk-cast-portrait[data-phase="dizzy"] .tk-dizzy-stars {
+  display: block;
+}
+
+.cast-section .tk-dizzy-stars i {
+  position: absolute;
+  font-style: normal;
+  font-size: 19px;
+  font-weight: 800;
+  line-height: 1;
+  top: 6px;
+  left: 50%;
+  animation: tk-star-orbit 0.58s linear infinite;
+}
+
+.cast-section .tk-dizzy-stars i:nth-child(2) {
+  animation-delay: -0.19s;
+  font-size: 16px;
+}
+
+.cast-section .tk-dizzy-stars i:nth-child(3) {
+  animation-delay: -0.39s;
+  font-size: 14px;
+}
+
+@keyframes tk-star-orbit {
+  0% { transform: translate(-35px, 2px) scale(0.65); opacity: 0.55; }
+  25% { transform: translate(0, -9px) scale(0.88); opacity: 0.82; }
+  50% { transform: translate(34px, 2px) scale(0.65); opacity: 0.6; }
+  75% { transform: translate(0, 8px) scale(1.14); opacity: 1; }
+  100% { transform: translate(-35px, 2px) scale(0.65); opacity: 0.55; }
+}
+
+.cast-section .tk-cast-portrait[data-phase="counter"] .tk-cast-frames {
+  animation: tap-kit-tk-cast-lunge 0.54s cubic-bezier(0.18, 0.73, 0.32, 1) both;
+}
+
+@keyframes tap-kit-tk-cast-lunge {
+  0% { transform: translateY(2px) scale(0.98); }
+  26% { transform: translateY(-5px) scale(1.06) rotate(-1deg); }
+  80%, 100% { transform: translateY(0) scale(1); }
+}
+
+/* Counter spells */
+.cast-section .tk-counter-fx {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  pointer-events: none;
+  color: var(--voice, var(--ink));
+}
+
+.cast-section .tk-counter-badge {
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1.5px solid currentColor;
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.cast-section .tk-counter-fx:not(.tk-counter-still) .tk-counter-badge {
+  animation: tap-kit-tk-counter-tag 0.57s ease-out both;
+}
+
+.cast-section .tk-counter-glyph {
+  position: absolute;
+  width: clamp(23px, 3.5vw, 34px);
+  height: auto;
+  left: calc(50% - 14px);
+  top: 47%;
+  fill: color-mix(in srgb, var(--surface) 78%, var(--voice, #61469e));
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 1px var(--surface));
+  animation: tap-kit-tk-counter-flight 0.59s cubic-bezier(0.18, 0.67, 0.31, 1) both;
+}
+
+.cast-section .tk-counter-claude { --leave-x: -29px; --leave-y: -24px; --turn: -18deg; }
+.cast-section .tk-counter-chatgpt { --leave-x: 29px; --leave-y: -23px; --turn: 24deg; }
+.cast-section .tk-counter-gemini { --leave-x: 9px; --leave-y: -38px; --turn: 32deg; }
+
+.cast-section .tk-counter-ping {
+  position: absolute;
+  left: calc(50% - 8px);
+  top: 45%;
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  animation: tap-kit-tk-counter-ping 0.56s ease-out both;
+}
+
+.cast-section .tk-counter-chatgpt .tk-counter-ping {
+  border-radius: 5px;
+}
+
+@keyframes tap-kit-tk-counter-flight {
+  0% { transform: translate(0, 3px) rotate(0) scale(0.45); opacity: 0; }
+  25% { transform: translate(calc(var(--leave-x) * 0.3), calc(var(--leave-y) * 0.28)) rotate(calc(var(--turn) * 0.45)) scale(1.17); opacity: 1; }
+  60% { opacity: 1; }
+  100% { transform: translate(var(--leave-x), var(--leave-y)) rotate(var(--turn)) scale(0.79); opacity: 0; }
+}
+
+@keyframes tap-kit-tk-counter-ping {
+  0% { transform: scale(0.5); opacity: 0; }
+  24% { opacity: 0.75; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+
+@keyframes tap-kit-tk-counter-tag {
+  0% { transform: translate(-50%, 4px) scale(0.94); opacity: 0; }
+  20%, 88% { transform: translate(-50%, 0) scale(1); opacity: 1; }
+  100% { transform: translate(-50%, -2px) scale(1); opacity: 0; }
+}
+
+@media (max-width: 1000px) {
+  .cast-section .tk-cast-portrait {
+    height: clamp(150px, 18vw, 188px);
+  }
+}
+
+@media (max-width: 740px) {
+  .cast-section .tk-cast {
+    width: min(100%, 570px);
+  }
+  .cast-section .tk-cast-portrait {
+    height: clamp(130px, 26vw, 176px);
+  }
+}
+
+@media (max-width: 600px) {
+  .cast-section {
+    margin: -10px 0 -8px;
+  }
+  .cast-section .tk-cast-quote {
+    font-size: 15px;
+    padding: 7px 14px;
+    border-radius: 16px;
+    min-height: 38px;
+  }
+  .cast-section .tk-cast-row {
+    gap: 6px;
+  }
+  .cast-section .tk-cast-portrait {
+    height: clamp(104px, 29vw, 134px);
+  }
+  .cast-section .tk-character-name {
+    font-size: 16px;
+  }
+  .cast-section .tk-cast-counts {
+    font-size: 14px;
+    gap: 0 6px;
+  }
+  .cast-section .tk-cast-counts b {
+    font-size: 14px;
+  }
+  .cast-section .tk-hit-privacy {
+    font-size: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cast-section .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-phase="counter"] .tk-cast-frames,
+  .cast-section .tk-counter-fx:not(.tk-counter-still) .tk-counter-badge {
+    animation: none;
+  }
+  .cast-section .tk-impact-fx,
+  .cast-section .tk-dizzy-stars,
+  .cast-section .tk-counter-glyph,
+  .cast-section .tk-counter-ping {
+    display: none !important;
+  }
+}

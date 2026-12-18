@@ -1308,6 +1308,8 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   const html = fs.readFileSync(path.join(pubDir, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(pubDir, 'style.css'), 'utf8');
   const js = fs.readFileSync(path.join(pubDir, 'app.js'), 'utf8');
+  const castJs = fs.readFileSync(path.join(pubDir, 'cast.js'), 'utf8');
+  const hitsJs = fs.readFileSync(path.join(pubDir, 'hits.js'), 'utf8');
 
   assert.equal(html.includes('fonts.googleapis.com'), false, 'Zero external Google Fonts');
   assert.equal(html.includes('fonts.gstatic.com'), false, 'Zero external font CDN');
@@ -1318,6 +1320,8 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('例如：'), false, 'No example placeholder clutter');
   assert.equal(html.includes('输入管理员'), false, 'No admin prompt placeholder clutter');
   assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
+  assert.equal(castJs.includes('innerHTML'), false, 'Zero innerHTML in cast.js');
+  assert.equal(hitsJs.includes('innerHTML'), false, 'Zero innerHTML in hits.js');
   assert.equal(js.includes('showAllSiteModels'), true, 'Site-wide expand all models state present');
   assert.equal(js.includes('expandedMemberModels'), true, 'Per-member expand all models state present');
   assert.equal(js.includes('展开全部'), true, 'Expand all button label present');
@@ -1327,8 +1331,11 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.5'), true, 'CSS cache-buster v2.5 present');
-  assert.equal(html.includes('/app.js?v=2.5'), true, 'JS cache-buster v2.5 present');
+  assert.equal(html.includes('/style.css?v=2.6'), true, 'CSS cache-buster v2.6 present');
+  assert.equal(html.includes('/app.js?v=2.6'), true, 'JS cache-buster v2.6 present');
+  assert.equal(html.includes('/cast.js?v=2.6'), true, 'cast.js cache-buster v2.6 present');
+  assert.equal(html.includes('/hits.js?v=2.6'), true, 'hits.js cache-buster v2.6 present');
+  assert.equal(html.includes('data-count-endpoint="/portal/api/token-hits"'), true, 'Cast widget endpoint configured');
   assert.equal(js.includes('当前仅包含部分历史日期'), false, 'No noisy partial history footer hint');
   assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
   assert.equal(js.includes('model-exact-subrow'), false, 'No expandable model exact subrow');
@@ -1363,6 +1370,21 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     assert.ok(favPng.headers['content-type'].includes('image/png'));
     assert.equal(favIco.status, 200);
     assert.ok(favIco.headers['content-type'].includes('image/x-icon'));
+
+    const castJsRes = await httpReq({ port: h.port, path: '/cast.js' });
+    const hitsJsRes = await httpReq({ port: h.port, path: '/hits.js' });
+    const castWebpRes = await httpReq({ port: h.port, path: '/cast-assets/gemini-idle.webp' });
+    const hammerRes = await httpReq({ port: h.port, path: '/cast-assets/hammer-cursor.svg' });
+    assert.equal(castJsRes.status, 200);
+    assert.ok(castJsRes.headers['content-type'].includes('application/javascript'));
+    assert.equal(hitsJsRes.status, 200);
+    assert.ok(hitsJsRes.headers['content-type'].includes('application/javascript'));
+    assert.equal(castWebpRes.status, 200);
+    assert.equal(castWebpRes.headers['content-type'], 'image/webp');
+    assert.equal(hammerRes.status, 200);
+    assert.ok(hammerRes.headers['content-type'].includes('image/svg+xml'));
+    assert.equal((await httpReq({ port: h.port, path: '/cast-assets/../server.js' })).status, 404);
+    assert.equal((await httpReq({ port: h.port, path: '/cast-assets/unknown.webp' })).status, 404);
 
     // Verify zero-usage device with historyAvailable:true & omitted history exposes empty history.daily array
     // 1) Owner Hub (including gzipped /api/devices response >= 1 KiB)
@@ -1420,6 +1442,121 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     const tDev = fullDevs.devices.find((d) => d.deviceId === 'tenant-zero-cage');
     assert.ok(tDev);
     assert.equal(Array.isArray(tDev.history?.daily), true, 'Full tenant zero-usage device must expose history.daily array');
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 10: Global character tap counter (/portal/api/token-hits)
+// =========================================================================
+test('Suite 10: Global character tap counter GET/POST, idempotency, conflict, validation & rate limits', async () => {
+  const h = await setupHarness();
+  try {
+    // 1. Initial GET -> { counts: { claude: 0, chatgpt: 0, gemini: 0 } }
+    const initGet = await httpReq({ port: h.port, path: '/portal/api/token-hits' });
+    assert.equal(initGet.status, 200);
+    assert.deepEqual(initGet.json, { counts: { claude: 0, chatgpt: 0, gemini: 0 } });
+
+    // 2. Origin & Sec-Fetch-Site gates
+    const badGetOrigin = await httpReq({
+      port: h.port, path: '/portal/api/token-hits',
+      headers: { origin: 'https://evil.example' }
+    });
+    assert.equal(badGetOrigin.status, 403);
+    assert.equal(badGetOrigin.json.error, 'origin');
+
+    const hitId1 = '11111111-1111-4111-8111-111111111111';
+    const noOriginPost = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'gemini', id: hitId1 })
+    });
+    assert.equal(noOriginPost.status, 403);
+    assert.equal(noOriginPost.json.error, 'origin');
+
+    const crossOriginPost = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'gemini', id: hitId1 })
+    });
+    assert.equal(crossOriginPost.status, 403);
+
+    // 3. Valid same-origin POST increments count
+    const okPost = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'gemini', id: hitId1 })
+    });
+    assert.equal(okPost.status, 200);
+    assert.deepEqual(okPost.json, { counts: { claude: 0, chatgpt: 0, gemini: 1 } });
+
+    // 4. Replaying same (character, id) is idempotent (count stays 1)
+    const replayPost = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'gemini', id: hitId1 })
+    });
+    assert.equal(replayPost.status, 200);
+    assert.deepEqual(replayPost.json, { counts: { claude: 0, chatgpt: 0, gemini: 1 } });
+
+    // 5. Reusing same id for different character -> 409 id_conflict
+    const conflictPost = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'claude', id: hitId1 })
+    });
+    assert.equal(conflictPost.status, 409);
+    assert.equal(conflictPost.json.error, 'id_conflict');
+
+    // 6. Malformed / oversized / duplicate-key / invalid UUID checks
+    const dupKeys = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: '{"character":"claude","character":"gemini","id":"22222222-2222-4222-8222-222222222222"}'
+    });
+    assert.equal(dupKeys.status, 400);
+    assert.equal(dupKeys.json.error, 'invalid_hit');
+
+    const badUuid = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'claude', id: 'not-a-uuid' })
+    });
+    assert.equal(badUuid.status, 400);
+
+    const badChar = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'bocchi', id: '22222222-2222-4222-8222-222222222222' })
+    });
+    assert.equal(badChar.status, 400);
+
+    const emptyBody = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: ''
+    });
+    assert.equal(emptyBody.status, 400);
+
+    const tooLarge = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/token-hits',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: JSON.stringify({ character: 'claude', id: 'x'.repeat(200) })
+    });
+    assert.equal(tooLarge.status, 413);
+
+    // 7. Rate limit enforcement directly on DB transaction
+    const baseSec = Math.floor(Date.now() / 1000) + 120;
+    const u2 = '22222222-2222-4222-8222-222222222222';
+    const u3 = '33333333-3333-4333-8333-333333333333';
+    const u4 = '44444444-4444-4444-8444-444444444444';
+    h.portal.db.recordTapHit('claude', u2, { nowSec: baseSec, perCharacterMinute: 2 });
+    h.portal.db.recordTapHit('claude', u3, { nowSec: baseSec, perCharacterMinute: 2 });
+    assert.throws(
+      () => h.portal.db.recordTapHit('claude', u4, { nowSec: baseSec, perCharacterMinute: 2 }),
+      (err) => err.status === 429 && err.code === 'rate_limited' && err.retryAfter >= 1
+    );
   } finally {
     await h.teardown();
   }
