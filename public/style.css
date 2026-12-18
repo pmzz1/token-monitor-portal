@@ -282,8 +282,10 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .quota-toggle-btn {
-  padding: 6px 14px;
+  height: 44px;
+  padding: 0 15px;
   font-size: 16px;
+  line-height: 1;
 }
 
 .quota-toggle-btn.is-active {
@@ -1087,6 +1089,15 @@ button, input, select, textarea, a, p, span, li, label, code {
   .btn-compact {
     padding: 8px 16px;
     font-size: 16px;
+  }
+  .section-title-group {
+    gap: 8px;
+  }
+  .quota-toggle-btn {
+    height: 38px;
+    padding: 0 11px;
+    font-size: 15px;
+    line-height: 1;
   }
   .kpi-card {
     padding: 20px 18px;

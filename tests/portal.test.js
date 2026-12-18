@@ -1333,10 +1333,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.19'), true, 'CSS cache-buster v2.19 present');
-  assert.equal(html.includes('/app.js?v=2.19'), true, 'JS cache-buster v2.19 present');
-  assert.equal(html.includes('/cast.js?v=2.19'), true, 'cast.js cache-buster v2.19 present');
-  assert.equal(html.includes('/hits.js?v=2.19'), true, 'hits.js cache-buster v2.19 present');
+  assert.equal(html.includes('/style.css?v=2.21'), true, 'CSS cache-buster v2.21 present');
+  assert.equal(html.includes('/app.js?v=2.21'), true, 'JS cache-buster v2.21 present');
+  assert.equal(html.includes('/cast.js?v=2.21'), true, 'cast.js cache-buster v2.21 present');
+  assert.equal(html.includes('/hits.js?v=2.21'), true, 'hits.js cache-buster v2.21 present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(js.includes('fetchQuotaIntel'), true, 'Quota intel loader present in app.js');
@@ -1357,6 +1357,7 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(castJs.includes('tk-preview-bar'), false, 'Preview toolbar JS removed');
   assert.equal(html.includes('href="https://dot.nosleeplu.com/tokens/"'), true, 'Quota reference link present');
   assert.equal(html.includes('额度参考 ↗'), true, 'Quota reference button label present');
+  assert.ok(html.indexOf('id="quotaRefLink"') > html.indexOf('id="quotaIntelToggleBtn"'), 'Quota reference link sits after quota toggle button');
   assert.equal(html.includes('我的次数只存本机'), false, 'Privacy footer line removed');
   assert.equal(html.includes('tk-hit-privacy'), false, 'Privacy footer element removed');
   assert.equal(html.includes('data-count-endpoint="/portal/api/token-hits"'), true, 'Cast widget endpoint configured');
