@@ -57,7 +57,8 @@
     regPendingBlob: null,
     mePendingBlob: null,
     ownerPendingBlob: null,
-    activePreviewUrls: new Map()
+    activePreviewUrls: new Map(),
+    avatarBlobMap: new Map()
   };
 
   function el(tag, className, text) {
@@ -289,6 +290,65 @@
     });
   }
 
+  function pruneAvatarBlobCache(members) {
+    const activeUrls = new Set();
+    for (const m of (Array.isArray(members) ? members : [])) {
+      if (m && m.avatarUrl) activeUrls.add(m.avatarUrl);
+    }
+    for (const [url, entry] of state.avatarBlobMap.entries()) {
+      if (!activeUrls.has(url)) {
+        if (entry.blobUrl) {
+          try { URL.revokeObjectURL(entry.blobUrl); } catch (_) {}
+        }
+        state.avatarBlobMap.delete(url);
+      }
+    }
+  }
+
+  function applyResolvedAvatarToImgs(avatarUrl, blobUrl, nickname) {
+    const imgs = document.querySelectorAll('img.avatar-img');
+    for (const img of imgs) {
+      if (img.dataset.avatarSrc !== avatarUrl) continue;
+      if (blobUrl) {
+        img.src = blobUrl;
+      } else {
+        const box = img.parentElement;
+        if (box) {
+          clearChildren(box);
+          box.textContent = (nickname || box.dataset.avatarInitial || '?');
+        }
+      }
+    }
+  }
+
+  function ensureAvatarBlob(avatarUrl, nickname) {
+    let entry = state.avatarBlobMap.get(avatarUrl);
+    if (!entry) {
+      entry = { blobUrl: null, failed: false, inflight: null };
+      state.avatarBlobMap.set(avatarUrl, entry);
+    }
+    if (entry.blobUrl || entry.failed || entry.inflight) return entry;
+    entry.inflight = fetch(avatarUrl, { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`avatar_${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        if (state.avatarBlobMap.get(avatarUrl) !== entry) return;
+        const objUrl = URL.createObjectURL(blob);
+        entry.blobUrl = objUrl;
+        entry.inflight = null;
+        applyResolvedAvatarToImgs(avatarUrl, objUrl, nickname);
+      })
+      .catch(() => {
+        if (state.avatarBlobMap.get(avatarUrl) !== entry) return;
+        entry.failed = true;
+        entry.inflight = null;
+        applyResolvedAvatarToImgs(avatarUrl, null, nickname);
+      });
+    return entry;
+  }
+
   function buildAvatarNode(nickname, avatarColor, avatarUrl) {
     const box = el('div', 'avatar-box');
     const safeColor = APPROVED_COLORS.includes(avatarColor) ? avatarColor : '#FF4D9D';
@@ -296,19 +356,30 @@
     if (safeColor === '#111115' || safeColor === '#1E5EFF') {
       box.style.color = '#FFFFFF';
     }
+    const initial = (nickname || '?').slice(0, 1).toUpperCase();
+    box.dataset.avatarInitial = initial;
     if (avatarUrl) {
-      const img = document.createElement('img');
-      img.src = avatarUrl;
-      img.alt = `${nickname} 头像`;
-      img.width = 48;
-      img.height = 48;
-      img.onerror = () => {
-        clearChildren(box);
-        box.textContent = (nickname || '?').slice(0, 1).toUpperCase();
-      };
-      box.appendChild(img);
+      const entry = ensureAvatarBlob(avatarUrl, nickname);
+      if (entry.failed) {
+        box.textContent = initial;
+      } else {
+        const img = document.createElement('img');
+        img.className = 'avatar-img';
+        img.dataset.avatarSrc = avatarUrl;
+        if (entry.blobUrl) {
+          img.src = entry.blobUrl;
+        }
+        img.alt = `${nickname} 头像`;
+        img.width = 48;
+        img.height = 48;
+        img.onerror = () => {
+          clearChildren(box);
+          box.textContent = initial;
+        };
+        box.appendChild(img);
+      }
     } else {
-      box.textContent = (nickname || '?').slice(0, 1).toUpperCase();
+      box.textContent = initial;
     }
     return box;
   }
@@ -715,6 +786,7 @@
   function renderLeaderboard() {
     const snap = state.snapshot;
     if (!snap || !snap.summary) return;
+    pruneAvatarBlobCache(snap.members);
 
     const pKey = ['today', 'week', 'month'].includes(state.period) ? state.period : 'today';
     const siteP = snap.summary.periods[pKey];
@@ -974,6 +1046,7 @@
   let isPointerDown = false;
   let pointerSafetyTimer = null;
   let pendingSseRender = false;
+  let pendingVisibilityRender = false;
 
   function flushDeferredSseRender() {
     isPointerDown = false;
@@ -981,15 +1054,24 @@
       clearTimeout(pointerSafetyTimer);
       pointerSafetyTimer = null;
     }
-    if (pendingSseRender) {
+    if (pendingSseRender && !document.hidden) {
       setTimeout(() => {
-        if (!isPointerDown && pendingSseRender) {
+        if (!isPointerDown && pendingSseRender && !document.hidden) {
           pendingSseRender = false;
+          pendingVisibilityRender = false;
           renderLeaderboard();
         }
       }, 0);
     }
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && (pendingVisibilityRender || pendingSseRender) && !isPointerDown) {
+      pendingVisibilityRender = false;
+      pendingSseRender = false;
+      renderLeaderboard();
+    }
+  });
 
   window.addEventListener('pointerdown', () => {
     isPointerDown = true;
@@ -998,6 +1080,70 @@
   }, true);
   window.addEventListener('pointerup', flushDeferredSseRender, true);
   window.addEventListener('pointercancel', flushDeferredSseRender, true);
+
+  function replaceLastBucket(series, latestItem, keyField) {
+    const arr = Array.isArray(series) ? series.slice() : [];
+    if (!latestItem) return arr;
+    if (arr.length > 0 && arr[arr.length - 1][keyField] === latestItem[keyField]) {
+      arr[arr.length - 1] = latestItem;
+    } else {
+      arr.push(latestItem);
+    }
+    return arr;
+  }
+
+  function applyLiveSsePatch(liveData) {
+    const cur = state.snapshot;
+    if (!cur || !Array.isArray(cur.members)
+      || cur.visibilityRevision !== liveData.visibilityRevision
+      || cur.shanghaiToday !== liveData.shanghaiToday
+      || cur.shanghaiWeekStart !== liveData.shanghaiWeekStart
+      || cur.shanghaiMonth !== liveData.shanghaiMonth) {
+      fetchLeaderboardInitial();
+      return false;
+    }
+    const prevById = new Map(cur.members.map((m) => [m.id, m]));
+    const incoming = Array.isArray(liveData.members) ? liveData.members : [];
+    const nextMembers = [];
+    for (const lm of incoming) {
+      const prev = prevById.get(lm.id);
+      if (!prev) {
+        fetchLeaderboardInitial();
+        return false;
+      }
+      nextMembers.push({
+        ...prev,
+        ...lm,
+        daily30: replaceLastBucket(prev.daily30, lm.latestDaily, 'date'),
+        weekly32: replaceLastBucket(prev.weekly32, lm.latestWeekly, 'weekStart'),
+        monthly24: replaceLastBucket(prev.monthly24, lm.latestMonthly, 'month')
+      });
+    }
+    state.snapshot = {
+      ...cur,
+      snapshotAt: liveData.snapshotAt,
+      ownerStatus: liveData.ownerStatus,
+      summary: liveData.summary,
+      members: nextMembers
+    };
+    return true;
+  }
+
+  function handleIncomingSseSnapshotState() {
+    setLiveIndicator(state.snapshot.ownerStatus === 'degraded' ? 'degraded' : 'online',
+      state.snapshot.ownerStatus === 'degraded' ? '实时连接（站长源降级）' : '实时推送已连接');
+    if (document.hidden) {
+      pendingVisibilityRender = true;
+      return;
+    }
+    if (isPointerDown) {
+      pendingSseRender = true;
+    } else {
+      pendingSseRender = false;
+      pendingVisibilityRender = false;
+      renderLeaderboard();
+    }
+  }
 
   function connectSse() {
     if (state.sse) {
@@ -1009,13 +1155,14 @@
     es.addEventListener('snapshot', (ev) => {
       try {
         state.snapshot = JSON.parse(ev.data);
-        setLiveIndicator(state.snapshot.ownerStatus === 'degraded' ? 'degraded' : 'online',
-          state.snapshot.ownerStatus === 'degraded' ? '实时连接（站长源降级）' : '实时推送已连接');
-        if (isPointerDown) {
-          pendingSseRender = true;
-        } else {
-          pendingSseRender = false;
-          renderLeaderboard();
+        handleIncomingSseSnapshotState();
+      } catch (_) {}
+    });
+    es.addEventListener('live', (ev) => {
+      try {
+        const liveData = JSON.parse(ev.data);
+        if (applyLiveSsePatch(liveData)) {
+          handleIncomingSseSnapshotState();
         }
       } catch (_) {}
     });

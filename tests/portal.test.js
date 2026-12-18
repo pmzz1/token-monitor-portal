@@ -359,10 +359,19 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
       assert.equal(r.headers['cache-control'], 'no-store');
     }
 
-    // Verify 10-device exact BigInt sum in public leaderboard without Number rounding!
+    // Verify 10-device exact BigInt sum in public leaderboard without Number rounding + gzip support!
     await h.portal.snapshotEngine.scheduleRebuild('test');
     const lb = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     assert.equal(lb.status, 200);
+    const lbGz = await httpReq({
+      port: h.port,
+      path: '/portal/api/leaderboard',
+      headers: { 'accept-encoding': 'gzip' }
+    });
+    assert.equal(lbGz.status, 200);
+    assert.equal(lbGz.headers['content-encoding'], 'gzip');
+    const lbGzJson = JSON.parse(zlib.gunzipSync(lbGz.rawBuf).toString('utf8'));
+    assert.equal(lbGzJson.members.length, lb.json.members.length);
     const bocchi = lb.json.members.find((m) => m.nickname === 'Bocchi');
     assert.ok(bocchi);
     assert.equal(bocchi.periods.today.totalTokens, '9999999999999999');
@@ -1398,10 +1407,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.25'), true, 'CSS cache-buster v2.25 present');
-  assert.equal(html.includes('/app.js?v=2.25'), true, 'JS cache-buster v2.25 present');
-  assert.equal(html.includes('/cast.js?v=2.25'), true, 'cast.js cache-buster v2.25 present');
-  assert.equal(html.includes('/hits.js?v=2.25'), true, 'hits.js cache-buster v2.25 present');
+  assert.equal(html.includes('/style.css?v=2.26'), true, 'CSS cache-buster v2.26 present');
+  assert.equal(html.includes('/app.js?v=2.26'), true, 'JS cache-buster v2.26 present');
+  assert.equal(html.includes('/cast.js?v=2.26'), true, 'cast.js cache-buster v2.26 present');
+  assert.equal(html.includes('/hits.js?v=2.26'), true, 'hits.js cache-buster v2.26 present');
+  assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');
+  assert.equal(js.includes("addEventListener('live'"), true, 'Incremental live SSE patch handler present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(html.includes('额度资讯 ▾'), true, 'Quota toggle button uses 额度资讯 label');

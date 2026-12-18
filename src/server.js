@@ -369,8 +369,33 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     }
 
     if (method === 'GET' && pathname === '/portal/api/leaderboard') {
-      const snap = await snapshotEngine.getLatestSnapshot();
-      return sendJson(res, 200, snap || { error: 'snapshot_unavailable' });
+      const { snapshot, json, gzip } = await snapshotEngine.getLatestSnapshotResponse();
+      if (!snapshot || !json) {
+        return sendJson(res, 200, { error: 'snapshot_unavailable' });
+      }
+      const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
+      if (ae.includes('gzip') && gzip) {
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'content-encoding': 'gzip',
+          vary: 'Accept-Encoding',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+          'content-length': String(gzip.byteLength)
+        });
+        res.end(gzip);
+        return;
+      }
+      const bodyBuf = Buffer.from(json, 'utf8');
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        vary: 'Accept-Encoding',
+        'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-length': String(bodyBuf.byteLength)
+      });
+      res.end(bodyBuf);
+      return;
     }
 
     if (method === 'GET' && pathname === '/portal/api/leaderboard/stream') {

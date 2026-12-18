@@ -210,6 +210,16 @@ function isHubMutation(method, pathname) {
   return method === 'POST' || method === 'PUT' || method === 'DELETE';
 }
 
+function isLeaderboardAffectingMutation(method, pathname) {
+  if (method === 'POST' && (pathname === '/api/ingest' || pathname === '/api/ingest/delta' || pathname === '/api/ingest/compact')) {
+    return true;
+  }
+  if (method === 'DELETE' && pathname.startsWith('/api/devices/')) {
+    return true;
+  }
+  return false;
+}
+
 function emptyMinimalStatsDocument() {
   const emptyPeriod = {
     totalTokens: 0,
@@ -532,8 +542,8 @@ class HubGateway {
       isSse
     });
 
-    // Any successful Owner mutation increments ownerDirtyGen immediately!
-    if (isMut && result.status >= 200 && result.status < 300) {
+    // Only leaderboard-affecting Owner mutations mark Owner dirty for snapshot rebuild!
+    if (isLeaderboardAffectingMutation(method, pathname) && result.status >= 200 && result.status < 300) {
       this.snapshotEngine.markOwnerDirty();
     }
   }
@@ -809,7 +819,7 @@ class HubGateway {
             bodyBuf
           });
 
-          if (proxyRes.status >= 200 && proxyRes.status < 300) {
+          if (isLeaderboardAffectingMutation(method, pathname) && proxyRes.status >= 200 && proxyRes.status < 300) {
             this.fullTenantManager.updatePublicCacheFromHub(liveUser.userId, hub);
           }
         } finally {

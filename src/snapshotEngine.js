@@ -1,11 +1,11 @@
 'use strict';
 
+const crypto = require('node:crypto');
 const http = require('node:http');
+const zlib = require('node:zlib');
 const { URL } = require('node:url');
 const {
   getShanghaiCalendarKeys,
-  addDaysToDateKey,
-  addMonthsToMonthKey,
   extractSanitizedDevicesFromHub,
   projectSanitizedDevicesToPublic,
   foldModelsToCap
@@ -25,6 +25,7 @@ class SnapshotEngine {
     ownerSecret,
     maxPublicSse = 100,
     ownerPollIntervalMs = 30000,
+    minBroadcastIntervalMs = 2500,
     nowFn = () => Date.now()
   }) {
     this.db = db;
@@ -34,16 +35,23 @@ class SnapshotEngine {
     this.ownerSecret = ownerSecret;
     this.maxPublicSse = maxPublicSse;
     this.ownerPollIntervalMs = ownerPollIntervalMs;
+    this.minBroadcastIntervalMs = minBroadcastIntervalMs;
     this.nowFn = nowFn;
 
     this.visibilityRevision = 1;
     this.ownerDirtyGen = 1;
     this.ownerFetchedGen = 0;
     this.cachedOwnerDevices = null;
+    this.lastOwnerFetchAt = 0;
+    this.lastRebuildAt = 0;
+    this.coalesceTimer = null;
     this.ownerStatus = 'ok'; // 'ok' | 'degraded'
 
     this.publishedSnapshot = null;
     this.publishedJson = null;
+    this.publishedGzip = null;
+    this.publishedSseSnapshotJson = null;
+    this.lastClosedHistoryHash = null;
     this.publishedAt = null;
     this.rebuilding = false;
     this.rebuildPending = false;
@@ -74,24 +82,53 @@ class SnapshotEngine {
    */
   bumpVisibilityRevision(reason = 'visibility_change') {
     this.visibilityRevision += 1;
+    if (this.coalesceTimer) {
+      clearTimeout(this.coalesceTimer);
+      this.coalesceTimer = null;
+    }
     const owner = this.db.getOwnerSettings();
     if (!owner.showOnLeaderboard) {
       // Immediately purge cached/degraded Owner data on hide!
       this.cachedOwnerDevices = null;
     }
+    this.lastOwnerFetchAt = 0;
     this.publishedSnapshot = null;
     this.publishedJson = null;
+    this.publishedGzip = null;
+    this.publishedSseSnapshotJson = null;
+    this.lastClosedHistoryHash = null;
     this.scheduleRebuild(reason);
     return this.visibilityRevision;
   }
 
+  _scheduleCoalescedRebuild(reason) {
+    if (this.closed) return;
+    if (!this.publishedSnapshot) {
+      this.scheduleRebuild(reason);
+      return;
+    }
+    const elapsed = Date.now() - this.lastRebuildAt;
+    if (elapsed >= this.minBroadcastIntervalMs && !this.rebuilding) {
+      this.scheduleRebuild(reason);
+      return;
+    }
+    if (!this.coalesceTimer) {
+      const delay = Math.max(50, this.minBroadcastIntervalMs - elapsed);
+      this.coalesceTimer = setTimeout(() => {
+        this.coalesceTimer = null;
+        if (!this.closed) this.scheduleRebuild(reason);
+      }, delay);
+      this.coalesceTimer.unref();
+    }
+  }
+
   markOwnerDirty() {
     this.ownerDirtyGen += 1;
-    this.scheduleRebuild('owner_mutation');
+    this._scheduleCoalescedRebuild('owner_mutation');
   }
 
   markTenantDirty() {
-    this.scheduleRebuild('tenant_mutation');
+    this._scheduleCoalescedRebuild('tenant_mutation');
   }
 
   _fetchOwnerDevicesInternal() {
@@ -140,6 +177,10 @@ class SnapshotEngine {
 
   scheduleRebuild(reason = 'manual', { testHooks = null } = {}) {
     if (this.closed) return Promise.resolve(this.publishedSnapshot);
+    if (this.coalesceTimer) {
+      clearTimeout(this.coalesceTimer);
+      this.coalesceTimer = null;
+    }
     if (this.rebuilding) {
       this.rebuildPending = true;
       return this._currentRebuildPromise || Promise.resolve(this.publishedSnapshot);
@@ -167,28 +208,42 @@ class SnapshotEngine {
     const ownerSettings = this.db.getOwnerSettings();
     let ownerDevices = [];
 
+    const shouldFetchOwner = ownerSettings.showOnLeaderboard && (
+      !this.cachedOwnerDevices
+      || this.ownerDirtyGen > this.ownerFetchedGen
+      || reason === 'owner_poll'
+      || reason === 'visibility_change'
+      || Boolean(testHooks?.onAfterOwnerFetch)
+      || (nowMs - this.lastOwnerFetchAt >= this.ownerPollIntervalMs)
+    );
+
     if (ownerSettings.showOnLeaderboard) {
-      try {
-        const fresh = await this._fetchOwnerDevicesInternal();
-        if (this.closed) return null;
-        if (testHooks && typeof testHooks.onAfterOwnerFetch === 'function') {
-          await testHooks.onAfterOwnerFetch({ startRev, ownerGenAtStart });
+      if (shouldFetchOwner) {
+        try {
+          const fresh = await this._fetchOwnerDevicesInternal();
+          if (this.closed) return null;
+          if (testHooks && typeof testHooks.onAfterOwnerFetch === 'function') {
+            await testHooks.onAfterOwnerFetch({ startRev, ownerGenAtStart });
+          }
+          if (this.closed) return null;
+          // Only update cachedOwnerDevices if Owner wasn't hidden while poll was in flight!
+          if (this.visibilityRevision === startRev && this.db.getOwnerSettings().showOnLeaderboard) {
+            this.cachedOwnerDevices = fresh;
+            this.lastOwnerFetchAt = nowMs;
+            this.ownerStatus = 'ok';
+            this.ownerFetchedGen = Math.max(this.ownerFetchedGen, ownerGenAtStart);
+          }
+          ownerDevices = fresh;
+        } catch (_) {
+          if (this.closed) return null;
+          this.ownerStatus = 'degraded';
+          // Preserve degraded fallback ONLY if Owner is still visible and visibilityRevision matches
+          if (this.visibilityRevision === startRev && this.db.getOwnerSettings().showOnLeaderboard && this.cachedOwnerDevices) {
+            ownerDevices = this.cachedOwnerDevices;
+          }
         }
-        if (this.closed) return null;
-        // Only update cachedOwnerDevices if Owner wasn't hidden while poll was in flight!
-        if (this.visibilityRevision === startRev && this.db.getOwnerSettings().showOnLeaderboard) {
-          this.cachedOwnerDevices = fresh;
-          this.ownerStatus = 'ok';
-          this.ownerFetchedGen = Math.max(this.ownerFetchedGen, ownerGenAtStart);
-        }
-        ownerDevices = fresh;
-      } catch (_) {
-        if (this.closed) return null;
-        this.ownerStatus = 'degraded';
-        // Preserve degraded fallback ONLY if Owner is still visible and visibilityRevision matches
-        if (this.visibilityRevision === startRev && this.db.getOwnerSettings().showOnLeaderboard && this.cachedOwnerDevices) {
-          ownerDevices = this.cachedOwnerDevices;
-        }
+      } else {
+        ownerDevices = this.cachedOwnerDevices;
       }
     } else {
       this.cachedOwnerDevices = null;
@@ -259,24 +314,7 @@ class SnapshotEngine {
       month: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) },
       allTime: { totalTokens: 0n, costMicroUsd: 0n, models: Object.create(null), modelCosts: Object.create(null) }
     };
-    const siteDaily = Object.create(null);
-    const siteWeekly = Object.create(null);
-    const siteMonthly = Object.create(null);
     let onlineMembers = 0;
-
-    function addRowToSeriesBucket(mapObj, key, row) {
-      if (!mapObj[key]) {
-        mapObj[key] = { t: 0n, c: 0n, models: Object.create(null), modelCosts: Object.create(null) };
-      }
-      mapObj[key].t += BigInt(row.totalTokens || '0');
-      mapObj[key].c += BigInt(row.costMicroUsd || '0');
-      if (Array.isArray(row.models)) {
-        for (const item of row.models) {
-          mapObj[key].models[item.name] = (mapObj[key].models[item.name] || 0n) + BigInt(item.totalTokens || '0');
-          mapObj[key].modelCosts[item.name] = (mapObj[key].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd || '0');
-        }
-      }
-    }
 
     for (const m of members) {
       if (m.online) onlineMembers += 1;
@@ -288,15 +326,6 @@ class SnapshotEngine {
           sitePeriods[pName].models[item.name] = (sitePeriods[pName].models[item.name] || 0n) + BigInt(item.totalTokens);
           sitePeriods[pName].modelCosts[item.name] = (sitePeriods[pName].modelCosts[item.name] || 0n) + BigInt(item.costMicroUsd);
         }
-      }
-      for (const row of (m.daily30 || [])) {
-        addRowToSeriesBucket(siteDaily, row.date, row);
-      }
-      for (const row of (m.weekly32 || m.weekly12 || [])) {
-        addRowToSeriesBucket(siteWeekly, row.weekStart, row);
-      }
-      for (const row of (m.monthly24 || m.monthly12 || [])) {
-        addRowToSeriesBucket(siteMonthly, row.month, row);
       }
     }
 
@@ -320,82 +349,6 @@ class SnapshotEngine {
         models: modelsList
       };
     }
-
-    function formatSiteModels(modelsObj, modelCostsObj) {
-      if (!modelsObj || Object.keys(modelsObj).length === 0) return [];
-      const folded = foldModelsToCap(modelsObj, modelCostsObj || Object.create(null), 32);
-      return Object.entries(folded.models)
-        .map(([name, tok]) => ({
-          name,
-          totalTokens: tok.toString(),
-          costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
-          costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
-        }))
-        .sort((a, b) => {
-          const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
-          return diff > 0n ? 1 : diff < 0n ? -1 : a.name.localeCompare(b.name);
-        });
-    }
-
-    const siteDaily30 = [];
-    for (let i = 0; i < 30; i += 1) {
-      const date = addDaysToDateKey(shanghaiToday, i - 29);
-      const bucket = siteDaily[date];
-      const t = bucket ? bucket.t : 0n;
-      const c = bucket ? bucket.c : 0n;
-      const entry = {
-        date,
-        totalTokens: t.toString(),
-        costMicroUsd: c.toString(),
-        costUsdExact: formatMicroUsdExact(c)
-      };
-      if (bucket && Object.keys(bucket.models).length > 0) {
-        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
-      }
-      siteDaily30.push(entry);
-    }
-
-    const siteDaily14 = siteDaily30.slice(-14);
-
-    const siteWeekly32 = [];
-    for (let i = 0; i < 32; i += 1) {
-      const weekStart = addDaysToDateKey(shanghaiWeekStart, (i - 31) * 7);
-      const weekEnd = addDaysToDateKey(weekStart, 6);
-      const bucket = siteWeekly[weekStart];
-      const t = bucket ? bucket.t : 0n;
-      const c = bucket ? bucket.c : 0n;
-      const entry = {
-        weekStart,
-        weekEnd,
-        totalTokens: t.toString(),
-        costMicroUsd: c.toString(),
-        costUsdExact: formatMicroUsdExact(c)
-      };
-      if (bucket && Object.keys(bucket.models).length > 0) {
-        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
-      }
-      siteWeekly32.push(entry);
-    }
-    const siteWeekly12 = siteWeekly32.slice(-12);
-
-    const siteMonthly24 = [];
-    for (let i = 0; i < 24; i += 1) {
-      const month = addMonthsToMonthKey(shanghaiMonth, i - 23);
-      const bucket = siteMonthly[month];
-      const t = bucket ? bucket.t : 0n;
-      const c = bucket ? bucket.c : 0n;
-      const entry = {
-        month,
-        totalTokens: t.toString(),
-        costMicroUsd: c.toString(),
-        costUsdExact: formatMicroUsdExact(c)
-      };
-      if (bucket && Object.keys(bucket.models).length > 0) {
-        entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
-      }
-      siteMonthly24.push(entry);
-    }
-    const siteMonthly12 = siteMonthly24.slice(-12);
 
     // Final visibilityRevision re-check right before publishing!
     if (this.visibilityRevision !== startRev || this.closed) {
@@ -421,22 +374,69 @@ class SnapshotEngine {
           week: formatSitePeriod(sitePeriods.week),
           month: formatSitePeriod(sitePeriods.month),
           allTime: formatSitePeriod(sitePeriods.allTime)
-        },
-        daily30: siteDaily30,
-        daily14: siteDaily14,
-        weekly32: siteWeekly32,
-        weekly12: siteWeekly12,
-        monthly24: siteMonthly24,
-        monthly12: siteMonthly12
+        }
       },
       members
     };
 
+    const histHasher = crypto.createHash('sha256');
+    histHasher.update(`${startRev}|${shanghaiToday}|${shanghaiWeekStart}|${shanghaiMonth}|`);
+    for (const m of members) {
+      histHasher.update(m.id);
+      histHasher.update('\0');
+      histHasher.update(JSON.stringify({
+        d: (m.daily30 || []).slice(0, -1),
+        w: (m.weekly32 || []).slice(0, -1),
+        mo: (m.monthly24 || []).slice(0, -1)
+      }));
+      histHasher.update('\n');
+    }
+    const closedHistoryHash = histHasher.digest('hex');
+
     this.publishedSnapshot = snapshot;
     this.publishedJson = JSON.stringify(snapshot);
+    this.publishedGzip = zlib.gzipSync(Buffer.from(this.publishedJson, 'utf8'));
+    this.publishedSseSnapshotJson = JSON.stringify({
+      ...snapshot,
+      members: members.map(({ daily14: _d14, weekly12: _w12, monthly12: _m12, ...rest }) => rest)
+    });
     this.publishedAt = snapshotAt;
+    this.lastRebuildAt = Date.now();
 
-    this._broadcastSseSnapshot(this.publishedJson);
+    if (this.lastClosedHistoryHash === closedHistoryHash && this.sseClients.size > 0) {
+      const livePayload = {
+        snapshotAt,
+        visibilityRevision: startRev,
+        calendarLabel: snapshot.calendarLabel,
+        shanghaiToday,
+        shanghaiWeekStart,
+        shanghaiMonth,
+        ownerStatus: snapshot.ownerStatus,
+        summary: snapshot.summary,
+        members: members.map((m) => ({
+          id: m.id,
+          isOwner: m.isOwner,
+          nickname: m.nickname,
+          avatarColor: m.avatarColor,
+          avatarUrl: m.avatarUrl,
+          online: m.online,
+          onlineDevices: m.onlineDevices,
+          deviceCount: m.deviceCount,
+          lastSeenAt: m.lastSeenAt,
+          historyState: m.historyState,
+          periods: m.periods,
+          latestDaily: m.daily30 && m.daily30.length > 0 ? m.daily30[m.daily30.length - 1] : null,
+          latestWeekly: m.weekly32 && m.weekly32.length > 0 ? m.weekly32[m.weekly32.length - 1] : null,
+          latestMonthly: m.monthly24 && m.monthly24.length > 0 ? m.monthly24[m.monthly24.length - 1] : null
+        }))
+      };
+      this._broadcastSseEvent('live', JSON.stringify(livePayload));
+    } else {
+      this.lastClosedHistoryHash = closedHistoryHash;
+      if (this.sseClients.size > 0) {
+        this._broadcastSseEvent('snapshot', this.publishedSseSnapshotJson);
+      }
+    }
     return snapshot;
   }
 
@@ -444,6 +444,12 @@ class SnapshotEngine {
     if (this.publishedSnapshot) return this.publishedSnapshot;
     await this.scheduleRebuild('on_demand');
     return this.publishedSnapshot;
+  }
+
+  async getLatestSnapshotResponse() {
+    const snapshot = await this.getLatestSnapshot();
+    if (!snapshot) return { snapshot: null, json: null, gzip: null };
+    return { snapshot, json: this.publishedJson, gzip: this.publishedGzip };
   }
 
   _writeSseSafe(client, payloadStr) {
@@ -471,8 +477,8 @@ class SnapshotEngine {
     }
   }
 
-  _broadcastSseSnapshot(jsonStr) {
-    const frame = `event: snapshot\ndata: ${jsonStr}\n\n`;
+  _broadcastSseEvent(eventName, jsonStr) {
+    const frame = `event: ${eventName}\ndata: ${jsonStr}\n\n`;
     for (const client of Array.from(this.sseClients)) {
       if (client.blocked) {
         // Coalesce to latest snapshot — drop obsolete intermediate frames!
@@ -527,9 +533,9 @@ class SnapshotEngine {
 
     client.onDrain = () => {
       client.blocked = false;
-      if (client.needsResend && this.publishedJson) {
+      if (client.needsResend && this.publishedSseSnapshotJson) {
         client.needsResend = false;
-        this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedJson}\n\n`);
+        this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedSseSnapshotJson}\n\n`);
       }
     };
     client.onClose = () => this._removeSseClient(client);
@@ -546,8 +552,8 @@ class SnapshotEngine {
     client.heartbeatTimer.unref();
 
     this.sseClients.add(client);
-    if (snapshot && this.publishedJson) {
-      this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedJson}\n\n`);
+    if (snapshot && this.publishedSseSnapshotJson) {
+      this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedSseSnapshotJson}\n\n`);
     }
   }
 
@@ -567,6 +573,10 @@ class SnapshotEngine {
     this.closed = true;
     clearInterval(this.pollTimer);
     clearInterval(this.decayTimer);
+    if (this.coalesceTimer) {
+      clearTimeout(this.coalesceTimer);
+      this.coalesceTimer = null;
+    }
     for (const client of Array.from(this.sseClients)) {
       this._removeSseClient(client);
       try { client.res.end(); } catch (_) {}

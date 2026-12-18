@@ -69,7 +69,11 @@ class FullTenantManager {
         flushRetryAttempt: 0,
         lastMutationGen: 0,
         lastFlushedGen: 0,
-        lastPersistError: null
+        lastPersistError: null,
+        cachedSanitizedDevices: null,
+        cachePendingPersist: false,
+        lastCachePersistAt: 0,
+        cachePersistTimer: null
       };
       this.tenants.set(userId, t);
     }
@@ -118,6 +122,19 @@ class FullTenantManager {
     t.flushRetryTimer.unref();
   }
 
+  _flushTenantPublicCache(t) {
+    if (!t) return;
+    if (t.cachePersistTimer) {
+      clearTimeout(t.cachePersistTimer);
+      t.cachePersistTimer = null;
+    }
+    if (t.cachePendingPersist && t.cachedSanitizedDevices) {
+      this.db.setTenantPublicCache(t.userId, { devices: t.cachedSanitizedDevices });
+      t.cachePendingPersist = false;
+      t.lastCachePersistAt = Date.now();
+    }
+  }
+
   async _stopTenantInternal(t) {
     if (t.stopPromise) return t.stopPromise;
     if (t.state === 'stopped') {
@@ -130,6 +147,7 @@ class FullTenantManager {
       clearTimeout(t.flushRetryTimer);
       t.flushRetryTimer = null;
     }
+    this._flushTenantPublicCache(t);
     this.destroyPrivateSseForUser(t.userId);
 
     const op = (async () => {
@@ -143,6 +161,8 @@ class FullTenantManager {
         t.hub = null;
         t.port = 0;
         t.internalSecret = null;
+        t.cachedSanitizedDevices = null;
+        t.cachePendingPersist = false;
         t.state = 'stopped';
         this.reservedSlots.delete(t.userId);
       } catch (err) {
@@ -332,8 +352,21 @@ class FullTenantManager {
 
   updatePublicCacheFromHub(userId, hub) {
     if (!hub) return;
+    const t = this._getOrCreateSlot(userId);
     const devices = extractSanitizedDevicesFromHub(hub.getDevices());
-    this.db.setTenantPublicCache(userId, { devices });
+    t.cachedSanitizedDevices = devices;
+    t.cachePendingPersist = true;
+    const minInterval = Math.min(10000, Math.max(0, this.persistIntervalMs));
+    const now = Date.now();
+    if (minInterval === 0 || (now - t.lastCachePersistAt >= minInterval)) {
+      this._flushTenantPublicCache(t);
+    } else if (!t.cachePersistTimer) {
+      const waitMs = Math.max(20, minInterval - (now - t.lastCachePersistAt));
+      t.cachePersistTimer = setTimeout(() => {
+        this._flushTenantPublicCache(t);
+      }, waitMs);
+      t.cachePersistTimer.unref();
+    }
     if (typeof this.onTenantUpdated === 'function') {
       this.onTenantUpdated(userId);
     }
@@ -381,7 +414,10 @@ class FullTenantManager {
   getRunningSanitizedDevices(userId) {
     const t = this.tenants.get(userId);
     if (!t || t.state !== 'running' || !t.hub) return null;
-    return extractSanitizedDevicesFromHub(t.hub.getDevices());
+    if (!t.cachedSanitizedDevices) {
+      t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices());
+    }
+    return t.cachedSanitizedDevices;
   }
 
   _sweepIdleTenants() {
