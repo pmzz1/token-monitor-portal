@@ -190,22 +190,32 @@ button, input, select, textarea, a, p, span, li, label, code {
   margin-bottom: 22px;
 }
 
+.overview-controls,
 .period-tabs, .admin-tabs {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
 }
 
 .period-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   padding: 13px 28px;
   font-size: 20px;
   font-weight: 800;
+  line-height: 1.35;
   border: 3px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
   box-shadow: 4px 4px 0 var(--border);
+}
+
+.overview-controls .btn {
+  line-height: 1.35;
 }
 
 .period-tab.is-active {

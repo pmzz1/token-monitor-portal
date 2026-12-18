@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.4">
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=1.4">
   <link rel="icon" href="/favicon.ico?v=1.4">
-  <link rel="stylesheet" href="/style.css?v=2.7">
+  <link rel="stylesheet" href="/style.css?v=2.8">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -56,11 +56,14 @@
     <!-- Section 1: Period Switcher & 3 Clean KPI Cards -->
     <section class="overview-section" aria-label="全站用量总览">
       <div class="overview-head">
-        <div class="period-tabs" role="tablist" aria-label="统计周期">
-          <button type="button" class="period-tab is-active" role="tab" aria-selected="true" data-period="today">今日</button>
-          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="week">本周</button>
-          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="month">本月</button>
-          <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="allTime">累计</button>
+        <div class="overview-controls">
+          <div class="period-tabs" role="tablist" aria-label="统计周期">
+            <button type="button" class="period-tab is-active" role="tab" aria-selected="true" data-period="today">今日</button>
+            <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="week">本周</button>
+            <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="month">本月</button>
+            <button type="button" class="period-tab" role="tab" aria-selected="false" data-period="allTime">累计</button>
+          </div>
+          <a class="btn btn-ghost" id="quotaRefLink" href="https://dot.nosleeplu.com/tokens/" target="_blank" rel="noopener noreferrer">额度参考 ↗</a>
         </div>
         <p class="calendar-note" id="calendarNote">参考北京时间日历，按日 / 周 / 月汇总</p>
       </div>
@@ -402,8 +405,8 @@
     </div>
   </div>
 
-  <script src="/cast.js?v=2.7"></script>
-  <script src="/hits.js?v=2.7"></script>
-  <script src="/app.js?v=2.7"></script>
+  <script src="/cast.js?v=2.8"></script>
+  <script src="/hits.js?v=2.8"></script>
+  <script src="/app.js?v=2.8"></script>
 </body>
 </html>
