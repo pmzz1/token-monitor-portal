@@ -1682,6 +1682,131 @@
       homeLinkEl.classList.remove('is-hidden');
     }
   }
+  function renderQuotaIntel(intel) {
+    const section = document.getElementById('quotaIntelSection');
+    const cardRoot = document.getElementById('quotaIntelCard');
+    if (!section || !cardRoot) return;
+
+    const alerts = intel && Array.isArray(intel.alerts) ? intel.alerts : [];
+    const cards = intel && Array.isArray(intel.cards) ? intel.cards : [];
+    if (alerts.length === 0 && cards.length === 0) {
+      clearChildren(cardRoot);
+      section.classList.add('is-hidden');
+      return;
+    }
+
+    clearChildren(cardRoot);
+
+    if (alerts.length > 0) {
+      const block = el('div', 'qs-block');
+      block.appendChild(el('h2', 'qs-heading', '近期额度调整'));
+
+      const scrollWrap = el('div', 'qs-alert-scroll');
+      scrollWrap.setAttribute('role', 'region');
+      scrollWrap.setAttribute('aria-label', '近期额度调整一览');
+      scrollWrap.tabIndex = 0;
+
+      const list = el('ul', 'qs-alerts');
+      for (const row of alerts) {
+        const li = el('li', 'qs-alert');
+        li.dataset.direction = row.direction === 'up' ? 'up' : 'down';
+        li.dataset.platform = row.platform || 'other';
+
+        const badge = el('span', 'qs-badge', row.badge || '');
+        const modelEl = el('strong', 'qs-alert-model', row.model || '');
+        const tierEl = el('span', row.tier ? 'qs-tier' : 'qs-tier is-empty', row.tier || '');
+
+        const changeEl = el('span', 'qs-change');
+        if (row.before && row.after) {
+          changeEl.appendChild(el('span', 'qs-before', row.before));
+          const arrowEl = el('span', 'qs-arrow', ' → ');
+          arrowEl.setAttribute('aria-label', '调整为');
+          changeEl.appendChild(arrowEl);
+          changeEl.appendChild(el('strong', 'qs-after', row.after));
+        } else {
+          changeEl.appendChild(el('strong', 'qs-after', row.after || row.detail || ''));
+        }
+
+        const dateEl = el('time', 'qs-date', row.date || '');
+        li.append(badge, modelEl, tierEl, changeEl, dateEl);
+        list.appendChild(li);
+      }
+
+      scrollWrap.appendChild(list);
+      block.appendChild(scrollWrap);
+      cardRoot.appendChild(block);
+    }
+
+    if (cards.length > 0) {
+      const block = el('div', 'qs-block');
+      block.appendChild(el('h2', 'qs-heading', '同池耐烧对比'));
+
+      const grid = el('div', 'qs-cards');
+      for (const c of cards) {
+        const card = el('article', 'qs-platform-card');
+        card.dataset.vendor = c.vendor || 'other';
+
+        const head = el('header', 'qs-platform-heading');
+        head.appendChild(el('h3', 'qs-platform', c.platform || ''));
+        if (c.refPlan) head.appendChild(el('span', 'qs-plan', c.refPlan));
+        card.appendChild(head);
+
+        const barsList = el('ul', 'qs-bars');
+        for (const bar of (Array.isArray(c.bars) ? c.bars : [])) {
+          const item = el('li', 'qs-bar');
+          item.dataset.tone = bar.tone || 'mid';
+
+          const mEl = el('span', 'qs-model', bar.model || '');
+          const track = el('span', 'qs-track');
+          track.setAttribute('role', 'img');
+          track.setAttribute('aria-label', `相对条形长度 ${bar.widthPct}%`);
+          const fill = el('span', 'qs-fill');
+          fill.style.width = `${bar.widthPct}%`;
+          track.appendChild(fill);
+
+          const mult = el('strong', 'qs-multiplier', bar.multiplier || '');
+          item.append(mEl, track, mult);
+          barsList.appendChild(item);
+        }
+        card.appendChild(barsList);
+
+        if (c.note) {
+          const parts = String(c.note).split(/\s*(?:·|，|,|;|；)\s*/).filter(Boolean);
+          if (parts.length === 2) {
+            const noteEl = el('p', 'qs-note qs-note-pair');
+            noteEl.appendChild(el('span', 'qs-note-cell', parts[0]));
+            noteEl.appendChild(el('span', 'qs-note-cell', parts[1]));
+            card.appendChild(noteEl);
+          } else {
+            card.appendChild(el('p', 'qs-note', c.note));
+          }
+        }
+
+        grid.appendChild(card);
+      }
+
+      block.appendChild(grid);
+      cardRoot.appendChild(block);
+    }
+
+    section.classList.remove('is-hidden');
+  }
+
+  async function fetchQuotaIntel() {
+    try {
+      const res = await fetch('/portal/api/quota-intel', { cache: 'no-store' });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body && body.available && body.data) {
+        renderQuotaIntel(body.data);
+      }
+    } catch (_) {
+      // Keep previously rendered intel intact if network blips
+    }
+  }
+
   fetchLeaderboardInitial();
+  fetchQuotaIntel();
+  setInterval(fetchQuotaIntel, 10 * 60 * 1000);
   connectSse();
 })();

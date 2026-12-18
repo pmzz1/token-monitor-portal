@@ -142,6 +142,10 @@ function loadConfig(overrides = {}) {
     tenantIdleEvictMs: Number(overrides.tenantIdleEvictMs ?? process.env.TENANT_IDLE_EVICT_MS ?? 30 * 60 * 1000),
     persistIntervalMs: Number(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS ?? 30000),
     ownerPollIntervalMs: Number(overrides.ownerPollIntervalMs ?? process.env.OWNER_POLL_INTERVAL_MS ?? 30000),
+    quotaIntelUrl: overrides.quotaIntelUrl !== undefined
+      ? String(overrides.quotaIntelUrl).trim()
+      : String(process.env.QUOTA_INTEL_URL !== undefined ? process.env.QUOTA_INTEL_URL : 'https://dot.nosleeplu.com/tokens/latest.json').trim(),
+    quotaIntelPollMs: Number(overrides.quotaIntelPollMs ?? process.env.QUOTA_INTEL_POLL_MS ?? 15 * 60 * 1000),
     adminSessionTtlMs: Number(overrides.adminSessionTtlMs ?? process.env.ADMIN_SESSION_TTL_MS ?? 8 * 60 * 60 * 1000),
     cookieSecure: overrides.cookieSecure !== undefined
       ? Boolean(overrides.cookieSecure)

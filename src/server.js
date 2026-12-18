@@ -17,6 +17,7 @@ const { AvatarService, MAX_AVATAR_BYTES, BODY_READ_TIMEOUT_MS, AVATAR_ID_RE } = 
 const { FullTenantManager } = require('./tenantManager');
 const { BackupCoordinator } = require('./backupCoordinator');
 const { SnapshotEngine } = require('./snapshotEngine');
+const { QuotaIntelService } = require('./quotaIntel');
 const { HubGateway, sendJson, timingSafeEqualText, readBoundedBody } = require('./gateway');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -62,6 +63,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/portal/api/ready') return 'portal_ready';
   if (pathname === '/portal/api/leaderboard') return 'portal_leaderboard';
   if (pathname === '/portal/api/leaderboard/stream') return 'portal_leaderboard_stream';
+  if (pathname === '/portal/api/quota-intel') return 'portal_quota_intel';
   if (pathname === '/portal/api/token-hits') return 'portal_token_hits';
   if (pathname === '/portal/api/register') return 'portal_register';
   if (pathname === '/portal/api/me') return 'portal_me';
@@ -181,6 +183,13 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     ownerSecret: config.ownerSecret,
     maxPublicSse: config.maxPublicSse,
     ownerPollIntervalMs: config.ownerPollIntervalMs,
+    nowFn: testHooks?.nowFn || (() => Date.now())
+  });
+
+  const quotaIntelService = new QuotaIntelService({
+    url: config.quotaIntelUrl,
+    dataDir: config.dataDir,
+    pollIntervalMs: config.quotaIntelPollMs,
     nowFn: testHooks?.nowFn || (() => Date.now())
   });
 
@@ -367,6 +376,10 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     if (method === 'GET' && pathname === '/portal/api/leaderboard/stream') {
       await snapshotEngine.attachPublicSse(req, res);
       return;
+    }
+
+    if (method === 'GET' && pathname === '/portal/api/quota-intel') {
+      return sendJson(res, 200, quotaIntelService.getPublicPayload());
     }
 
     if (pathname === '/portal/api/token-hits') {
@@ -1115,6 +1128,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     ready = true;
     // Warm initial snapshot without blocking server bind
     snapshotEngine.scheduleRebuild('startup').catch(() => {});
+    quotaIntelService.start();
     return {
       port: publicServer.address().port,
       internalPort: internalServer.address().port
@@ -1134,6 +1148,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     ready = false;
 
     snapshotEngine.close();
+    quotaIntelService.close();
     gateway.destroyAllMinimalSse();
 
     const closeHttp = (srv) => new Promise((resolve) => {
@@ -1168,6 +1183,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     fullTenantManager,
     avatarService,
     snapshotEngine,
+    quotaIntelService,
     backupCoordinator,
     gateway,
     publicServer,

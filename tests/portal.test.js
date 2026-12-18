@@ -10,6 +10,7 @@ const zlib = require('node:zlib');
 
 const { createHub } = require('../vendored/src/hub/server');
 const { createPortalServer } = require('../src/server');
+const { QuotaIntelService } = require('../src/quotaIntel');
 const { acquireInstanceLock } = require('../src/instanceLock');
 const { reconcileRestoredData } = require('../src/backupCoordinator');
 const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
@@ -160,6 +161,7 @@ async function setupHarness(opts = {}) {
       maxActiveFullHubs: opts.maxActiveFullHubs ?? 16,
       persistIntervalMs: opts.persistIntervalMs ?? 200,
       ownerPollIntervalMs: 60000,
+      quotaIntelUrl: opts.quotaIntelUrl !== undefined ? opts.quotaIntelUrl : '',
       ...opts.configOverrides
     }, {
       testHooks: opts.testHooks || null,
@@ -1331,10 +1333,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.13'), true, 'CSS cache-buster v2.13 present');
-  assert.equal(html.includes('/app.js?v=2.13'), true, 'JS cache-buster v2.13 present');
-  assert.equal(html.includes('/cast.js?v=2.13'), true, 'cast.js cache-buster v2.13 present');
-  assert.equal(html.includes('/hits.js?v=2.13'), true, 'hits.js cache-buster v2.13 present');
+  assert.equal(html.includes('/style.css?v=2.14'), true, 'CSS cache-buster v2.14 present');
+  assert.equal(html.includes('/app.js?v=2.14'), true, 'JS cache-buster v2.14 present');
+  assert.equal(html.includes('/cast.js?v=2.14'), true, 'cast.js cache-buster v2.14 present');
+  assert.equal(html.includes('/hits.js?v=2.14'), true, 'hits.js cache-buster v2.14 present');
+  assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted below cast stage');
+  assert.equal(js.includes('fetchQuotaIntel'), true, 'Quota intel loader present in app.js');
   assert.equal(html.includes('把鼠标移过去'), false, 'Initial tutorial quote removed');
   assert.equal(castJs.includes('pointerenter'), false, 'Hover must not alter character state before click');
   assert.equal(castJs.includes('pointermove'), false, 'Mouse move must not alter character state before click');
@@ -1707,4 +1711,119 @@ test('Suite 11: makeSpriteDriver random distinct states, non-repeating line deck
   clkB.flushByDelay(tW.counterAt);
   clkB.flushByDelay(tW.idleAt);
   assert.equal(stageB.dataset.frame, 'watch', 'Returns to hourly watch rest state after reaction');
+});
+
+test('Suite 12: QuotaIntelService polls gzipped JSON, honors 304 ETag, and falls back to disk cache on upstream failure', async () => {
+  let mode = 'gzip200';
+  let requestCount = 0;
+  let lastIfNoneMatch = '';
+
+  const samplePayload = {
+    schemaVersion: 3,
+    updatedAt: '2026-12-18T20:52:01+08:00',
+    sourceDate: '2026-12-18',
+    hasAlert: true,
+    alerts: [
+      {
+        date: '12-18',
+        direction: 'down',
+        badge: '-45%',
+        model: 'Codex · GPT-6.3 Astra',
+        tier: 'Pro 200',
+        before: '2.54B',
+        after: '1.39B/周'
+      },
+      {
+        date: '12-08',
+        badge: '-54%',
+        model: 'Antigravity · Carbon',
+        tier: 'Ultra 20×',
+        before: '2.2B',
+        after: '1B/周'
+      }
+    ],
+    cards: [
+      {
+        platform: 'Antigravity',
+        refPlan: 'Ultra 20× 周上限',
+        note: '5× / Pro 同倍率',
+        bars: [
+          { model: 'Carbon', multiplier: '1×', tone: 'hot', widthPct: 1, weekly: '1B' },
+          { model: 'Neon', multiplier: '4×', tone: 'mid', widthPct: 50, weekly: '4.01B' },
+          { model: 'Hydrogen', multiplier: '8×', tone: 'cool', widthPct: 120, weekly: '8.02B' }
+        ]
+      }
+    ]
+  };
+
+  const mockServer = http.createServer((req, res) => {
+    requestCount += 1;
+    lastIfNoneMatch = String(req.headers['if-none-match'] || '');
+    if (mode === 'err500') {
+      res.writeHead(500, { 'content-type': 'text/plain' });
+      res.end('upstream error');
+      return;
+    }
+    if (mode === 'notModified' && lastIfNoneMatch === '"intel-v3"') {
+      res.writeHead(304, { etag: '"intel-v3"' });
+      res.end();
+      return;
+    }
+    const gz = zlib.gzipSync(Buffer.from(JSON.stringify(samplePayload), 'utf8'));
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-encoding': 'gzip',
+      'etag': '"intel-v3"'
+    });
+    res.end(gz);
+  });
+
+  await new Promise((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  const mockUrl = `http://127.0.0.1:${mockServer.address().port}/tokens/latest.json`;
+  const h = await setupHarness({ quotaIntelUrl: mockUrl });
+
+  try {
+    // Wait briefly for initial non-blocking startup poll to settle
+    let body = null;
+    for (let i = 0; i < 30; i += 1) {
+      const r = await httpReq({ port: h.port, path: '/portal/api/quota-intel' });
+      assert.equal(r.status, 200);
+      if (r.json && r.json.available) {
+        body = r.json;
+        break;
+      }
+      await new Promise((rWait) => setTimeout(rWait, 40));
+    }
+    assert.ok(body && body.available, 'Quota intel should become available after startup poll');
+    assert.equal(body.data.alerts.length, 2);
+    assert.equal(body.data.alerts[0].platform, 'openai');
+    assert.equal(body.data.alerts[1].platform, 'google');
+    assert.equal(body.data.cards[0].vendor, 'google');
+    assert.equal(body.data.cards[0].bars[0].widthPct, 2, 'widthPct clamps below 2 to 2');
+    assert.equal(body.data.cards[0].bars[2].widthPct, 100, 'widthPct clamps above 100 to 100');
+
+    // 304 Not Modified preserves cached data and sends ETag
+    mode = 'notModified';
+    const r304 = await h.portal.quotaIntelService.refresh('test_304');
+    assert.equal(r304.status, 304);
+    assert.equal(lastIfNoneMatch, '"intel-v3"');
+    assert.equal(h.portal.quotaIntelService.getPublicPayload().available, true);
+
+    // 500 error keeps in-memory data intact AND persisted disk cache survives cold restart
+    mode = 'err500';
+    const r500 = await h.portal.quotaIntelService.refresh('test_500');
+    assert.equal(r500.ok, false);
+    assert.equal(h.portal.quotaIntelService.getPublicPayload().available, true);
+
+    const coldService = new QuotaIntelService({ url: mockUrl, dataDir: h.portalDir, pollIntervalMs: 0 });
+    assert.equal(coldService.getPublicPayload().available, true, 'Persisted disk cache should hydrate before network');
+    const rColdErr = await coldService.refresh('cold_err');
+    assert.equal(rColdErr.ok, false);
+    assert.equal(coldService.getPublicPayload().data.alerts[0].model, 'Codex · GPT-6.3 Astra');
+    coldService.close();
+    assert.ok(requestCount >= 3);
+  } finally {
+    await h.teardown();
+    await new Promise((resolve) => mockServer.close(resolve));
+  }
 });
