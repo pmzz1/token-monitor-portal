@@ -1,9 +1,19 @@
 "use strict";
 /* Original toy-like feedback. No tracking, sound, network, or quota side effects. */
 (() => {
-  const FRAME_TIME={dizzyAt:185,counterAt:675,idleAt:1440,reducedCounterAt:680,reducedIdleAt:1540,panicDizzyAt:155,panicCounterAt:880,panicIdleAt:1660,reducedPanicCounterAt:740,reducedPanicIdleAt:1620};
+  const FRAME_TIME={dizzyAt:210,panicDizzyAt:175,baseCounterAt:1150,stepCounterMs:240,maxCounterAt:3200,counterHoldMs:880,panicCounterHoldMs:960,reducedBaseCounterAt:1150,reducedMaxCounterAt:3200,reducedCounterHoldMs:900};
   const POSES=["idle","watch","doze","hit-left","hit-right","dizzy","panic","counter"];
-  const COMBO_TIERS={tier2:4,tier3:8,windowMs:1900,recoverMs:2400};
+  const COMBO_TIERS={tier2:4,tier3:8,windowMs:2400,recoverMs:2600};
+  function computeReactionTiming(combo=1,tier=1,reduced=false){
+    const hits=Math.max(1,Math.floor(Number(combo)||1));
+    const isPanic=tier>=3;
+    const dizzyAt=isPanic?FRAME_TIME.panicDizzyAt:FRAME_TIME.dizzyAt;
+    const baseC=reduced?FRAME_TIME.reducedBaseCounterAt:FRAME_TIME.baseCounterAt;
+    const maxC=reduced?FRAME_TIME.reducedMaxCounterAt:FRAME_TIME.maxCounterAt;
+    const counterAt=Math.min(maxC,baseC+(hits-1)*FRAME_TIME.stepCounterMs);
+    const hold=reduced?FRAME_TIME.reducedCounterHoldMs:(isPanic?FRAME_TIME.panicCounterHoldMs:FRAME_TIME.counterHoldMs);
+    return {dizzyAt,counterAt,idleAt:counterAt+hold,midPose:isPanic?"panic":"dizzy"};
+  }
   // Retain one registration box; every pose is decoded before it can replace the visible one.
   function makeSpriteDriver(stage, timers={set:(fn,ms)=>setTimeout(fn,ms),clear:id=>clearTimeout(id)}, hooks={}){
     const frames=new Map(),ready=new Set(),planned=[];
@@ -70,25 +80,23 @@
         delete stage.dataset.active;
         show(POSES.includes(state)?state:"idle");
       },
-      play(reduced,side="left",tier=1){
+      play(reduced,side="left",tier=1,combo){
         while(planned.length)timers.clear(planned.pop());
         stopCounter();
         active=true;
         stage.dataset.active="true";
         hooks.phase?.("hit");
         show(side==="right"?"hit-right":"hit-left");
-        const isPanic=tier>=3;
-        const dAt=isPanic?FRAME_TIME.panicDizzyAt:FRAME_TIME.dizzyAt;
-        const cAt=reduced?(isPanic?FRAME_TIME.reducedPanicCounterAt:FRAME_TIME.reducedCounterAt):(isPanic?FRAME_TIME.panicCounterAt:FRAME_TIME.counterAt);
-        const iAt=reduced?(isPanic?FRAME_TIME.reducedPanicIdleAt:FRAME_TIME.reducedIdleAt):(isPanic?FRAME_TIME.panicIdleAt:FRAME_TIME.idleAt);
-        const midPose=isPanic?"panic":"dizzy";
-        if(!reduced)later(()=>{show(midPose);hooks.phase?.(midPose);},dAt);
-        later(()=>{show("counter");hooks.phase?.("counter");cleanCounter=hooks.counter?.(reduced,tier);},cAt);
-        later(()=>{stopCounter();active=false;delete stage.dataset.active;show("idle");hooks.phase?.("idle");},iAt);
+        const effCombo=combo!==undefined?combo:(tier>=3?COMBO_TIERS.tier3:tier===2?COMBO_TIERS.tier2:1);
+        const t=computeReactionTiming(effCombo,tier,reduced);
+        if(!reduced)later(()=>{show(t.midPose);hooks.phase?.(t.midPose);},t.dizzyAt);
+        later(()=>{show("counter");hooks.phase?.("counter");cleanCounter=hooks.counter?.(reduced,tier);},t.counterAt);
+        later(()=>{stopCounter();active=false;delete stage.dataset.active;show("idle");hooks.phase?.("idle");},t.idleAt);
+        return t;
       }
     };
   }
-  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS};
+  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS,computeReactionTiming};
   if(typeof document==="undefined")return;
   const cast=document.getElementById("tk-cast");
   if(!cast)return;
@@ -365,14 +373,14 @@
       const reduce=reduceMotion(),r=art?.getBoundingClientRect();
       const xRatio=r&&r.width&&event.detail>0?(event.clientX-r.left)/r.width:0.5;
       const side=xRatio<.43?"left":xRatio>.57?"right":i%2?"right":"left";
-      sprite.play(reduce,side,tier);
+      const timing=sprite.play(reduce,side,tier,st.combo)||computeReactionTiming(st.combo,tier,reduce);
 
       if(art&&!reduce){
         running.set(btn,addImpact(art,portrait,floor,event,item,tier,st.combo));
       }
 
       clearTimeout(st.recoverTimer);
-      st.recoverTimer=setTimeout(resetCombo,COMBO_TIERS.recoverMs);
+      st.recoverTimer=setTimeout(resetCombo,Math.max(COMBO_TIERS.recoverMs,timing.idleAt+360));
 
       // Cross-character bystander reactions
       let emoted=false;
@@ -387,7 +395,7 @@
         other.bystanderTimer=setTimeout(()=>{
           if(other.art)delete other.art.dataset.bystander;
           if(!other.watching&&!other.portrait?.dataset.active)other.sprite.watch(false);
-        },1250);
+        },Math.min(2400,timing.counterAt));
         if(!emoted&&(st.combo===1||st.combo===COMBO_TIERS.tier2||st.combo===COMBO_TIERS.tier3)&&now-lastEmoteAt>1500){
           emoted=true;
           lastEmoteAt=now;

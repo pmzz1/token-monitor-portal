@@ -1431,11 +1431,13 @@ button, input, select, textarea, a, p, span, li, label, code {
   animation: tap-kit-tk-cast-doze 5s var(--idle-delay, 0s) ease-in-out infinite;
 }
 
-.cast-section .tk-cast-portrait[data-hurt="2"] .tk-cast-frames:not([data-active]) {
+.cast-section .tk-cast-portrait[data-hurt="2"] .tk-cast-frames:not([data-active]),
+.cast-section .tk-cast-portrait[data-phase="dizzy"][data-hurt="2"] .tk-cast-frames {
   animation: tap-kit-tk-cast-wobble 0.65s ease-in-out infinite;
 }
 
-.cast-section .tk-cast-portrait[data-hurt="3"] .tk-cast-frames:not([data-active]) {
+.cast-section .tk-cast-portrait[data-hurt="3"] .tk-cast-frames:not([data-active]),
+.cast-section .tk-cast-portrait[data-phase="panic"] .tk-cast-frames {
   animation: tap-kit-tk-cast-shiver 0.13s linear infinite;
 }
 
@@ -1933,7 +1935,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   .cast-section .tk-character-gemini .tk-cast-frames:not([data-active]),
   .cast-section .tk-cast-portrait[data-idle-mode="doze"] .tk-cast-frames:not([data-active]),
   .cast-section .tk-cast-portrait[data-hurt="2"] .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-phase="dizzy"][data-hurt="2"] .tk-cast-frames,
   .cast-section .tk-cast-portrait[data-hurt="3"] .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-phase="panic"] .tk-cast-frames,
   .cast-section .tk-cast-portrait[data-phase="counter"] .tk-cast-frames,
   .cast-section .tk-counter-fx:not(.tk-counter-still) .tk-counter-badge,
   .cast-section .tk-cast-counts b.is-bumped {

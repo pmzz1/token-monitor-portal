@@ -1331,10 +1331,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.10'), true, 'CSS cache-buster v2.10 present');
-  assert.equal(html.includes('/app.js?v=2.10'), true, 'JS cache-buster v2.10 present');
-  assert.equal(html.includes('/cast.js?v=2.10'), true, 'cast.js cache-buster v2.10 present');
-  assert.equal(html.includes('/hits.js?v=2.10'), true, 'hits.js cache-buster v2.10 present');
+  assert.equal(html.includes('/style.css?v=2.11'), true, 'CSS cache-buster v2.11 present');
+  assert.equal(html.includes('/app.js?v=2.11'), true, 'JS cache-buster v2.11 present');
+  assert.equal(html.includes('/cast.js?v=2.11'), true, 'cast.js cache-buster v2.11 present');
+  assert.equal(html.includes('/hits.js?v=2.11'), true, 'hits.js cache-buster v2.11 present');
   assert.equal(html.includes('把鼠标移过去'), false, 'Initial tutorial quote removed');
   assert.equal(html.includes('data-cast-variant="b"'), true, 'Cast defaults to Variant B');
   assert.equal(html.includes('claude-doze.webp'), true, 'Static HTML includes Variant B doze sprites');
@@ -1587,8 +1587,14 @@ test('Suite 10: Global character tap counter GET/POST, idempotency, conflict, va
 // =========================================================================
 // SUITE 11: Sprite driver Variant A fallback vs Variant B extended poses
 // =========================================================================
-test('Suite 11: makeSpriteDriver Variant A fallback vs Variant B extended poses & tier-3 timing', () => {
-  const { makeSpriteDriver, FRAME_TIME } = require('../public/cast.js');
+test('Suite 11: makeSpriteDriver progressive stun-to-counter delay with hard cap & Variant A/B fallback', () => {
+  const { makeSpriteDriver, computeReactionTiming } = require('../public/cast.js');
+
+  assert.equal(computeReactionTiming(1, 1, false).counterAt, 1150, 'Hit 1 counterAt starts at 1150ms');
+  assert.equal(computeReactionTiming(5, 2, false).counterAt, 2110, 'Hit 5 counterAt scales by +240ms/hit');
+  assert.equal(computeReactionTiming(8, 3, false).counterAt, 2830, 'Hit 8 counterAt reaches 2830ms');
+  assert.equal(computeReactionTiming(15, 3, false).counterAt, 3200, 'Hit 15 counterAt hits 3200ms hard cap');
+  assert.equal(computeReactionTiming(50, 3, false).counterAt, 3200, 'Hit 50 counterAt stays capped at 3200ms');
 
   function makeFakeImg(state) {
     return {
@@ -1643,17 +1649,18 @@ test('Suite 11: makeSpriteDriver Variant A fallback vs Variant B extended poses 
   drvA.doze(true);
   assert.equal(stageA.dataset.frame, 'idle', 'Variant A keeps idle frame during doze');
 
-  drvA.play(false, 'left', 3);
+  const tA = drvA.play(false, 'left', 3, 8);
+  assert.equal(tA.counterAt, 2830);
   assert.equal(stageA.dataset.frame, 'hit-left');
-  clkA.flushByDelay(FRAME_TIME.panicDizzyAt);
+  clkA.flushByDelay(tA.dizzyAt);
   assert.equal(stageA.dataset.frame, 'dizzy', 'Variant A falls back panic -> dizzy');
-  clkA.flushByDelay(FRAME_TIME.panicCounterAt);
+  clkA.flushByDelay(tA.counterAt);
   assert.equal(stageA.dataset.frame, 'counter');
-  clkA.flushByDelay(FRAME_TIME.panicIdleAt);
+  clkA.flushByDelay(tA.idleAt);
   assert.equal(stageA.dataset.frame, 'idle');
   assert.deepEqual(phasesA, ['hit', 'panic', 'counter', 'idle']);
 
-  // Variant B (default): renders native doze and panic poses
+  // Variant B (default): renders native doze and capped panic poses
   const stageB = makeFakeStage([...basePoses, 'doze', 'panic']);
   const clkB = makeFakeTimers();
   const phasesB = [];
@@ -1662,13 +1669,14 @@ test('Suite 11: makeSpriteDriver Variant A fallback vs Variant B extended poses 
   drvB.doze(true);
   assert.equal(stageB.dataset.frame, 'doze', 'Variant B renders native doze frame by default');
 
-  drvB.play(false, 'right', 3);
+  const tB = drvB.play(false, 'right', 3, 20);
+  assert.equal(tB.counterAt, 3200, 'High combo caps counterattack delay at 3200ms');
   assert.equal(stageB.dataset.frame, 'hit-right');
-  clkB.flushByDelay(FRAME_TIME.panicDizzyAt);
+  clkB.flushByDelay(tB.dizzyAt);
   assert.equal(stageB.dataset.frame, 'panic', 'Variant B renders native panic frame on tier 3');
-  clkB.flushByDelay(FRAME_TIME.panicCounterAt);
+  clkB.flushByDelay(tB.counterAt);
   assert.equal(stageB.dataset.frame, 'counter');
-  clkB.flushByDelay(FRAME_TIME.panicIdleAt);
+  clkB.flushByDelay(tB.idleAt);
   assert.equal(stageB.dataset.frame, 'idle');
   assert.deepEqual(phasesB, ['hit', 'panic', 'counter', 'idle']);
 });
