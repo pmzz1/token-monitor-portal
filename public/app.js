@@ -43,7 +43,6 @@
     expandedMemberModels: new Set(),
     selectedChartDayByMember: new Map(),
     trendRangeByMember: new Map(),
-    showRangeDetailByMember: new Set(),
     showExactKpiTokens: false,
     quotaIntel: null,
     showQuotaIntel: false,
@@ -315,24 +314,23 @@
   }
 
   function getDefaultTrendRange(pKey) {
-    if (pKey === 'week') return '12w';
-    if (pKey === 'month' || pKey === 'allTime') return '12m';
+    if (pKey === 'week') return '16w';
+    if (pKey === 'month') return '12m';
     return '14d';
   }
 
   function getTrendRangeOptions(pKey) {
     if (pKey === 'week') {
       return [
-        { id: '7d', label: '7天' },
-        { id: '30d', label: '30天' },
-        { id: '12w', label: '12周' }
+        { id: '8w', label: '8周' },
+        { id: '16w', label: '16周' },
+        { id: '32w', label: '32周' }
       ];
     }
-    if (pKey === 'month' || pKey === 'allTime') {
+    if (pKey === 'month') {
       return [
-        { id: '7d', label: '7天' },
-        { id: '30d', label: '30天' },
-        { id: '12m', label: '12月' }
+        { id: '6m', label: '6个月' },
+        { id: '12m', label: '12个月' }
       ];
     }
     return [
@@ -353,18 +351,32 @@
   function aggregateTrendSlice(items) {
     let totalTokens = 0n;
     let costMicroUsd = 0n;
+    let modelTokensSum = 0n;
+    let modelCostSum = 0n;
     const modelMap = new Map();
     for (const row of items) {
       totalTokens += BigInt(row.totalTokens || '0');
       costMicroUsd += BigInt(row.costMicroUsd || '0');
       if (Array.isArray(row.models)) {
         for (const mod of row.models) {
+          const mt = BigInt(mod.totalTokens || '0');
+          const mc = BigInt(mod.costMicroUsd || '0');
+          modelTokensSum += mt;
+          modelCostSum += mc;
           const prev = modelMap.get(mod.name) || { name: mod.name, totalTokens: 0n, costMicroUsd: 0n };
-          prev.totalTokens += BigInt(mod.totalTokens || '0');
-          prev.costMicroUsd += BigInt(mod.costMicroUsd || '0');
+          prev.totalTokens += mt;
+          prev.costMicroUsd += mc;
           modelMap.set(mod.name, prev);
         }
       }
+    }
+    if (totalTokens > modelTokensSum && modelTokensSum > 0n) {
+      const remTok = totalTokens - modelTokensSum;
+      const remCost = costMicroUsd > modelCostSum ? (costMicroUsd - modelCostSum) : 0n;
+      const prevOther = modelMap.get('Other') || { name: 'Other', totalTokens: 0n, costMicroUsd: 0n };
+      prevOther.totalTokens += remTok;
+      prevOther.costMicroUsd += remCost;
+      modelMap.set('Other', prevOther);
     }
     const models = Array.from(modelMap.values())
       .filter((m) => m.totalTokens > 0n)
@@ -381,24 +393,48 @@
     };
   }
 
+  function formatDateRangeSpan(startDate, endDate) {
+    const s = String(startDate || '');
+    const e = String(endDate || '');
+    if (!s || !e) return '';
+    if (s.length >= 10 && e.length >= 10 && s.slice(0, 4) !== e.slice(0, 4)) {
+      return `${s.slice(2)} ~ ${e.slice(2)}`;
+    }
+    return `${s.slice(5)} ~ ${e.slice(5)}`;
+  }
+
+  function formatWeekDetailLabel(weekStart, weekEnd) {
+    const s = String(weekStart || '');
+    const e = String(weekEnd || '');
+    if (!s) return '';
+    if (e.length >= 10 && s.slice(0, 4) !== e.slice(0, 4)) {
+      return `${s} ~ ${e}`;
+    }
+    return `${s} ~ ${e.slice(5)}`;
+  }
+
   function getTrendChartSpec(member, pKey, snap) {
     const rangeId = getActiveTrendRange(member.id, pKey);
-    if (rangeId === '12w') {
-      const raw = Array.isArray(member.weekly12) ? member.weekly12 : [];
+    if (rangeId === '8w' || rangeId === '16w' || rangeId === '32w') {
+      const weeksCount = rangeId === '8w' ? 8 : (rangeId === '32w' ? 32 : 16);
+      const fullWeekly = Array.isArray(member.weekly32) && member.weekly32.length > 0
+        ? member.weekly32
+        : (Array.isArray(member.weekly12) ? member.weekly12 : []);
+      const raw = fullWeekly.slice(-weeksCount);
       return {
         rangeId,
-        mode: 'weekly',
-        title: '近 12 周趋势',
-        rangeTitle: '近 12 周',
-        ariaLabel: '近 12 周每周用量柱状图',
+        mode: `weekly_${weeksCount}`,
+        title: `过去 ${weeksCount} 周趋势`,
+        rangeTitle: `过去 ${weeksCount} 周`,
+        ariaLabel: `过去 ${weeksCount} 周每周用量柱状图`,
         emptyText: '暂无每周趋势历史数据',
         spanText: raw.length > 0
-          ? `${String(raw[0].weekStart || '').slice(5)} ~ ${String(raw[raw.length - 1].weekEnd || '').slice(5)}`
+          ? formatDateRangeSpan(raw[0].weekStart, raw[raw.length - 1].weekEnd)
           : '',
         items: raw.map((r) => ({
           key: r.weekStart,
           axisLabel: String(r.weekStart || '').slice(5),
-          detailLabel: `${r.weekStart} ~ ${String(r.weekEnd || '').slice(5)}`,
+          detailLabel: formatWeekDetailLabel(r.weekStart, r.weekEnd),
           isCurrent: r.weekStart === snap.shanghaiWeekStart,
           totalTokens: r.totalTokens,
           costMicroUsd: r.costMicroUsd,
@@ -406,14 +442,16 @@
         }))
       };
     }
-    if (rangeId === '12m') {
-      const raw = Array.isArray(member.monthly12) ? member.monthly12 : [];
+    if (rangeId === '6m' || rangeId === '12m') {
+      const monthsCount = rangeId === '6m' ? 6 : 12;
+      const fullMonthly = Array.isArray(member.monthly12) ? member.monthly12 : [];
+      const raw = fullMonthly.slice(-monthsCount);
       return {
         rangeId,
-        mode: 'monthly',
-        title: '近 12 月趋势',
-        rangeTitle: '近 12 月',
-        ariaLabel: '近 12 个月每月用量柱状图',
+        mode: `monthly_${monthsCount}`,
+        title: `过去 ${monthsCount} 个月趋势`,
+        rangeTitle: `过去 ${monthsCount} 个月`,
+        ariaLabel: `过去 ${monthsCount} 个月每月用量柱状图`,
         emptyText: '暂无每月趋势历史数据',
         spanText: raw.length > 0
           ? `${raw[0].month || ''} ~ ${raw[raw.length - 1].month || ''}`
@@ -437,12 +475,12 @@
     return {
       rangeId,
       mode: `daily_${daysCount}`,
-      title: `近 ${daysCount} 天趋势`,
-      rangeTitle: `近 ${daysCount} 天`,
-      ariaLabel: `近 ${daysCount} 天每日用量柱状图`,
+      title: `过去 ${daysCount} 天趋势`,
+      rangeTitle: `过去 ${daysCount} 天`,
+      ariaLabel: `过去 ${daysCount} 天每日用量柱状图`,
       emptyText: '暂无每日趋势历史数据',
       spanText: raw.length > 0
-        ? `${String(raw[0].date || '').slice(5)} ~ ${String(raw[raw.length - 1].date || '').slice(5)}`
+        ? formatDateRangeSpan(raw[0].date, raw[raw.length - 1].date)
         : '',
       items: raw.map((r) => ({
         key: r.date,
@@ -496,28 +534,23 @@
     }
 
     const summary = aggregateTrendSlice(slice);
-    const selStateKey = `${member.id}:${spec.mode}`;
-    const rangeDetailKey = `${member.id}:${pKey}:${spec.rangeId}`;
+    const selStateKey = `${member.id}:${pKey}:${spec.rangeId}`;
     const selectedKey = state.selectedChartDayByMember.get(selStateKey) || null;
-    const isRangeDetailOpen = !selectedKey && state.showRangeDetailByMember.has(rangeDetailKey);
+    const selectedRow = selectedKey ? slice.find((r) => r.key === selectedKey) : null;
 
-    const summaryBtn = el('button', isRangeDetailOpen ? 'trend-range-summary is-open' : 'trend-range-summary');
+    const summaryBtn = el('button', selectedRow ? 'trend-range-summary is-resettable' : 'trend-range-summary');
     summaryBtn.type = 'button';
-    summaryBtn.setAttribute('aria-expanded', isRangeDetailOpen ? 'true' : 'false');
     summaryBtn.title = `${formatExactTokens(summary.totalTokens)} Tokens · ${formatMicroUsdDisplay(summary.costMicroUsd, true)}`;
     summaryBtn.appendChild(el('span', 'trend-summary-total', `${formatTokensDisplay(summary.totalTokens)} · ${formatMicroUsdDisplay(summary.costMicroUsd)}`));
     if (spec.spanText) {
       summaryBtn.appendChild(el('span', 'trend-summary-span', spec.spanText));
     }
-    summaryBtn.addEventListener('click', () => {
-      if (state.showRangeDetailByMember.has(rangeDetailKey)) {
-        state.showRangeDetailByMember.delete(rangeDetailKey);
-      } else {
+    if (selectedRow) {
+      summaryBtn.addEventListener('click', () => {
         state.selectedChartDayByMember.delete(selStateKey);
-        state.showRangeDetailByMember.add(rangeDetailKey);
-      }
-      renderLeaderboard();
-    });
+        renderLeaderboard();
+      });
+    }
     wrap.appendChild(summaryBtn);
 
     let maxTok = 1n;
@@ -621,7 +654,6 @@
       group.appendChild(title);
 
       const toggleBucket = () => {
-        state.showRangeDetailByMember.delete(rangeDetailKey);
         if (state.selectedChartDayByMember.get(selStateKey) === row.key) {
           state.selectedChartDayByMember.delete(selStateKey);
         } else {
@@ -657,7 +689,6 @@
 
     wrap.appendChild(svg);
 
-    const selectedRow = selectedKey ? slice.find((r) => r.key === selectedKey) : null;
     if (selectedRow) {
       wrap.appendChild(buildExactDetailPanel(
         selectedRow.detailLabel,
@@ -665,7 +696,7 @@
         selectedRow.costMicroUsd,
         selectedRow.models
       ));
-    } else if (isRangeDetailOpen) {
+    } else {
       const rangeHeader = spec.spanText ? `${spec.rangeTitle}（${spec.spanText}）` : spec.rangeTitle;
       wrap.appendChild(buildExactDetailPanel(
         rangeHeader,
@@ -682,7 +713,7 @@
     const snap = state.snapshot;
     if (!snap || !snap.summary) return;
 
-    const pKey = state.period;
+    const pKey = ['today', 'week', 'month'].includes(state.period) ? state.period : 'today';
     const siteP = snap.summary.periods[pKey];
     const kpiTokEl = document.getElementById('kpiTotalTokens');
     kpiTokEl.textContent = state.showExactKpiTokens
@@ -767,9 +798,6 @@
             for (const k of Array.from(state.trendRangeByMember.keys())) {
               if (k.startsWith(`${m.id}:`)) state.trendRangeByMember.delete(k);
             }
-            for (const k of Array.from(state.showRangeDetailByMember)) {
-              if (k.startsWith(`${m.id}:`)) state.showRangeDetailByMember.delete(k);
-            }
           } else {
             state.expandedMemberId = m.id;
           }
@@ -847,29 +875,9 @@
             rBtn.setAttribute('aria-pressed', isActiveRange ? 'true' : 'false');
             rBtn.addEventListener('click', () => {
               const rangeKey = `${m.id}:${pKey}`;
-              const nextDetailKey = `${m.id}:${pKey}:${opt.id}`;
-              const prevRange = getActiveTrendRange(m.id, pKey);
-              if (prevRange === opt.id) {
-                // Re-clicking active tab toggles merged range detail cleanly
-                for (const k of Array.from(state.selectedChartDayByMember.keys())) {
-                  if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
-                }
-                if (state.showRangeDetailByMember.has(nextDetailKey)) {
-                  state.showRangeDetailByMember.delete(nextDetailKey);
-                } else {
-                  state.showRangeDetailByMember.add(nextDetailKey);
-                }
-              } else {
-                state.trendRangeByMember.set(rangeKey, opt.id);
-                for (const k of Array.from(state.selectedChartDayByMember.keys())) {
-                  if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
-                }
-                for (const k of Array.from(state.showRangeDetailByMember)) {
-                  if (k.startsWith(`${m.id}:${pKey}:`)) state.showRangeDetailByMember.delete(k);
-                }
-                if (opt.id !== getDefaultTrendRange(pKey)) {
-                  state.showRangeDetailByMember.add(nextDetailKey);
-                }
+              state.trendRangeByMember.set(rangeKey, opt.id);
+              for (const k of Array.from(state.selectedChartDayByMember.keys())) {
+                if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
               }
               renderLeaderboard();
             });

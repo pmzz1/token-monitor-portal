@@ -592,10 +592,14 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   text-align: left;
+  cursor: default;
+}
+
+.trend-range-summary.is-resettable {
   cursor: pointer;
 }
 
-.trend-range-summary:hover .trend-summary-total {
+.trend-range-summary.is-resettable:hover .trend-summary-total {
   opacity: 0.78;
 }
 

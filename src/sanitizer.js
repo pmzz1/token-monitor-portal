@@ -352,9 +352,9 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         }
       }
 
-      // Pre-aggregate per-week models for last 13 ISO weeks (excluding todayKey so live periods.today never double-counts)
+      // Pre-aggregate per-week models for last 33 ISO weeks (excluding todayKey so live periods.today never double-counts)
       const weekAcc = Object.create(null);
-      for (const dk of sortedRawDates.slice(-98)) {
+      for (const dk of sortedRawDates.slice(-238)) {
         if (dk === todayKey) continue;
         const wk = getIsoWeekStartKey(dk);
         if (!wk) continue;
@@ -368,7 +368,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
           weekAcc[wk].mc[mk] = addDerived20(weekAcc[wk].mc[mk] || 0n, BigInt(cv), 'wm_cost');
         }
       }
-      for (const wk of Object.keys(weekAcc).sort().slice(-13)) {
+      for (const wk of Object.keys(weekAcc).sort().slice(-33)) {
         const folded = foldModelsToCap(weekAcc[wk].m, weekAcc[wk].mc, 32);
         if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
           weekModels[wk] = {
@@ -537,9 +537,9 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
   const dailyAgg = Object.create(null);
   const weekModelAgg = Object.create(null);
   const monthlyAgg = Object.create(null);
-  const targetWeeks12 = [];
-  for (let i = 0; i < 12; i += 1) {
-    targetWeeks12.push(addDaysToDateKey(shanghaiWeekStart, (i - 11) * 7));
+  const targetWeeks32 = [];
+  for (let i = 0; i < 32; i += 1) {
+    targetWeeks32.push(addDaysToDateKey(shanghaiWeekStart, (i - 31) * 7));
   }
   const targetMonths12 = [];
   for (let i = 0; i < 12; i += 1) {
@@ -726,10 +726,10 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       }
     }
 
-    // Weekly per-model aggregation across the 12 target ISO weeks
+    // Weekly per-model aggregation across the 32 target ISO weeks
     const devTodayWeekKey = isValidDateKey(devTodayKey) ? getIsoWeekStartKey(devTodayKey) : null;
     const hasWeekModelsMap = dev.weekModels && typeof dev.weekModels === 'object' && Object.keys(dev.weekModels).length > 0;
-    for (const wk of targetWeeks12) {
+    for (const wk of targetWeeks32) {
       if (!weekModelAgg[wk]) {
         weekModelAgg[wk] = { models: Object.create(null), modelCosts: Object.create(null) };
       }
@@ -899,8 +899,8 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
   // 14 consecutive calendar days ending at shanghaiToday
   const daily14 = daily30.slice(-14);
 
-  // 12 consecutive ISO weeks (Mon..Sun) ending at shanghaiWeekStart
-  const weekly12 = targetWeeks12.map((weekStart) => {
+  // 32 consecutive ISO weeks (Mon..Sun) ending at shanghaiWeekStart
+  const weekly32 = targetWeeks32.map((weekStart) => {
     const weekEnd = addDaysToDateKey(weekStart, 6);
     let t = 0n;
     let c = 0n;
@@ -925,6 +925,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     }
     return entry;
   });
+  const weekly12 = weekly32.slice(-12);
 
   // 12 consecutive calendar months ending at shanghaiMonth
   const monthly12 = targetMonths12.map((month) => {
@@ -970,6 +971,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     },
     daily30,
     daily14,
+    weekly32,
     weekly12,
     monthly12
   };

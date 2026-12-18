@@ -292,7 +292,7 @@ class SnapshotEngine {
       for (const row of (m.daily30 || [])) {
         addRowToSeriesBucket(siteDaily, row.date, row);
       }
-      for (const row of (m.weekly12 || [])) {
+      for (const row of (m.weekly32 || m.weekly12 || [])) {
         addRowToSeriesBucket(siteWeekly, row.weekStart, row);
       }
       for (const row of (m.monthly12 || [])) {
@@ -357,9 +357,9 @@ class SnapshotEngine {
 
     const siteDaily14 = siteDaily30.slice(-14);
 
-    const siteWeekly12 = [];
-    for (let i = 0; i < 12; i += 1) {
-      const weekStart = addDaysToDateKey(shanghaiWeekStart, (i - 11) * 7);
+    const siteWeekly32 = [];
+    for (let i = 0; i < 32; i += 1) {
+      const weekStart = addDaysToDateKey(shanghaiWeekStart, (i - 31) * 7);
       const weekEnd = addDaysToDateKey(weekStart, 6);
       const bucket = siteWeekly[weekStart];
       const t = bucket ? bucket.t : 0n;
@@ -374,8 +374,9 @@ class SnapshotEngine {
       if (bucket && Object.keys(bucket.models).length > 0) {
         entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
       }
-      siteWeekly12.push(entry);
+      siteWeekly32.push(entry);
     }
+    const siteWeekly12 = siteWeekly32.slice(-12);
 
     const siteMonthly12 = [];
     for (let i = 0; i < 12; i += 1) {
@@ -422,6 +423,7 @@ class SnapshotEngine {
         },
         daily30: siteDaily30,
         daily14: siteDaily14,
+        weekly32: siteWeekly32,
         weekly12: siteWeekly12,
         monthly12: siteMonthly12
       },

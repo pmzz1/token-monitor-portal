@@ -681,7 +681,7 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(dec31Daily.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
     assert.equal(dec31Daily.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
 
-    // Verify daily30, daily14, weekly12, monthly12 period-linked trend series
+    // Verify daily30, daily14, weekly32, weekly12, monthly12 period-linked trend series
     assert.equal(kitaWeekBefore.daily30.length, 30, 'daily30 has 30 consecutive calendar days');
     assert.equal(kitaWeekBefore.daily30[0].date, '2026-12-02');
     assert.equal(kitaWeekBefore.daily30[29].date, '2026-12-31');
@@ -689,6 +689,11 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(kitaWeekBefore.daily14.length, 14, 'daily14 has 14 consecutive calendar days');
     assert.equal(kitaWeekBefore.daily14[13].date, '2026-12-31');
     assert.equal(kitaWeekBefore.daily14[13].totalTokens, '1500');
+    assert.equal(kitaWeekBefore.weekly32.length, 32, 'weekly32 has 32 consecutive ISO weeks');
+    assert.equal(kitaWeekBefore.weekly32[31].weekStart, '2026-12-28');
+    assert.equal(kitaWeekBefore.weekly32[31].weekEnd, '2027-01-03');
+    assert.equal(kitaWeekBefore.weekly32[31].totalTokens, '3500', 'weekly32 current week matches periods.week');
+    assert.equal(kitaWeekBefore.weekly32[31].models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
     assert.equal(kitaWeekBefore.weekly12.length, 12, 'weekly12 has 12 consecutive ISO weeks');
     assert.equal(kitaWeekBefore.weekly12[11].weekStart, '2026-12-28');
     assert.equal(kitaWeekBefore.weekly12[11].weekEnd, '2027-01-03');
@@ -755,6 +760,48 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
       });
       assert.equal(r.status, 201);
     }
+
+    // Verify weekly32 captures 25-week-old week (outside weekly12) with per-model breakdown
+    const rW32 = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'FriendW32', inviteCode: 'kessoku2026' })
+    });
+    assert.equal(rW32.status, 201);
+    assert.equal((await httpReq({
+      port: h.port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: `Bearer ${rW32.json.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'w32-dev',
+        updatedAt: '2027-01-03T16:01:00.000Z',
+        periodWindows: { today: { key: '2027-01-04' }, month: { key: '2027-01' } },
+        history: {
+          daily: [
+            {
+              date: '2026-07-08',
+              tokens: 4200,
+              cost: 0.42,
+              perModel: { 'claude-4.5-sonnet': { tokens: 3000, cost: 0.3 }, 'gemini-2.5-pro': { tokens: 1200, cost: 0.12 } }
+            }
+          ]
+        },
+        periods: {
+          today: { totalTokens: 0, costUsd: 0 },
+          month: { totalTokens: 0, costUsd: 0 },
+          allTime: { totalTokens: 4200, costUsd: 0.42 }
+        }
+      })
+    })).status, 200);
+    await h.portal.snapshotEngine.scheduleRebuild('weekly32_old_check');
+    const lbW32 = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    const w32Member = lbW32.json.members.find((m) => m.nickname === 'FriendW32');
+    assert.equal(w32Member.weekly32.length, 32);
+    const oldWeekRow = w32Member.weekly32.find((w) => w.weekStart === '2026-07-06');
+    assert.ok(oldWeekRow, 'weekly32 retains 26-week-old week bucket');
+    assert.equal(oldWeekRow.totalTokens, '4200');
+    assert.equal(oldWeekRow.models.find((x) => x.name === 'claude-4.5-sonnet').totalTokens, '3000');
+    assert.equal(oldWeekRow.models.find((x) => x.name === 'gemini-2.5-pro').totalTokens, '1200');
+    assert.equal(w32Member.weekly12.some((w) => w.weekStart === '2026-07-06'), false, 'weekly12 excludes week older than 12 weeks');
 
     const delInv = await httpReq({
       port: h.port, method: 'DELETE', path: `/portal/api/admin/invites/${pubInvRes.json.invite.inviteId}`,
@@ -1318,7 +1365,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('style="'), false, 'Zero inline styles (strict CSP style-src self)');
   assert.equal(html.includes('<title>TOKEN RANK</title>'), true, 'Title updated to TOKEN RANK');
   assert.equal(html.includes('>TOKEN RANK</h1>'), true, 'Header updated to TOKEN RANK');
-  assert.equal(html.includes('data-period="week"'), true, 'Weekly period tab present');
+  assert.equal(html.includes('data-period="today"') && html.includes('>日榜<'), true, 'Daily leaderboard tab present');
+  assert.equal(html.includes('data-period="week"') && html.includes('>周榜<'), true, 'Weekly leaderboard tab present');
+  assert.equal(html.includes('data-period="month"') && html.includes('>月榜<'), true, 'Monthly leaderboard tab present');
+  assert.equal(html.includes('data-period="allTime"'), false, 'allTime leaderboard tab removed from UI');
   assert.equal(html.includes('例如：'), false, 'No example placeholder clutter');
   assert.equal(html.includes('输入管理员'), false, 'No admin prompt placeholder clutter');
   assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
@@ -1333,10 +1383,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.23'), true, 'CSS cache-buster v2.23 present');
-  assert.equal(html.includes('/app.js?v=2.23'), true, 'JS cache-buster v2.23 present');
-  assert.equal(html.includes('/cast.js?v=2.23'), true, 'cast.js cache-buster v2.23 present');
-  assert.equal(html.includes('/hits.js?v=2.23'), true, 'hits.js cache-buster v2.23 present');
+  assert.equal(html.includes('/style.css?v=2.24'), true, 'CSS cache-buster v2.24 present');
+  assert.equal(html.includes('/app.js?v=2.24'), true, 'JS cache-buster v2.24 present');
+  assert.equal(html.includes('/cast.js?v=2.24'), true, 'cast.js cache-buster v2.24 present');
+  assert.equal(html.includes('/hits.js?v=2.24'), true, 'hits.js cache-buster v2.24 present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(html.includes('额度资讯 ▾'), true, 'Quota toggle button uses 额度资讯 label');
@@ -1366,9 +1416,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('当前仅包含部分历史日期'), false, 'No noisy partial history footer hint');
   assert.equal(js.includes('vendor-pill'), false, 'No cluttered vendor pills in siteModelsCard');
   assert.equal(js.includes('model-exact-subrow'), false, 'No expandable model exact subrow');
-  assert.equal(js.includes('近 12 周趋势'), true, 'Weekly 12-week chart title present');
-  assert.equal(js.includes('近 12 月趋势'), true, 'Monthly 12-month chart title present');
-  assert.equal(js.includes('trend-range-tabs'), true, 'Trend range switcher (7d/14d/30d) present');
+  assert.equal(js.includes('过去 ${weeksCount} 周趋势'), true, 'Weekly multi-range chart title present');
+  assert.equal(js.includes('过去 ${monthsCount} 个月趋势'), true, 'Monthly multi-range chart title present');
+  assert.equal(js.includes('过去 ${daysCount} 天趋势'), true, 'Daily multi-range chart title present');
+  assert.equal(js.includes("label: '8周'") && js.includes("label: '16周'") && js.includes("label: '32周'"), true, 'Weekly 8w/16w/32w tabs present');
+  assert.equal(js.includes("label: '6个月'") && js.includes("label: '12个月'"), true, 'Monthly 6m/12m tabs present');
+  assert.equal(js.includes('trend-range-tabs'), true, 'Trend range switcher present');
 
   // Verify every CSS font-size in px is >= 14px
   for (const m of css.matchAll(/font-size\s*:\s*(\d+(?:\.\d+)?)px/g)) {

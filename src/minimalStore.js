@@ -137,9 +137,14 @@ function serializeAndCompactMinimalStore(storeObj) {
   // Deterministic compaction fallback: trim oldest daily buckets beyond 30 days across devices,
   // preserving exact today/month/allTime totals and all devices.
   for (const dev of Object.values(storeObj.devices || {})) {
-    if (!dev || !dev.daily) continue;
-    const didTrunc = trimDailyBuckets(dev.daily, 30);
-    if (didTrunc) dev.historyState = 'partial';
+    if (!dev) continue;
+    if (dev.daily) {
+      const didTrunc = trimDailyBuckets(dev.daily, 30);
+      if (didTrunc) dev.historyState = 'partial';
+    }
+    if (dev.weekModels) {
+      trimDailyBuckets(dev.weekModels, 13);
+    }
   }
   json = `${JSON.stringify(storeObj)}\n`;
   byteLen = Buffer.byteLength(json, 'utf8');
@@ -377,7 +382,7 @@ class MinimalTenantStore {
               }
             }
             const weekAcc = Object.create(null);
-            for (const dk of sortedRawDates.slice(-98)) {
+            for (const dk of sortedRawDates.slice(-238)) {
               if (dk === periodWindows.todayKey) continue;
               const wk = getIsoWeekStartKey(dk);
               if (!wk) continue;
@@ -391,7 +396,7 @@ class MinimalTenantStore {
                 weekAcc[wk].mc[mKey] = addDerived20(weekAcc[wk].mc[mKey] || 0n, BigInt(cv), 'min_wm_cost');
               }
             }
-            for (const wk of Object.keys(weekAcc).sort().slice(-13)) {
+            for (const wk of Object.keys(weekAcc).sort().slice(-33)) {
               const folded = foldModelsToCap(weekAcc[wk].m, weekAcc[wk].mc, MAX_MODELS_TOTAL);
               if (Object.keys(folded.models).length > 0 || Object.keys(folded.modelCosts).length > 0) {
                 incomingWeekModels[wk] = {
@@ -635,7 +640,7 @@ class MinimalTenantStore {
           }
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
           trimDailyBuckets(weekDays, 31);
-          trimDailyBuckets(weekModels, 13);
+          trimDailyBuckets(weekModels, 33);
           trimDailyBuckets(months, 13);
 
           store.devices[opaqueId] = {
