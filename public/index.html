@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.4">
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=1.4">
   <link rel="icon" href="/favicon.ico?v=1.4">
-  <link rel="stylesheet" href="/style.css?v=2.8">
+  <link rel="stylesheet" href="/style.css?v=2.9">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -86,7 +86,7 @@
 
     <!-- Section 1.5: AI Character Tap Stage -->
     <section class="cast-section" aria-label="AI 角色互动">
-      <aside class="tk-cast" id="tk-cast" data-count-endpoint="/portal/api/token-hits" aria-label="三个 AI 角色">
+      <aside class="tk-cast" id="tk-cast" data-cast-variant="b" data-count-endpoint="/portal/api/token-hits" aria-label="三个 AI 角色">
         <p class="tk-cast-quote" data-speaker="" role="status" aria-live="polite" aria-atomic="true"><strong id="tk-cast-speaker" hidden></strong><span id="tk-cast-line">把鼠标移过去，她们会看你。敲一下试试。</span></p>
         <span id="tk-counter-announcement" class="tk-cast-sr" role="status" aria-live="polite" aria-atomic="true"></span>
         <div class="tk-cast-row">
@@ -97,12 +97,16 @@
                 <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
                   <img src="/cast-assets/claude-idle.webp" data-cast-frame="idle" alt="" decoding="async">
                   <img src="/cast-assets/claude-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-doze.webp" data-cast-frame="doze" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/claude-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/claude-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/claude-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/claude-panic.webp" data-cast-frame="panic" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/claude-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
                 </span>
                 <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+                <span class="tk-zzz" aria-hidden="true"><i>Z</i><i>z</i><i>z</i></span>
+                <span class="tk-sweat-drops" aria-hidden="true"><i></i><i></i></span>
               </span>
               <span class="tk-character-name">Claude</span>
             </button>
@@ -116,12 +120,16 @@
                 <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
                   <img src="/cast-assets/chatgpt-idle.webp" data-cast-frame="idle" alt="" decoding="async">
                   <img src="/cast-assets/chatgpt-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-doze.webp" data-cast-frame="doze" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/chatgpt-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/chatgpt-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/chatgpt-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/chatgpt-panic.webp" data-cast-frame="panic" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/chatgpt-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
                 </span>
                 <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+                <span class="tk-zzz" aria-hidden="true"><i>Z</i><i>z</i><i>z</i></span>
+                <span class="tk-sweat-drops" aria-hidden="true"><i></i><i></i></span>
               </span>
               <span class="tk-character-name">ChatGPT</span>
             </button>
@@ -135,12 +143,16 @@
                 <span class="tk-cast-frames" data-frame="idle" aria-hidden="true">
                   <img src="/cast-assets/gemini-idle.webp" data-cast-frame="idle" alt="" decoding="async">
                   <img src="/cast-assets/gemini-watch.webp" data-cast-frame="watch" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-doze.webp" data-cast-frame="doze" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/gemini-hit-left.webp" data-cast-frame="hit-left" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/gemini-hit-right.webp" data-cast-frame="hit-right" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/gemini-dizzy.webp" data-cast-frame="dizzy" alt="" decoding="async" fetchpriority="low">
+                  <img src="/cast-assets/gemini-panic.webp" data-cast-frame="panic" alt="" decoding="async" fetchpriority="low">
                   <img src="/cast-assets/gemini-counter.webp" data-cast-frame="counter" alt="" decoding="async" fetchpriority="low">
                 </span>
                 <span class="tk-dizzy-stars" aria-hidden="true"><i>✦</i><i>✦</i><i>✧</i></span>
+                <span class="tk-zzz" aria-hidden="true"><i>Z</i><i>z</i><i>z</i></span>
+                <span class="tk-sweat-drops" aria-hidden="true"><i></i><i></i></span>
               </span>
               <span class="tk-character-name">Gemini</span>
             </button>
@@ -405,8 +417,8 @@
     </div>
   </div>
 
-  <script src="/cast.js?v=2.8"></script>
-  <script src="/hits.js?v=2.8"></script>
-  <script src="/app.js?v=2.8"></script>
+  <script src="/cast.js?v=2.9"></script>
+  <script src="/hits.js?v=2.9"></script>
+  <script src="/app.js?v=2.9"></script>
 </body>
 </html>

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+ <defs>
+  <path id="handle" d="M13 12h6v16a2 2 0 0 1-2 2h-2a2 2 0 0 1-2-2Z"/>
+  <rect id="head" x="3" y="5" width="26" height="10" rx="2"/>
+ </defs>
+ <path d="M22 4c4.5 2.5 6.8 6.8 6.5 11.5" fill="none" stroke="#ffcf8b" stroke-width="2.2" stroke-linecap="round" stroke-dasharray="3 2.5"/>
+ <g transform="rotate(-52 18 24)">
+  <g stroke="#fff9ee" stroke-width="3.1" fill="none" stroke-linejoin="round">
+   <use href="#handle"/><use href="#head"/>
+  </g>
+  <use href="#handle" fill="#df9858" stroke="#2d2336" stroke-width="1.5"/>
+  <path d="M15 18v9" fill="none" stroke="#ffcf8b" stroke-width="1.3" stroke-linecap="round"/>
+  <use href="#head" fill="#9788cb" stroke="#2d2336" stroke-width="1.5"/>
+  <path d="M7.5 6v8m17-8v8" fill="none" stroke="#2d2336" stroke-width="1.3"/>
+  <path d="M10 7.5h12" fill="none" stroke="#ddd3fb" stroke-width="1.3" stroke-linecap="round"/>
+ </g>
+</svg>

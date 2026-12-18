@@ -38,15 +38,21 @@
   const API=counterEndpoint(cast.dataset.countEndpoint,loc),PREFIX=namespace(loc),opsKey=PREFIX+"pending:";
   for(const slot of cast.querySelectorAll("[data-global-slot]"))slot.hidden=!API;
   const status=document.getElementById("tk-hit-privacy");
-  const personal=new Map(),global=new Map(),pending=new Map(),done=new Set(),local=Object.create(null);
+  const personal=new Map(),global=new Map(),pending=new Map(),done=new Set(),local=Object.create(null),prevLocal=Object.create(null),prevGlobal=Object.create(null);
   const f=new Intl.NumberFormat("zh-CN");
   const common=API?"我的次数只存本机；全球次数来自服务器。":"点击次数只保存在此浏览器，不会上传。";
-  let storageReady=true,serverCounts=null,firstRead=true,busy=false;
+  let storageReady=true,serverCounts=null,firstRead=true,busy=false,globalPrimed=false;
   let timer=null,due=Infinity,overflow=false,dropped=false;
   const lanes={
     read:{due:Date.now(),hold:0,failures:0,error:null},
     write:{due:Date.now(),hold:0,failures:0,error:null}
   };
+  function bumpNum(el){
+    if(!el)return;
+    el.classList.remove("is-bumped");
+    void el.offsetWidth;
+    el.classList.add("is-bumped");
+  }
   function get(key){try{return localStorage.getItem(key);}catch{storageReady=false;return null;}}
   function set(key,value){try{localStorage.setItem(key,value);}catch{storageReady=false;}}
   function remove(key){try{localStorage.removeItem(key);}catch{storageReady=false;}}
@@ -65,12 +71,21 @@
   function render(){
     for(const k of KEYS){
       const mine=personal.get(k),shared=global.get(k);
-      if(mine)mine.textContent=f.format(local[k]);
+      if(mine){
+        const val=local[k];
+        mine.textContent=f.format(val);
+        if(prevLocal[k]!==undefined&&val>prevLocal[k])bumpNum(mine);
+        prevLocal[k]=val;
+      }
       if(shared){
-        shared.textContent=serverCounts?f.format(serverCounts[k]):"—";
+        const val=serverCounts?serverCounts[k]:null;
+        shared.textContent=val!==null?f.format(val):"—";
         shared.title=serverCounts&&(lanes.read.error||lanes.write.error)?"服务器上次确认的数值":"";
+        if(globalPrimed&&val!==null&&prevGlobal[k]!==undefined&&val>prevGlobal[k])bumpNum(shared);
+        if(val!==null)prevGlobal[k]=val;
       }
     }
+    if(serverCounts)globalPrimed=true;
     if(status){
       const flags=[common];
       if(!storageReady)flags.push("本机存储不可用时，个人计数仅在此页保留。");

@@ -1286,6 +1286,13 @@ button, input, select, textarea, a, p, span, li, label, code {
   .cast-section .tk-character {
     cursor: url("/cast-assets/hammer-cursor.svg") 3 10, pointer;
   }
+  .cast-section .tk-character:active {
+    cursor: url("/cast-assets/hammer-cursor-down.svg") 4 22, pointer;
+  }
+  .cast-section .tk-character:hover .tk-cast-portrait {
+    --hover-y: -4px;
+    --hover-scale: 1.022;
+  }
 }
 
 .cast-section .tk-character:focus-visible {
@@ -1323,6 +1330,29 @@ button, input, select, textarea, a, p, span, li, label, code {
   height: clamp(185px, 17vw, 228px);
   margin: 0 auto;
   isolation: isolate;
+  --tilt-x: 0px;
+  --tilt-y: 0px;
+  --tilt-rot: 0deg;
+  --bystander-x: 0px;
+  --bystander-rot: 0deg;
+  --hover-y: 0px;
+  --hover-scale: 1;
+  transform: translate3d(calc(var(--tilt-x) + var(--bystander-x)), calc(var(--tilt-y) + var(--hover-y)), 0) rotate(calc(var(--tilt-rot) + var(--bystander-rot))) scale(var(--hover-scale));
+  transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.32, 1);
+}
+
+.cast-section .tk-cast-portrait[data-bystander="left"] {
+  --bystander-x: -6px;
+  --bystander-rot: -2.6deg;
+}
+
+.cast-section .tk-cast-portrait[data-bystander="right"] {
+  --bystander-x: 6px;
+  --bystander-rot: 2.6deg;
+}
+
+.cast-section .tk-cast-portrait[data-hurt="3"] {
+  filter: saturate(1.14);
 }
 
 .cast-section .tk-cast-portrait::before {
@@ -1368,9 +1398,11 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .cast-section .tk-cast-frames[data-frame="idle"] img[data-cast-frame="idle"],
 .cast-section .tk-cast-frames[data-frame="watch"] img[data-cast-frame="watch"],
+.cast-section .tk-cast-frames[data-frame="doze"] img[data-cast-frame="doze"],
 .cast-section .tk-cast-frames[data-frame="hit-left"] img[data-cast-frame="hit-left"],
 .cast-section .tk-cast-frames[data-frame="hit-right"] img[data-cast-frame="hit-right"],
 .cast-section .tk-cast-frames[data-frame="dizzy"] img[data-cast-frame="dizzy"],
+.cast-section .tk-cast-frames[data-frame="panic"] img[data-cast-frame="panic"],
 .cast-section .tk-cast-frames[data-frame="counter"] img[data-cast-frame="counter"] {
   visibility: visible;
 }
@@ -1380,9 +1412,56 @@ button, input, select, textarea, a, p, span, li, label, code {
   transform-origin: 50% 95%;
 }
 
+.cast-section .tk-character-chatgpt .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-float var(--idle-period, 4.35s) var(--idle-delay, 0s) ease-in-out infinite;
+}
+
+.cast-section .tk-character-gemini .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-bounce var(--idle-period, 3.25s) var(--idle-delay, 0s) ease-in-out infinite;
+}
+
+.cast-section .tk-cast-portrait[data-idle-mode="doze"] .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-doze 5s var(--idle-delay, 0s) ease-in-out infinite;
+}
+
+.cast-section .tk-cast-portrait[data-hurt="2"] .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-wobble 0.65s ease-in-out infinite;
+}
+
+.cast-section .tk-cast-portrait[data-hurt="3"] .tk-cast-frames:not([data-active]) {
+  animation: tap-kit-tk-cast-shiver 0.13s linear infinite;
+}
+
 @keyframes tap-kit-tk-cast-breath {
   0%, 100% { transform: translateY(0) rotate(-0.9deg) scaleY(1); }
   50% { transform: translateY(-3px) rotate(0.8deg) scale(1.006, 1.018); }
+}
+
+@keyframes tap-kit-tk-cast-float {
+  0%, 100% { transform: translateY(0) rotate(-0.5deg) scaleY(1); }
+  50% { transform: translateY(-5.5px) rotate(0.6deg) scale(1.004, 1.016); }
+}
+
+@keyframes tap-kit-tk-cast-bounce {
+  0%, 100% { transform: translateY(0) rotate(-1.1deg) scale(1.01, 0.99); }
+  45% { transform: translateY(-4.5px) rotate(1.1deg) scale(0.995, 1.022); }
+  72% { transform: translateY(0.5px) rotate(-0.4deg) scale(1.012, 0.988); }
+}
+
+@keyframes tap-kit-tk-cast-doze {
+  0%, 100% { transform: translateY(0) rotate(-1.8deg) scale(1.01, 0.985); }
+  50% { transform: translateY(2.5px) rotate(2.1deg) scale(1.018, 0.972); }
+}
+
+@keyframes tap-kit-tk-cast-wobble {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  25% { transform: translateX(-2px) rotate(-1.3deg); }
+  75% { transform: translateX(2px) rotate(1.3deg); }
+}
+
+@keyframes tap-kit-tk-cast-shiver {
+  0%, 100% { transform: translate3d(-1.5px, 0, 0) rotate(-0.6deg); }
+  50% { transform: translate3d(1.5px, -1px, 0) rotate(0.6deg); }
 }
 
 .cast-section .tk-character-name {
@@ -1417,9 +1496,20 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .cast-section .tk-cast-counts b {
+  display: inline-block;
   font-size: 17px;
   font-weight: 800;
   color: var(--ink);
+}
+
+.cast-section .tk-cast-counts b.is-bumped {
+  animation: tap-kit-tk-count-bump 0.24s cubic-bezier(0.2, 0.85, 0.35, 1) both;
+}
+
+@keyframes tap-kit-tk-count-bump {
+  0% { transform: scale(1); }
+  42% { transform: scale(1.32); color: var(--voice, var(--ink)); }
+  100% { transform: scale(1); }
 }
 
 /* Impact FX */
@@ -1518,8 +1608,154 @@ button, input, select, textarea, a, p, span, li, label, code {
   text-shadow: 0 1px 2px rgba(33, 32, 57, 0.55);
 }
 
-.cast-section .tk-cast-portrait[data-phase="dizzy"] .tk-dizzy-stars {
+.cast-section .tk-cast-portrait[data-phase="dizzy"] .tk-dizzy-stars,
+#tk-cast[data-cast-variant="a"] .tk-cast-portrait[data-phase="panic"] .tk-dizzy-stars {
   display: block;
+}
+
+.cast-section .tk-impact-plus {
+  position: absolute;
+  left: 6px;
+  top: -36px;
+  z-index: 4;
+  white-space: nowrap;
+  color: var(--voice, var(--ink));
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: -1.5px -1.5px var(--surface), 1.5px -1.5px var(--surface), -1.5px 1.5px var(--surface), 1.5px 1.5px var(--surface);
+  pointer-events: none;
+  animation: tap-kit-tk-plus-pop 0.64s cubic-bezier(0.18, 0.72, 0.3, 1) both;
+}
+
+.cast-section .tk-impact-left .tk-impact-plus {
+  left: auto;
+  right: 6px;
+}
+
+@keyframes tap-kit-tk-plus-pop {
+  0% { transform: translateY(4px) scale(0.7); opacity: 0; }
+  22% { transform: translateY(-8px) scale(1.16); opacity: 1; }
+  100% { transform: translateY(-30px) scale(0.95); opacity: 0; }
+}
+
+.cast-section .tk-zzz {
+  display: none;
+  position: absolute;
+  right: 12%;
+  top: 8%;
+  z-index: 4;
+  width: 34px;
+  height: 46px;
+  pointer-events: none;
+  color: var(--voice, var(--ink));
+}
+
+.cast-section .tk-cast-portrait[data-idle-mode="doze"] .tk-zzz {
+  display: block;
+}
+
+.cast-section .tk-zzz i {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  font-style: normal;
+  font-family: var(--font-mono);
+  font-weight: 900;
+  line-height: 1;
+  text-shadow: -1px -1px var(--surface), 1px -1px var(--surface), -1px 1px var(--surface), 1px 1px var(--surface);
+  animation: tap-kit-tk-zzz-float 2.7s ease-out infinite;
+}
+
+.cast-section .tk-zzz i:nth-child(1) { font-size: 14px; animation-delay: 0s; }
+.cast-section .tk-zzz i:nth-child(2) { font-size: 16px; right: 12px; animation-delay: 0.9s; }
+.cast-section .tk-zzz i:nth-child(3) { font-size: 19px; right: 0; animation-delay: 1.8s; }
+
+@keyframes tap-kit-tk-zzz-float {
+  0% { transform: translate(0, 4px) scale(0.72) rotate(-8deg); opacity: 0; }
+  18% { opacity: 0.95; }
+  80% { opacity: 0.72; }
+  100% { transform: translate(11px, -34px) scale(1.06) rotate(10deg); opacity: 0; }
+}
+
+.cast-section .tk-sweat-drops {
+  display: none;
+  position: absolute;
+  left: 16%;
+  top: 15%;
+  z-index: 4;
+  width: 36px;
+  height: 40px;
+  pointer-events: none;
+}
+
+.cast-section .tk-cast-portrait[data-hurt="2"] .tk-sweat-drops,
+.cast-section .tk-cast-portrait[data-hurt="3"] .tk-sweat-drops {
+  display: block;
+}
+
+.cast-section .tk-sweat-drops i {
+  position: absolute;
+  left: 4px;
+  top: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 0 50% 50% 50%;
+  background: #4EA8DE;
+  border: 1.5px solid #1E5F8A;
+  transform: rotate(45deg);
+  animation: tap-kit-tk-sweat-drop 0.92s ease-in infinite;
+}
+
+[data-theme="dark"] .cast-section .tk-sweat-drops i {
+  background: #7CC6FE;
+  border-color: #203D5B;
+}
+
+.cast-section .tk-sweat-drops i:nth-child(2) {
+  left: 20px;
+  top: 6px;
+  width: 8px;
+  height: 8px;
+  animation-delay: 0.44s;
+}
+
+@keyframes tap-kit-tk-sweat-drop {
+  0% { transform: translateY(-2px) rotate(45deg) scale(0.75); opacity: 0; }
+  20% { opacity: 0.95; }
+  100% { transform: translateY(20px) rotate(45deg) scale(0.95); opacity: 0; }
+}
+
+.cast-section .tk-emote-chip {
+  position: absolute;
+  right: 14%;
+  top: 10%;
+  z-index: 4;
+  padding: 2px 8px;
+  border: 2px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--voice, var(--ink));
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.15;
+  box-shadow: 2px 2px 0 var(--border);
+  pointer-events: none;
+  animation: tap-kit-tk-emote-pop 0.78s cubic-bezier(0.2, 0.8, 0.32, 1) both;
+}
+
+@keyframes tap-kit-tk-emote-pop {
+  0% { transform: translateY(6px) scale(0.6); opacity: 0; }
+  24% { transform: translateY(-4px) scale(1.08); opacity: 1; }
+  75% { transform: translateY(-8px) scale(1); opacity: 1; }
+  100% { transform: translateY(-14px) scale(0.92); opacity: 0; }
+}
+
+.cast-section .tk-counter-overdrive .tk-counter-ping-2 {
+  animation-delay: 0.16s;
+  border-width: 2px;
 }
 
 .cast-section .tk-dizzy-stars i {
@@ -1686,12 +1922,21 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 @media (prefers-reduced-motion: reduce) {
   .cast-section .tk-cast-frames:not([data-active]),
+  .cast-section .tk-character-chatgpt .tk-cast-frames:not([data-active]),
+  .cast-section .tk-character-gemini .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-idle-mode="doze"] .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-hurt="2"] .tk-cast-frames:not([data-active]),
+  .cast-section .tk-cast-portrait[data-hurt="3"] .tk-cast-frames:not([data-active]),
   .cast-section .tk-cast-portrait[data-phase="counter"] .tk-cast-frames,
-  .cast-section .tk-counter-fx:not(.tk-counter-still) .tk-counter-badge {
+  .cast-section .tk-counter-fx:not(.tk-counter-still) .tk-counter-badge,
+  .cast-section .tk-cast-counts b.is-bumped {
     animation: none;
   }
   .cast-section .tk-impact-fx,
   .cast-section .tk-dizzy-stars,
+  .cast-section .tk-zzz,
+  .cast-section .tk-sweat-drops,
+  .cast-section .tk-emote-chip,
   .cast-section .tk-counter-glyph,
   .cast-section .tk-counter-ping {
     display: none !important;

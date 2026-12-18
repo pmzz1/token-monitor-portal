@@ -20,7 +20,7 @@ const { SnapshotEngine } = require('./snapshotEngine');
 const { HubGateway, sendJson, timingSafeEqualText, readBoundedBody } = require('./gateway');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
-const CAST_ASSET_RE = /^\/cast-assets\/((?:claude|chatgpt|gemini)-(?:idle|watch|hit-left|hit-right|dizzy|counter)\.webp|hammer-cursor\.svg)$/;
+const CAST_ASSET_RE = /^\/cast-assets\/((?:claude|chatgpt|gemini)-(?:idle|watch|hit-left|hit-right|dizzy|counter|doze|panic)\.webp|hammer-cursor(?:-down)?\.svg)$/;
 
 const CSP_HEADER = [
   "default-src 'self'",

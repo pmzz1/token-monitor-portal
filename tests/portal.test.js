@@ -1331,10 +1331,18 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.8'), true, 'CSS cache-buster v2.8 present');
-  assert.equal(html.includes('/app.js?v=2.8'), true, 'JS cache-buster v2.8 present');
-  assert.equal(html.includes('/cast.js?v=2.8'), true, 'cast.js cache-buster v2.8 present');
-  assert.equal(html.includes('/hits.js?v=2.8'), true, 'hits.js cache-buster v2.8 present');
+  assert.equal(html.includes('/style.css?v=2.9'), true, 'CSS cache-buster v2.9 present');
+  assert.equal(html.includes('/app.js?v=2.9'), true, 'JS cache-buster v2.9 present');
+  assert.equal(html.includes('/cast.js?v=2.9'), true, 'cast.js cache-buster v2.9 present');
+  assert.equal(html.includes('/hits.js?v=2.9'), true, 'hits.js cache-buster v2.9 present');
+  assert.equal(html.includes('data-cast-variant="b"'), true, 'Cast defaults to Variant B');
+  assert.equal(html.includes('claude-doze.webp'), true, 'Static HTML includes Variant B doze sprites');
+  assert.equal(html.includes('claude-panic.webp'), true, 'Static HTML includes Variant B panic sprites');
+  assert.equal(html.includes('tk-hit-marks'), false, 'Band-aid marks container removed');
+  assert.equal(css.includes('tk-bandaid'), false, 'Band-aid styles removed');
+  assert.equal(css.includes('tk-preview-bar'), false, 'Preview toolbar styles removed');
+  assert.equal(castJs.includes('tk-bandaid'), false, 'Band-aid JS removed');
+  assert.equal(castJs.includes('tk-preview-bar'), false, 'Preview toolbar JS removed');
   assert.equal(html.includes('href="https://dot.nosleeplu.com/tokens/"'), true, 'Quota reference link present');
   assert.equal(html.includes('额度参考 ↗'), true, 'Quota reference button label present');
   assert.equal(html.includes('我的次数只存本机'), false, 'Privacy footer line removed');
@@ -1379,6 +1387,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     const hitsJsRes = await httpReq({ port: h.port, path: '/hits.js' });
     const castWebpRes = await httpReq({ port: h.port, path: '/cast-assets/gemini-idle.webp' });
     const hammerRes = await httpReq({ port: h.port, path: '/cast-assets/hammer-cursor.svg' });
+    const hammerDownRes = await httpReq({ port: h.port, path: '/cast-assets/hammer-cursor-down.svg' });
+    const geminiDozeRes = await httpReq({ port: h.port, path: '/cast-assets/gemini-doze.webp' });
+    const geminiPanicRes = await httpReq({ port: h.port, path: '/cast-assets/gemini-panic.webp' });
     assert.equal(castJsRes.status, 200);
     assert.ok(castJsRes.headers['content-type'].includes('application/javascript'));
     assert.equal(hitsJsRes.status, 200);
@@ -1387,6 +1398,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
     assert.equal(castWebpRes.headers['content-type'], 'image/webp');
     assert.equal(hammerRes.status, 200);
     assert.ok(hammerRes.headers['content-type'].includes('image/svg+xml'));
+    assert.equal(hammerDownRes.status, 200);
+    assert.ok(hammerDownRes.headers['content-type'].includes('image/svg+xml'));
+    assert.equal(geminiDozeRes.status, 200);
+    assert.equal(geminiDozeRes.headers['content-type'], 'image/webp');
+    assert.equal(geminiPanicRes.status, 200);
+    assert.equal(geminiPanicRes.headers['content-type'], 'image/webp');
     assert.equal((await httpReq({ port: h.port, path: '/cast-assets/../server.js' })).status, 404);
     assert.equal((await httpReq({ port: h.port, path: '/cast-assets/unknown.webp' })).status, 404);
 
@@ -1564,4 +1581,93 @@ test('Suite 10: Global character tap counter GET/POST, idempotency, conflict, va
   } finally {
     await h.teardown();
   }
+});
+
+// =========================================================================
+// SUITE 11: Sprite driver Variant A fallback vs Variant B extended poses
+// =========================================================================
+test('Suite 11: makeSpriteDriver Variant A fallback vs Variant B extended poses & tier-3 timing', () => {
+  const { makeSpriteDriver, FRAME_TIME } = require('../public/cast.js');
+
+  function makeFakeImg(state) {
+    return {
+      dataset: { castFrame: state },
+      complete: true,
+      naturalWidth: 512,
+      addEventListener() {}
+    };
+  }
+
+  function makeFakeStage(framesList) {
+    const imgs = framesList.map(makeFakeImg);
+    return {
+      dataset: {},
+      querySelectorAll() { return imgs; }
+    };
+  }
+
+  function makeFakeTimers() {
+    let nextId = 1;
+    const queue = new Map();
+    return {
+      timers: {
+        set(fn, ms) {
+          const id = nextId++;
+          queue.set(id, { fn, ms });
+          return id;
+        },
+        clear(id) { queue.delete(id); }
+      },
+      flushByDelay(ms) {
+        const hits = [];
+        for (const [id, job] of queue.entries()) {
+          if (job.ms === ms) {
+            queue.delete(id);
+            hits.push(job.fn);
+          }
+        }
+        for (const fn of hits) fn();
+      }
+    };
+  }
+
+  // Variant A: explicit initialVariant 'a' falls back cleanly to idle/dizzy even if frames exist
+  const basePoses = ['idle', 'watch', 'hit-left', 'hit-right', 'dizzy', 'counter'];
+  const stageA = makeFakeStage(basePoses);
+  const clkA = makeFakeTimers();
+  const phasesA = [];
+  const drvA = makeSpriteDriver(stageA, clkA.timers, { initialVariant: 'a', phase: (p) => phasesA.push(p) });
+
+  assert.equal(stageA.dataset.frame, 'idle');
+  drvA.doze(true);
+  assert.equal(stageA.dataset.frame, 'idle', 'Variant A keeps idle frame during doze');
+
+  drvA.play(false, 'left', 3);
+  assert.equal(stageA.dataset.frame, 'hit-left');
+  clkA.flushByDelay(FRAME_TIME.panicDizzyAt);
+  assert.equal(stageA.dataset.frame, 'dizzy', 'Variant A falls back panic -> dizzy');
+  clkA.flushByDelay(FRAME_TIME.panicCounterAt);
+  assert.equal(stageA.dataset.frame, 'counter');
+  clkA.flushByDelay(FRAME_TIME.panicIdleAt);
+  assert.equal(stageA.dataset.frame, 'idle');
+  assert.deepEqual(phasesA, ['hit', 'panic', 'counter', 'idle']);
+
+  // Variant B (default): renders native doze and panic poses
+  const stageB = makeFakeStage([...basePoses, 'doze', 'panic']);
+  const clkB = makeFakeTimers();
+  const phasesB = [];
+  const drvB = makeSpriteDriver(stageB, clkB.timers, { phase: (p) => phasesB.push(p) });
+
+  drvB.doze(true);
+  assert.equal(stageB.dataset.frame, 'doze', 'Variant B renders native doze frame by default');
+
+  drvB.play(false, 'right', 3);
+  assert.equal(stageB.dataset.frame, 'hit-right');
+  clkB.flushByDelay(FRAME_TIME.panicDizzyAt);
+  assert.equal(stageB.dataset.frame, 'panic', 'Variant B renders native panic frame on tier 3');
+  clkB.flushByDelay(FRAME_TIME.panicCounterAt);
+  assert.equal(stageB.dataset.frame, 'counter');
+  clkB.flushByDelay(FRAME_TIME.panicIdleAt);
+  assert.equal(stageB.dataset.frame, 'idle');
+  assert.deepEqual(phasesB, ['hit', 'panic', 'counter', 'idle']);
 });
