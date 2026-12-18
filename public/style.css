@@ -1296,10 +1296,6 @@ button, input, select, textarea, a, p, span, li, label, code {
   .cast-section .tk-character:active {
     cursor: url("/cast-assets/hammer-cursor-down.svg") 4 22, pointer;
   }
-  .cast-section .tk-character:hover .tk-cast-portrait {
-    --hover-y: -4px;
-    --hover-scale: 1.022;
-  }
 }
 
 .cast-section .tk-character:focus-visible {
@@ -1337,14 +1333,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   height: clamp(185px, 17vw, 228px);
   margin: 0 auto;
   isolation: isolate;
-  --tilt-x: 0px;
-  --tilt-y: 0px;
-  --tilt-rot: 0deg;
   --bystander-x: 0px;
   --bystander-rot: 0deg;
-  --hover-y: 0px;
-  --hover-scale: 1;
-  transform: translate3d(calc(var(--tilt-x) + var(--bystander-x)), calc(var(--tilt-y) + var(--hover-y)), 0) rotate(calc(var(--tilt-rot) + var(--bystander-rot))) scale(var(--hover-scale));
+  transform: translate3d(var(--bystander-x), 0, 0) rotate(var(--bystander-rot));
   transition: transform 0.24s cubic-bezier(0.22, 0.8, 0.32, 1);
 }
 
@@ -1483,7 +1474,7 @@ button, input, select, textarea, a, p, span, li, label, code {
   text-underline-offset: 4px;
 }
 
-.cast-section .tk-character:is(:focus-visible, :hover) .tk-character-name {
+.cast-section .tk-character:focus-visible .tk-character-name {
   text-decoration: underline;
 }
 

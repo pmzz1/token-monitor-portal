@@ -1331,11 +1331,13 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.11'), true, 'CSS cache-buster v2.11 present');
-  assert.equal(html.includes('/app.js?v=2.11'), true, 'JS cache-buster v2.11 present');
-  assert.equal(html.includes('/cast.js?v=2.11'), true, 'cast.js cache-buster v2.11 present');
-  assert.equal(html.includes('/hits.js?v=2.11'), true, 'hits.js cache-buster v2.11 present');
+  assert.equal(html.includes('/style.css?v=2.12'), true, 'CSS cache-buster v2.12 present');
+  assert.equal(html.includes('/app.js?v=2.12'), true, 'JS cache-buster v2.12 present');
+  assert.equal(html.includes('/cast.js?v=2.12'), true, 'cast.js cache-buster v2.12 present');
+  assert.equal(html.includes('/hits.js?v=2.12'), true, 'hits.js cache-buster v2.12 present');
   assert.equal(html.includes('把鼠标移过去'), false, 'Initial tutorial quote removed');
+  assert.equal(castJs.includes('pointerenter'), false, 'Hover must not alter character state before click');
+  assert.equal(castJs.includes('pointermove'), false, 'Mouse move must not alter character state before click');
   assert.equal(html.includes('data-cast-variant="b"'), true, 'Cast defaults to Variant B');
   assert.equal(html.includes('claude-doze.webp'), true, 'Static HTML includes Variant B doze sprites');
   assert.equal(html.includes('claude-panic.webp'), true, 'Static HTML includes Variant B panic sprites');
@@ -1587,8 +1589,17 @@ test('Suite 10: Global character tap counter GET/POST, idempotency, conflict, va
 // =========================================================================
 // SUITE 11: Sprite driver Variant A fallback vs Variant B extended poses
 // =========================================================================
-test('Suite 11: makeSpriteDriver progressive stun-to-counter delay with hard cap & Variant A/B fallback', () => {
-  const { makeSpriteDriver, computeReactionTiming } = require('../public/cast.js');
+test('Suite 11: makeSpriteDriver 1h sleep/awake rotation, distinct initial states & progressive stun delay', () => {
+  const { makeSpriteDriver, computeReactionTiming, pickInitialStates, nextHourlyState, HOUR_MS, REST_STATES } = require('../public/cast.js');
+
+  assert.equal(HOUR_MS, 3_600_000, 'Hourly rotation is 1 hour (3,600,000 ms)');
+  const init = pickInitialStates(() => 0.37);
+  assert.equal(init.length, 3);
+  assert.deepEqual([...init].sort(), [...REST_STATES].sort(), 'All 3 characters receive distinct initial states');
+  assert.equal(nextHourlyState('idle'), 'doze', 'Awake state alternates to doze after 1 hour');
+  assert.equal(nextHourlyState('watch'), 'doze', 'Watch state alternates to doze after 1 hour');
+  assert.ok(['idle', 'watch'].includes(nextHourlyState('doze', () => 0.1)));
+  assert.ok(['idle', 'watch'].includes(nextHourlyState('doze', () => 0.9)));
 
   assert.equal(computeReactionTiming(1, 1, false).counterAt, 1150, 'Hit 1 counterAt starts at 1150ms');
   assert.equal(computeReactionTiming(5, 2, false).counterAt, 2110, 'Hit 5 counterAt scales by +240ms/hit');
@@ -1679,4 +1690,13 @@ test('Suite 11: makeSpriteDriver progressive stun-to-counter delay with hard cap
   clkB.flushByDelay(tB.idleAt);
   assert.equal(stageB.dataset.frame, 'idle');
   assert.deepEqual(phasesB, ['hit', 'panic', 'counter', 'idle']);
+
+  // Resting pose preservation: watch character returns to watch after reaction
+  drvB.setRestPose('watch');
+  assert.equal(stageB.dataset.frame, 'watch');
+  const tW = drvB.play(false, 'left', 1, 1);
+  clkB.flushByDelay(tW.dizzyAt);
+  clkB.flushByDelay(tW.counterAt);
+  clkB.flushByDelay(tW.idleAt);
+  assert.equal(stageB.dataset.frame, 'watch', 'Returns to hourly watch rest state after reaction');
 });
