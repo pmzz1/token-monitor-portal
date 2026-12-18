@@ -1333,10 +1333,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.17'), true, 'CSS cache-buster v2.17 present');
-  assert.equal(html.includes('/app.js?v=2.17'), true, 'JS cache-buster v2.17 present');
-  assert.equal(html.includes('/cast.js?v=2.17'), true, 'cast.js cache-buster v2.17 present');
-  assert.equal(html.includes('/hits.js?v=2.17'), true, 'hits.js cache-buster v2.17 present');
+  assert.equal(html.includes('/style.css?v=2.18'), true, 'CSS cache-buster v2.18 present');
+  assert.equal(html.includes('/app.js?v=2.18'), true, 'JS cache-buster v2.18 present');
+  assert.equal(html.includes('/cast.js?v=2.18'), true, 'cast.js cache-buster v2.18 present');
+  assert.equal(html.includes('/hits.js?v=2.18'), true, 'hits.js cache-buster v2.18 present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(js.includes('fetchQuotaIntel'), true, 'Quota intel loader present in app.js');
@@ -1599,11 +1599,17 @@ test('Suite 10: Global character tap counter GET/POST, idempotency, conflict, va
 // SUITE 11: Sprite driver Variant A fallback vs Variant B extended poses
 // =========================================================================
 test('Suite 11: makeSpriteDriver random distinct states, non-repeating line deck & progressive stun delay', () => {
-  const { makeSpriteDriver, computeReactionTiming, pickInitialStates, makeLineDeck, REST_STATES } = require('../public/cast.js');
+  const { makeSpriteDriver, computeReactionTiming, pickInitialStates, pickNextRestState, makeLineDeck, REST_STATES } = require('../public/cast.js');
 
   const init = pickInitialStates(() => 0.37);
   assert.equal(init.length, 3);
   assert.deepEqual([...init].sort(), [...REST_STATES].sort(), 'All 3 characters receive distinct initial states');
+  assert.notEqual(pickNextRestState('doze', () => 0.1, true), 'doze', 'avoidSame transitions away from previous rest state');
+  assert.deepEqual(
+    [0.05, 0.5, 0.95].map((r) => pickNextRestState('doze', () => r, false)).sort(),
+    [...REST_STATES].sort(),
+    'Subsequent rest transitions sample across all 3 REST_STATES'
+  );
 
   // Verify makeLineDeck covers all entries per round and never repeats immediately across reshuffle boundary
   const src = ['L1', 'L2', 'L3', 'L4'];
@@ -1704,7 +1710,7 @@ test('Suite 11: makeSpriteDriver random distinct states, non-repeating line deck
   assert.equal(stageB.dataset.frame, 'idle');
   assert.deepEqual(phasesB, ['hit', 'panic', 'counter', 'idle']);
 
-  // Resting pose preservation: watch character returns to watch after reaction
+  // Resting pose preservation & post-counterattack afterCounter transition (including doze in Variant B)
   drvB.setRestPose('watch');
   assert.equal(stageB.dataset.frame, 'watch');
   const tW = drvB.play(false, 'left', 1, 1);
@@ -1712,6 +1718,21 @@ test('Suite 11: makeSpriteDriver random distinct states, non-repeating line deck
   clkB.flushByDelay(tW.counterAt);
   clkB.flushByDelay(tW.idleAt);
   assert.equal(stageB.dataset.frame, 'watch', 'Returns to hourly watch rest state after reaction');
+
+  const stageShift = makeFakeStage([...basePoses, 'doze', 'panic']);
+  const clkShift = makeFakeTimers();
+  let drvShift;
+  drvShift = makeSpriteDriver(stageShift, clkShift.timers, {
+    afterCounter() {
+      drvShift.setRestPose('doze');
+    }
+  });
+  drvShift.setRestPose('idle');
+  const tShift = drvShift.play(false, 'left', 1, 1);
+  clkShift.flushByDelay(tShift.dizzyAt);
+  clkShift.flushByDelay(tShift.counterAt);
+  clkShift.flushByDelay(tShift.idleAt);
+  assert.equal(stageShift.dataset.frame, 'doze', 'afterCounter shifts directly to randomized doze rest pose');
 });
 
 test('Suite 12: QuotaIntelService polls gzipped JSON, honors 304 ETag, and falls back to disk cache on upstream failure', async () => {

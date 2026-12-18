@@ -1502,7 +1502,7 @@ button, input, select, textarea, a, p, span, li, label, code {
   --cast-blue: #3B55AD;
   --cast-bubble-border: #DEDAD0;
   --cast-bubble-bg: var(--surface);
-  margin: -24px 0 -4px;
+  margin: -3px 0 -4px;
 }
 
 [data-theme="dark"] .cast-section {
@@ -1530,7 +1530,14 @@ button, input, select, textarea, a, p, span, li, label, code {
   display: flex;
   align-items: flex-end;
   width: 100%;
-  margin: 0 0 12px;
+  margin: -14px 0 10px;
+}
+
+.cast-section .tk-cast-quote-slot:has(.tk-cast-quote[data-speaker=""]) {
+  min-height: 0;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
 }
 
 .cast-section .tk-cast-quote {
@@ -2250,11 +2257,11 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 @media (max-width: 600px) {
   .cast-section {
-    margin: -22px 0 -8px;
+    margin: -7px 0 -8px;
   }
   .cast-section .tk-cast-quote-slot {
     min-height: 62px;
-    margin-bottom: 10px;
+    margin: -12px 0 8px;
   }
   .cast-section .tk-cast-quote {
     font-size: 15px;

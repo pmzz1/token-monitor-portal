@@ -24,6 +24,12 @@
     return arr;
   }
 
+  function pickNextRestState(prevState,rand=randomFloat,avoidSame=false){
+    const pool=avoidSame&&prevState?REST_STATES.filter(s=>s!==prevState):REST_STATES;
+    const src=pool.length?pool:REST_STATES;
+    return src[Math.floor(rand()*src.length)]||"idle";
+  }
+
   function makeLineDeck(list,rand=randomFloat){
     const source=Array.isArray(list)?list.slice():[];
     if(!source.length)return ()=>"";
@@ -141,14 +147,15 @@
         later(()=>{show("counter");hooks.phase?.("counter");cleanCounter=hooks.counter?.(reduced,tier);},t.counterAt);
         later(()=>{
           stopCounter();active=false;delete stage.dataset.active;
-          show(restPose==="watch"?"watch":"idle");
+          hooks.afterCounter?.();
+          show(restPose);
           hooks.phase?.("idle");
         },t.idleAt);
         return t;
       }
     };
   }
-  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS,REST_STATES,computeReactionTiming,pickInitialStates,makeLineDeck};
+  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS,REST_STATES,computeReactionTiming,pickInitialStates,pickNextRestState,makeLineDeck};
   if(typeof document==="undefined")return;
   const cast=document.getElementById("tk-cast");
   if(!cast)return;
@@ -341,26 +348,35 @@
     const floor=btn.querySelector(".tk-cast-floor");
     const portrait=btn.querySelector(".tk-cast-frames");
     const index=ORDER.indexOf(key);
-    const sprite=makeSpriteDriver(portrait,undefined,{
-      initialVariant:"b",
-      phase(p){if(art)art.dataset.phase=p;},
-      counter(reduced,tier){return addCounterEffect(art,key,reduced,tier);}
-    });
-
     const st={
-      key,index,btn,art,floor,portrait,sprite,
+      key,index,btn,art,floor,portrait,sprite:null,
       restState:initialStates[index]||"idle",
+      hasShiftedRest:false,
       recoverTimer:0,bystanderTimer:0,
       combo:0,lastHitAt:0
     };
+    const sprite=makeSpriteDriver(portrait,undefined,{
+      initialVariant:"b",
+      phase(p){if(art)art.dataset.phase=p;},
+      counter(reduced,tier){return addCounterEffect(art,key,reduced,tier);},
+      afterCounter(){
+        st.restState=pickNextRestState(st.restState,randomFloat,!st.hasShiftedRest);
+        st.hasShiftedRest=true;
+        if(art)delete art.dataset.hurt;
+        applyRestState(st);
+      }
+    });
+    st.sprite=sprite;
     charStates.push(st);
     applyRestState(st);
 
     function resetCombo(){
       clearTimeout(st.recoverTimer);
       st.combo=0;
-      if(art)delete art.dataset.hurt;
-      applyRestState(st);
+      if(!portrait?.dataset.active){
+        if(art)delete art.dataset.hurt;
+        applyRestState(st);
+      }
     }
 
     function idleBeat(){
