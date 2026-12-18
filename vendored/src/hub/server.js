@@ -135,17 +135,64 @@ function createHub({
   let mutationGen = 0;
   let flushedGen = 0;
 
+  const entryJsonBytesCache = new WeakMap();
+  const stringJsonBytesCache = new Map();
+  const MAP_CONTAINER_KEYS = new Set(['devices', 'syncTitlePolicies', 'syncSettings', 'fixedRanges', 'projectPages']);
+
+  function jsonStringBytes(str) {
+    let cached = stringJsonBytesCache.get(str);
+    if (cached !== undefined) return cached;
+    cached = Buffer.byteLength(JSON.stringify(str), 'utf8');
+    if (stringJsonBytesCache.size > 4096) stringJsonBytesCache.clear();
+    stringJsonBytesCache.set(str, cached);
+    return cached;
+  }
+
+  function jsonValueBytes(val) {
+    if (val !== null && typeof val === 'object') {
+      let cached = entryJsonBytesCache.get(val);
+      if (cached !== undefined) return cached;
+      cached = Buffer.byteLength(JSON.stringify(val), 'utf8');
+      entryJsonBytesCache.set(val, cached);
+      return cached;
+    }
+    return Buffer.byteLength(JSON.stringify(val), 'utf8');
+  }
+
+  function mapContainerBytes(mapObj) {
+    let total = 2; // {}
+    let count = 0;
+    for (const [k, v] of Object.entries(mapObj)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      total += jsonStringBytes(k) + 1 + jsonValueBytes(v);
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    return total;
+  }
+
   function serializedBytesOf(candidateStore) {
     const stamped = {
       ...candidateStore,
       version: 1,
       savedAt: '2099-12-31T23:59:59.999Z'
     };
-    return Buffer.byteLength(`${JSON.stringify(stamped, null, 0)}\n`, 'utf8');
+    let total = 3; // {}\n
+    let count = 0;
+    for (const [k, v] of Object.entries(stamped)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      const valBytes = (MAP_CONTAINER_KEYS.has(k) && v && typeof v === 'object' && !Array.isArray(v))
+        ? mapContainerBytes(v)
+        : jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + valBytes;
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    return total;
   }
 
-  function assertMutationAllowed(candidateStore, { allowShrink = false } = {}) {
-    if (typeof validateCandidate === 'function') {
+  function assertMutationAllowed(candidateStore, { allowShrink = false, devicesChanged = true } = {}) {
+    if (devicesChanged !== false && typeof validateCandidate === 'function') {
       validateCandidate(candidateStore);
     }
     if (maxSerializedBytes > 0) {
@@ -175,7 +222,7 @@ function createHub({
       return { status: 400 };
     }
     const candidateProjectPages = { ...store.projectPages, [id]: result.snapshot };
-    assertMutationAllowed({ ...store, projectPages: candidateProjectPages });
+    assertMutationAllowed({ ...store, projectPages: candidateProjectPages }, { devicesChanged: false });
     const previous = store.projectPages[id];
     store.projectPages[id] = result.snapshot;
     mutationGen += 1;
@@ -236,7 +283,7 @@ function createHub({
 
   function publishFixedRanges(id, snapshot) {
     const candidateFixedRanges = { ...store.fixedRanges, [id]: snapshot };
-    assertMutationAllowed({ ...store, fixedRanges: candidateFixedRanges });
+    assertMutationAllowed({ ...store, fixedRanges: candidateFixedRanges }, { devicesChanged: false });
     const previous = store.fixedRanges[id];
     store.fixedRanges[id] = snapshot;
     mutationGen += 1;
@@ -262,7 +309,7 @@ function createHub({
     try {
       if (sqlite) database.write(store);
       else writeJsonAtomic(dataFile, store, 0);
-      const bytes = Buffer.byteLength(`${JSON.stringify(store, null, 0)}\n`, 'utf8');
+      const bytes = serializedBytesOf(store);
       flushedGen = targetGen;
       clearTimeout(persistTimer);
       persistTimer = null;
@@ -534,7 +581,7 @@ function createHub({
 
   function setSyncSettings(kind, payload) {
     const next = nextSharedSyncDocument(kind, getSyncSettings(kind), payload);
-    assertMutationAllowed({ ...store, syncSettings: { ...store.syncSettings, [kind]: next } });
+    assertMutationAllowed({ ...store, syncSettings: { ...store.syncSettings, [kind]: next } }, { devicesChanged: false });
     const previous = store.syncSettings[kind];
     const previousSavedAt = store.savedAt;
     store.syncSettings[kind] = next;
@@ -632,7 +679,7 @@ function createHub({
     // reverts to the old ones — the worst shape for data that exists nowhere else.
     const previous = store.subscriptions;
     const previousSavedAt = store.savedAt;
-    assertMutationAllowed({ ...store, subscriptions: next }, { allowShrink: true });
+    assertMutationAllowed({ ...store, subscriptions: next }, { allowShrink: true, devicesChanged: false });
     store.subscriptions = next;
     mutationGen += 1;
     try {

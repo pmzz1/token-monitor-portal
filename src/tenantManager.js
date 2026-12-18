@@ -122,16 +122,27 @@ class FullTenantManager {
     t.flushRetryTimer.unref();
   }
 
+  _ensureSanitizedDevices(t) {
+    if (!t || t.state !== 'running' || !t.hub) return null;
+    if (!t.cachedSanitizedDevices) {
+      t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices());
+    }
+    return t.cachedSanitizedDevices;
+  }
+
   _flushTenantPublicCache(t) {
     if (!t) return;
     if (t.cachePersistTimer) {
       clearTimeout(t.cachePersistTimer);
       t.cachePersistTimer = null;
     }
-    if (t.cachePendingPersist && t.cachedSanitizedDevices) {
-      this.db.setTenantPublicCache(t.userId, { devices: t.cachedSanitizedDevices });
-      t.cachePendingPersist = false;
-      t.lastCachePersistAt = Date.now();
+    if (t.cachePendingPersist) {
+      const devices = this._ensureSanitizedDevices(t);
+      if (devices) {
+        this.db.setTenantPublicCache(t.userId, { devices });
+        t.cachePendingPersist = false;
+        t.lastCachePersistAt = Date.now();
+      }
     }
   }
 
@@ -353,8 +364,7 @@ class FullTenantManager {
   updatePublicCacheFromHub(userId, hub) {
     if (!hub) return;
     const t = this._getOrCreateSlot(userId);
-    const devices = extractSanitizedDevicesFromHub(hub.getDevices());
-    t.cachedSanitizedDevices = devices;
+    t.cachedSanitizedDevices = null;
     t.cachePendingPersist = true;
     const minInterval = Math.min(10000, Math.max(0, this.persistIntervalMs));
     const now = Date.now();
@@ -413,11 +423,7 @@ class FullTenantManager {
 
   getRunningSanitizedDevices(userId) {
     const t = this.tenants.get(userId);
-    if (!t || t.state !== 'running' || !t.hub) return null;
-    if (!t.cachedSanitizedDevices) {
-      t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices());
-    }
-    return t.cachedSanitizedDevices;
+    return this._ensureSanitizedDevices(t);
   }
 
   _sweepIdleTenants() {

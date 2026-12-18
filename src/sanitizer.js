@@ -202,6 +202,8 @@ function sanitizeModelName(raw) {
  * Enforces the single-value and 20-digit derived-sum downgrade-feasibility invariant
  * on `full`-mode candidate stores BEFORE committing mutations in `vendored/src/hub/server.js`.
  */
+const VALIDATED_FULL_DEVICE_REFS = new WeakSet();
+
 function validateFullStoreDowngradeInvariants(candidateStore) {
   if (!candidateStore || typeof candidateStore !== 'object') return;
   const devices = candidateStore.devices && typeof candidateStore.devices === 'object'
@@ -210,6 +212,7 @@ function validateFullStoreDowngradeInvariants(candidateStore) {
 
   for (const dev of devices) {
     if (!dev || typeof dev !== 'object') continue;
+    if (VALIDATED_FULL_DEVICE_REFS.has(dev)) continue;
     const periods = dev.periods && typeof dev.periods === 'object' ? dev.periods : {};
     for (const pName of ['today', 'month', 'allTime']) {
       const p = periods[pName];
@@ -249,6 +252,7 @@ function validateFullStoreDowngradeInvariants(candidateStore) {
         assertDerived20Digits(c, 'full_daily_cost');
       }
     }
+    VALIDATED_FULL_DEVICE_REFS.add(dev);
   }
 }
 

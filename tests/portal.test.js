@@ -1341,9 +1341,10 @@ test('Suite 8: Full mode exact 8 MiB quota, absent-ID DELETE zero tombstone, max
 
     // Test exact 8,388,608 B vs 8,388,609 B UTF-8 boundary directly on vendored createHub
     const qDir = makeTempDir('tm-quota-');
+    let qHub = null;
     try {
       const EXACT_LIMIT = 8_388_608;
-      const qHub = createHub({
+      qHub = createHub({
         port: 0, host: '127.0.0.1', secret: 'q', persistIntervalMs: 0,
         dataFile: path.join(qDir, 'devices.json'),
         maxSerializedBytes: EXACT_LIMIT,
@@ -1364,8 +1365,17 @@ test('Suite 8: Full mode exact 8 MiB quota, absent-ID DELETE zero tombstone, max
       );
       assert.equal(qHub.getSerializedBytes(), EXACT_LIMIT, 'State unchanged after +1 byte rejection');
       assert.equal(qHub.getDevices()[0].periods.today.totalTokens, 1);
-      await qHub.stop();
+      // Verify WeakMap byte calculator matches raw JSON.stringify byte-for-byte on subscriptions & multiple devices
+      qHub.ingest({ deviceId: 'pad-dev', hostname: 'h', today: { totalTokens: 10 } });
+      qHub.ingest({ deviceId: 'pad-dev-2', hostname: 'h2', today: { totalTokens: 5 } });
+      qHub.setSubscriptions([
+        { id: 's1', name: 'Claude', billingMode: 'subscription', currency: 'USD', monthlyCost: 20 }
+      ]);
+      const rawDiskForBytes = JSON.parse(fs.readFileSync(path.join(qDir, 'devices.json'), 'utf8'));
+      const exactRawBytes = Buffer.byteLength(`${JSON.stringify({ ...rawDiskForBytes, version: 1, savedAt: '2099-12-31T23:59:59.999Z' })}\n`, 'utf8');
+      assert.equal(qHub.getSerializedBytes(), exactRawBytes, 'WeakMap getSerializedBytes matches JSON.stringify byte-for-byte');
     } finally {
+      if (qHub) await qHub.stop().catch(() => {});
       fs.rmSync(qDir, { recursive: true, force: true });
     }
   } finally {
