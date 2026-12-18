@@ -268,10 +268,27 @@ button, input, select, textarea, a, p, span, li, label, code {
 .section-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 15px;
   margin-bottom: 20px;
+}
+
+.section-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.quota-toggle-btn {
+  padding: 6px 14px;
+  font-size: 16px;
+}
+
+.quota-toggle-btn.is-active {
+  background: var(--ink);
+  color: var(--bg);
 }
 
 .section-title {
@@ -1164,7 +1181,7 @@ button, input, select, textarea, a, p, span, li, label, code {
   --qs-down-fg: #8D2435;
   --qs-up-bg: #DCFCE7;
   --qs-up-fg: #166534;
-  margin-top: -10px;
+  margin: 0 0 22px;
 }
 
 [data-theme="dark"] .quota-intel-section {

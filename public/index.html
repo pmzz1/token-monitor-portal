@@ -7,7 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1.4">
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=1.4">
   <link rel="icon" href="/favicon.ico?v=1.4">
-  <link rel="stylesheet" href="/style.css?v=2.16">
+  <link rel="stylesheet" href="/style.css?v=2.17">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -164,16 +164,17 @@
       </aside>
     </section>
 
-    <!-- Section 1.8: Quota Adjustment & Endurance Comparison -->
-    <section class="quota-intel-section is-hidden" id="quotaIntelSection" aria-label="近期额度调整与同池耐烧对比">
-      <div class="zine-card qs-card" id="quotaIntelCard"></div>
-    </section>
-
     <!-- Section 2: Member Leaderboard -->
     <section class="board-section" aria-label="成员用量排行榜">
       <div class="section-head">
-        <h2 class="section-title">用量排行榜</h2>
+        <div class="section-title-group">
+          <h2 class="section-title">用量排行榜</h2>
+          <button type="button" class="btn btn-ghost btn-compact quota-toggle-btn is-hidden" id="quotaIntelToggleBtn" aria-expanded="false" aria-controls="quotaIntelSection">额度对比 ▾</button>
+        </div>
         <p class="section-meta" id="snapshotMeta">等待数据</p>
+      </div>
+      <div class="quota-intel-section is-hidden" id="quotaIntelSection" aria-label="近期额度调整与同池耐烧对比">
+        <div class="zine-card qs-card" id="quotaIntelCard"></div>
       </div>
       <div class="leaderboard-list" id="leaderboardList">
         <div class="zine-card empty-box">正在加载排行榜数据...</div>
@@ -424,8 +425,8 @@
     </div>
   </div>
 
-  <script src="/cast.js?v=2.16"></script>
-  <script src="/hits.js?v=2.16"></script>
-  <script src="/app.js?v=2.16"></script>
+  <script src="/cast.js?v=2.17"></script>
+  <script src="/hits.js?v=2.17"></script>
+  <script src="/app.js?v=2.17"></script>
 </body>
 </html>

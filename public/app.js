@@ -45,6 +45,8 @@
     trendRangeByMember: new Map(),
     showRangeDetailByMember: new Set(),
     showExactKpiTokens: false,
+    quotaIntel: null,
+    showQuotaIntel: false,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
@@ -1682,6 +1684,23 @@
       homeLinkEl.classList.remove('is-hidden');
     }
   }
+  function syncQuotaIntelVisibility() {
+    const section = document.getElementById('quotaIntelSection');
+    const toggleBtn = document.getElementById('quotaIntelToggleBtn');
+    const hasData = Boolean(state.quotaIntel);
+    const expanded = Boolean(hasData && state.showQuotaIntel);
+
+    if (section) {
+      section.classList.toggle('is-hidden', !expanded);
+    }
+    if (toggleBtn) {
+      toggleBtn.classList.toggle('is-hidden', !hasData);
+      toggleBtn.classList.toggle('is-active', expanded);
+      toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      toggleBtn.textContent = expanded ? '额度对比 ▴' : '额度对比 ▾';
+    }
+  }
+
   function renderQuotaIntel(intel) {
     const section = document.getElementById('quotaIntelSection');
     const cardRoot = document.getElementById('quotaIntelCard');
@@ -1691,7 +1710,8 @@
     const cards = intel && Array.isArray(intel.cards) ? intel.cards : [];
     if (alerts.length === 0 && cards.length === 0) {
       clearChildren(cardRoot);
-      section.classList.add('is-hidden');
+      state.quotaIntel = null;
+      syncQuotaIntelVisibility();
       return;
     }
 
@@ -1789,7 +1809,17 @@
       cardRoot.appendChild(block);
     }
 
-    section.classList.remove('is-hidden');
+    state.quotaIntel = intel;
+    syncQuotaIntelVisibility();
+  }
+
+  const quotaToggleBtn = document.getElementById('quotaIntelToggleBtn');
+  if (quotaToggleBtn) {
+    quotaToggleBtn.addEventListener('click', () => {
+      if (!state.quotaIntel) return;
+      state.showQuotaIntel = !state.showQuotaIntel;
+      syncQuotaIntelVisibility();
+    });
   }
 
   async function fetchQuotaIntel() {
