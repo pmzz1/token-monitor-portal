@@ -521,6 +521,16 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 30px;
 }
 
+.member-drawer-alltime {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.member-drawer .bar-track {
+  background: var(--surface);
+}
+
 .member-drawer > * {
   min-width: 0;
 }
@@ -1124,6 +1134,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   .member-drawer {
     padding: 18px 16px;
     gap: 22px;
+  }
+  .member-drawer-alltime {
+    gap: 14px;
   }
   .drawer-chart-head {
     gap: 8px;

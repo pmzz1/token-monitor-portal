@@ -788,7 +788,7 @@
     if (!snap || !snap.summary) return;
     pruneAvatarBlobCache(snap.members);
 
-    const pKey = ['today', 'week', 'month'].includes(state.period) ? state.period : 'today';
+    const pKey = ['today', 'week', 'month', 'allTime'].includes(state.period) ? state.period : 'today';
     const siteP = snap.summary.periods[pKey];
     const kpiTokEl = document.getElementById('kpiTotalTokens');
     kpiTokEl.textContent = state.showExactKpiTokens
@@ -873,6 +873,9 @@
             for (const k of Array.from(state.trendRangeByMember.keys())) {
               if (k.startsWith(`${m.id}:`)) state.trendRangeByMember.delete(k);
             }
+            for (const k of Array.from(state.expandedMemberModels)) {
+              if (k === m.id || k.startsWith(`${m.id}:`)) state.expandedMemberModels.delete(k);
+            }
           } else {
             state.expandedMemberId = m.id;
           }
@@ -881,89 +884,151 @@
         card.appendChild(btn);
 
         if (state.expandedMemberId === m.id) {
-          const drawer = el('div', 'member-drawer');
+          const expandKey = `${m.id}:${pKey}`;
+          if (pKey === 'allTime') {
+            const drawer = el('div', 'member-drawer member-drawer-alltime');
+            if (!mp.models || mp.models.length === 0) {
+              drawer.appendChild(el('p', 'muted-text', '暂无模型记录'));
+            } else {
+              const memberVendorGroups = aggregateModelsByVendor(mp.models, mp.totalTokens, mp.costMicroUsd);
+              if (memberVendorGroups.length > 0) {
+                const bigTrack = el('div', 'bar-track bar-track-lg');
+                bigTrack.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, 100));
+                drawer.appendChild(bigTrack);
+              }
 
-          const leftCol = el('div');
-          leftCol.appendChild(el('h3', 'drawer-block-title', '主力模型用量分布'));
-          if (!mp.models || mp.models.length === 0) {
-            leftCol.appendChild(el('p', 'muted-text', '本周期暂无模型记录'));
-          } else {
-            const mList = el('div', 'stack-form');
-            const showAllMemberModels = state.expandedMemberModels.has(m.id);
-            const visibleMemberModels = showAllMemberModels
-              ? mp.models
-              : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
-            for (const item of visibleMemberModels) {
-              const vendor = resolveAiVendor(item.name);
-              const row = el('div', 'model-bar-row');
-              row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
+              const showAllMemberModels = state.expandedMemberModels.has(expandKey);
+              const visibleMemberModels = showAllMemberModels
+                ? mp.models
+                : mp.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
+              for (const item of visibleMemberModels) {
+                const vendor = resolveAiVendor(item.name);
+                const row = el('div', 'model-bar-row');
+                row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
 
-              const nameEl = el('span', 'model-bar-name');
-              nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
-              row.appendChild(nameEl);
+                const nameEl = el('span', 'model-bar-name');
+                nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+                row.appendChild(nameEl);
 
-              const mTrack = el('div', 'bar-track');
-              const mFill = el('div', 'bar-fill');
-              mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
-              mFill.style.background = vendor.color;
-              mTrack.appendChild(mFill);
-              row.appendChild(mTrack);
+                const mTrack = el('div', 'bar-track');
+                const mFill = el('div', 'bar-fill');
+                mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
+                mFill.style.background = vendor.color;
+                mTrack.appendChild(mFill);
+                row.appendChild(mTrack);
 
-              row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
-              mList.appendChild(row);
+                row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
+                drawer.appendChild(row);
+              }
+              if (mp.models.length > SITE_MODELS_COLLAPSED_COUNT) {
+                const toggleRow = el('div', 'models-toggle-row');
+                const toggleBtn = el(
+                  'button',
+                  'btn btn-outline btn-compact',
+                  showAllMemberModels
+                    ? `收起（仅看前 ${SITE_MODELS_COLLAPSED_COUNT}）`
+                    : `展开全部（共 ${mp.models.length} 个模型）`
+                );
+                toggleBtn.type = 'button';
+                toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
+                toggleBtn.addEventListener('click', () => {
+                  if (state.expandedMemberModels.has(expandKey)) {
+                    state.expandedMemberModels.delete(expandKey);
+                  } else {
+                    state.expandedMemberModels.add(expandKey);
+                  }
+                  renderLeaderboard();
+                });
+                toggleRow.appendChild(toggleBtn);
+                drawer.appendChild(toggleRow);
+              }
             }
-            leftCol.appendChild(mList);
-            if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
-              const toggleRow = el('div', 'models-toggle-row');
-              const toggleBtn = el(
-                'button',
-                'btn btn-outline btn-compact',
-                showAllMemberModels ? '收起' : `展开全部（共 ${mp.models.length} 个）`
-              );
-              toggleBtn.type = 'button';
-              toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
-              toggleBtn.addEventListener('click', () => {
-                if (state.expandedMemberModels.has(m.id)) {
-                  state.expandedMemberModels.delete(m.id);
-                } else {
-                  state.expandedMemberModels.add(m.id);
+            card.appendChild(drawer);
+          } else {
+            const drawer = el('div', 'member-drawer');
+
+            const leftCol = el('div');
+            leftCol.appendChild(el('h3', 'drawer-block-title', '主力模型用量分布'));
+            if (!mp.models || mp.models.length === 0) {
+              leftCol.appendChild(el('p', 'muted-text', '本周期暂无模型记录'));
+            } else {
+              const mList = el('div', 'stack-form');
+              const showAllMemberModels = state.expandedMemberModels.has(expandKey);
+              const visibleMemberModels = showAllMemberModels
+                ? mp.models
+                : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
+              for (const item of visibleMemberModels) {
+                const vendor = resolveAiVendor(item.name);
+                const row = el('div', 'model-bar-row');
+                row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
+
+                const nameEl = el('span', 'model-bar-name');
+                nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+                row.appendChild(nameEl);
+
+                const mTrack = el('div', 'bar-track');
+                const mFill = el('div', 'bar-fill');
+                mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
+                mFill.style.background = vendor.color;
+                mTrack.appendChild(mFill);
+                row.appendChild(mTrack);
+
+                row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
+                mList.appendChild(row);
+              }
+              leftCol.appendChild(mList);
+              if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
+                const toggleRow = el('div', 'models-toggle-row');
+                const toggleBtn = el(
+                  'button',
+                  'btn btn-outline btn-compact',
+                  showAllMemberModels ? '收起' : `展开全部（共 ${mp.models.length} 个）`
+                );
+                toggleBtn.type = 'button';
+                toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
+                toggleBtn.addEventListener('click', () => {
+                  if (state.expandedMemberModels.has(expandKey)) {
+                    state.expandedMemberModels.delete(expandKey);
+                  } else {
+                    state.expandedMemberModels.add(expandKey);
+                  }
+                  renderLeaderboard();
+                });
+                toggleRow.appendChild(toggleBtn);
+                leftCol.appendChild(toggleRow);
+              }
+            }
+
+            const rightCol = el('div');
+            const trendSpec = getTrendChartSpec(m, pKey, snap);
+            const chartHead = el('div', 'drawer-chart-head');
+            chartHead.appendChild(el('h3', 'drawer-block-title', trendSpec.title));
+            const rangeTabs = el('div', 'trend-range-tabs');
+            rangeTabs.setAttribute('role', 'group');
+            rangeTabs.setAttribute('aria-label', '趋势时间范围');
+            for (const opt of getTrendRangeOptions(pKey)) {
+              const isActiveRange = opt.id === trendSpec.rangeId;
+              const rBtn = el('button', isActiveRange ? 'trend-range-btn is-active' : 'trend-range-btn', opt.label);
+              rBtn.type = 'button';
+              rBtn.setAttribute('data-range', opt.id);
+              rBtn.setAttribute('aria-pressed', isActiveRange ? 'true' : 'false');
+              rBtn.addEventListener('click', () => {
+                const rangeKey = `${m.id}:${pKey}`;
+                state.trendRangeByMember.set(rangeKey, opt.id);
+                for (const k of Array.from(state.selectedChartDayByMember.keys())) {
+                  if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
                 }
                 renderLeaderboard();
               });
-              toggleRow.appendChild(toggleBtn);
-              leftCol.appendChild(toggleRow);
+              rangeTabs.appendChild(rBtn);
             }
-          }
+            chartHead.appendChild(rangeTabs);
+            rightCol.appendChild(chartHead);
+            rightCol.appendChild(buildTrendSvgChart(m, pKey, snap));
 
-          const rightCol = el('div');
-          const trendSpec = getTrendChartSpec(m, pKey, snap);
-          const chartHead = el('div', 'drawer-chart-head');
-          chartHead.appendChild(el('h3', 'drawer-block-title', trendSpec.title));
-          const rangeTabs = el('div', 'trend-range-tabs');
-          rangeTabs.setAttribute('role', 'group');
-          rangeTabs.setAttribute('aria-label', '趋势时间范围');
-          for (const opt of getTrendRangeOptions(pKey)) {
-            const isActiveRange = opt.id === trendSpec.rangeId;
-            const rBtn = el('button', isActiveRange ? 'trend-range-btn is-active' : 'trend-range-btn', opt.label);
-            rBtn.type = 'button';
-            rBtn.setAttribute('data-range', opt.id);
-            rBtn.setAttribute('aria-pressed', isActiveRange ? 'true' : 'false');
-            rBtn.addEventListener('click', () => {
-              const rangeKey = `${m.id}:${pKey}`;
-              state.trendRangeByMember.set(rangeKey, opt.id);
-              for (const k of Array.from(state.selectedChartDayByMember.keys())) {
-                if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
-              }
-              renderLeaderboard();
-            });
-            rangeTabs.appendChild(rBtn);
+            drawer.append(leftCol, rightCol);
+            card.appendChild(drawer);
           }
-          chartHead.appendChild(rangeTabs);
-          rightCol.appendChild(chartHead);
-          rightCol.appendChild(buildTrendSvgChart(m, pKey, snap));
-
-          drawer.append(leftCol, rightCol);
-          card.appendChild(drawer);
         }
 
         listEl.appendChild(card);

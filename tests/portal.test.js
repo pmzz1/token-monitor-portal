@@ -1402,7 +1402,8 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('data-period="today"') && html.includes('>日榜<'), true, 'Daily leaderboard tab present');
   assert.equal(html.includes('data-period="week"') && html.includes('>周榜<'), true, 'Weekly leaderboard tab present');
   assert.equal(html.includes('data-period="month"') && html.includes('>月榜<'), true, 'Monthly leaderboard tab present');
-  assert.equal(html.includes('data-period="allTime"'), false, 'allTime leaderboard tab removed from UI');
+  assert.equal(html.includes('data-period="allTime"') && html.includes('>总榜<'), true, 'All-time leaderboard tab present');
+  assert.ok(html.indexOf('data-period="allTime"') > html.indexOf('data-period="month"'), '总榜 tab sits immediately to the right of 月榜');
   assert.equal(html.includes('例如：'), false, 'No example placeholder clutter');
   assert.equal(html.includes('输入管理员'), false, 'No admin prompt placeholder clutter');
   assert.equal(js.includes('innerHTML'), false, 'Zero innerHTML in app.js');
@@ -1417,10 +1418,12 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.26'), true, 'CSS cache-buster v2.26 present');
-  assert.equal(html.includes('/app.js?v=2.26'), true, 'JS cache-buster v2.26 present');
-  assert.equal(html.includes('/cast.js?v=2.26'), true, 'cast.js cache-buster v2.26 present');
-  assert.equal(html.includes('/hits.js?v=2.26'), true, 'hits.js cache-buster v2.26 present');
+  assert.equal(html.includes('/style.css?v=2.28'), true, 'CSS cache-buster v2.28 present');
+  assert.equal(html.includes('/app.js?v=2.28'), true, 'JS cache-buster v2.28 present');
+  assert.equal(html.includes('/cast.js?v=2.28'), true, 'cast.js cache-buster v2.28 present');
+  assert.equal(html.includes('/hits.js?v=2.28'), true, 'hits.js cache-buster v2.28 present');
+  assert.equal(js.includes('member-drawer-alltime'), true, 'All-time member drawer full-width model layout present in app.js');
+  assert.equal(css.includes('.member-drawer-alltime'), true, 'All-time member drawer layout styles present in style.css');
   assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');
   assert.equal(js.includes("addEventListener('live'"), true, 'Incremental live SSE patch handler present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
