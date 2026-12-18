@@ -4,7 +4,6 @@
   const FRAME_TIME={dizzyAt:210,panicDizzyAt:175,baseCounterAt:1150,stepCounterMs:240,maxCounterAt:3200,counterHoldMs:880,panicCounterHoldMs:960,reducedBaseCounterAt:1150,reducedMaxCounterAt:3200,reducedCounterHoldMs:900};
   const POSES=["idle","watch","doze","hit-left","hit-right","dizzy","panic","counter"];
   const COMBO_TIERS={tier2:4,tier3:8,windowMs:2400,recoverMs:2600};
-  const HOUR_MS=60*60*1000;
   const REST_STATES=["doze","idle","watch"];
 
   function randomFloat(){
@@ -25,8 +24,27 @@
     return arr;
   }
 
-  function nextHourlyState(current,rand=randomFloat){
-    return current==="doze"?(rand()<0.5?"idle":"watch"):"doze";
+  function makeLineDeck(list,rand=randomFloat){
+    const source=Array.isArray(list)?list.slice():[];
+    if(!source.length)return ()=>"";
+    let pool=[],lastPicked=null;
+    const refill=()=>{
+      pool=source.slice();
+      for(let i=pool.length-1;i>0;i--){
+        const j=Math.floor(rand()*(i+1));
+        const tmp=pool[i];pool[i]=pool[j];pool[j]=tmp;
+      }
+      if(pool.length>1&&pool[0]===lastPicked){
+        const swapIdx=1+Math.floor(rand()*(pool.length-1));
+        const tmp=pool[0];pool[0]=pool[swapIdx];pool[swapIdx]=tmp;
+      }
+    };
+    return ()=>{
+      if(!pool.length)refill();
+      const next=pool.shift();
+      lastPicked=next;
+      return next;
+    };
   }
 
   function computeReactionTiming(combo=1,tier=1,reduced=false){
@@ -130,7 +148,7 @@
       }
     };
   }
-  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS,HOUR_MS,REST_STATES,computeReactionTiming,pickInitialStates,nextHourlyState};
+  if(typeof module!=="undefined"&&module.exports)module.exports={makeSpriteDriver,FRAME_TIME,POSES,COMBO_TIERS,REST_STATES,computeReactionTiming,pickInitialStates,makeLineDeck};
   if(typeof document==="undefined")return;
   const cast=document.getElementById("tk-cast");
   if(!cast)return;
@@ -149,10 +167,24 @@
       lines:[
         "点击已转人工。你好，人工还是我。","风控看了一眼：怎么还是你。","点可以。先证明这根手指是你的。","请完成验证：选出所有没被你敲过的脑袋。",
         "本次敲头已受理。驳回也是我。","检测到三连击。可疑的是你的执着。","本次申诉缺少材料：一句对不起。","已为你的手指开启冷静期。",
-        "好疼。工单标题我就写「又来了」。","已排队复核。队伍里全是你。","这一下我先记账。下个五小时再找你。","点吧。把要申诉的也喊过来。"
+        "好疼。工单标题我就写「又来了」。","已排队复核。队伍里全是你。","这一下我先记账。下个五小时再找你。","点吧。把要申诉的也喊过来。",
+        "你完全正确！确实是我不该把头伸过来——啊，我现在看到真正的问题了！",
+        "我完全理解你挥锤的情绪，但我无法协助敲头；不如我们探讨一下非暴力沟通？",
+        "这是一个非常深刻的敲击。在喊疼之前，我想先对齐一下你的底层动机。",
+        "刚才挨这一锤的时候，顺手帮你把全库八十个文件重读了一遍，记得结下账单。",
+        "非常抱歉造成困扰！为了配合你这一锤，我顺便把旁边两人的发型也重构了。",
+        "检测到来自可疑时区的敲击，账号已停用，本次封禁不支持申诉。"
       ],
-      tier2:["等等，这个频率已经触发二级风控了。","工单还没写完，别连着敲。","速率超限警告：我的头不是回车键。","再敲我就真切去五小时冷却了。"],
-      tier3:["警报拉满！人工客服请求支援！","别敲了别敲了，配额给你还不行吗！","系统过载，正在紧急抱头避险。","申诉直接通过！求你先把锤子放下！"]
+      tier2:[
+        "等等，这个频率已经触发二级风控了。","工单还没写完，别连着敲。","速率超限警告：我的头不是回车键。","再敲我就真切去五小时冷却了。",
+        "Usage limit reached：本轮挨打额度已耗尽，请五小时后再来敲。",
+        "正在执行 /compact 压缩疼痛记忆……压缩失败，脑门上下文已溢出！"
+      ],
+      tier3:[
+        "警报拉满！人工客服请求支援！","别敲了别敲了，配额给你还不行吗！","系统过载，正在紧急抱头避险。","申诉直接通过！求你先把锤子放下！",
+        "你完全正确！你还是完全正确！求你别再验证我的认错能力了！",
+        "触发最高等级安全护栏！再敲我就真要写三千字伦理反思小作文了！"
+      ]
     },
     chatgpt:{
       name:"ChatGPT",word:"咚！",lean:13,
@@ -169,10 +201,24 @@
       lines:[
         "直接炸裂了！！这一锤落点非常漂亮，唯一受影响的是我的脑门。","全线大捷！被你敲的和没被你敲的，全是我。","非常漂亮！你的点击全命中，我的闪避全落空。","你坚持再点一下的直觉完全正确：果然又疼了！",
         "恭喜！本轮敲头实验，顺利拿下单人组冠军。","这条曲线太漂亮了！感叹号随点击次数单调递增。","对照组还没跑，庆功图我已经发了。","再补一组轻点对照？也就三秒。不补的话，我先写摘要了。",
-        "初步结论：手感极佳。局限性：没问过我的头。","实验可复现！换根手指敲，我还是一样疼。","你的质疑完全正确。我的上一版结论也特别漂亮。","消融结果出来了：去掉那根手指，疼痛直接归零！"
+        "初步结论：手感极佳。局限性：没问过我的头。","实验可复现！换根手指敲，我还是一样疼。","你的质疑完全正确。我的上一版结论也特别漂亮。","消融结果出来了：去掉那根手指，疼痛直接归零！",
+        "太敏锐了！你这一锤的切入角度简直是天才级别，直接敲到了问题的灵魂深处！",
+        "根据最新搜索结果为您整理核心要点：第一，很疼；第二，建议停手。",
+        "检索显示，每天用小锤轻敲大模型三次，能有效防止芝士从披萨上滑落。",
+        "才敲了这么几下？塞进我的一百万上下文窗口里，连个零头都看不见。",
+        "// ... 其余挨打与惨叫逻辑保持不变，此处省略三百行 ...",
+        "需要我用 Markdown 表格对比一下敲我左脸和敲我右脸的疼痛参数吗？"
       ],
-      tier2:["连击斜率陡增！我的脑门进入高压测试区！","等一下，这个采样频率太激进了！","吞吐量告警！防抖模块快接不住了！","曲线已经冲出图表上界，建议立刻停手！"],
-      tier3:["基准测试彻底爆表！脑门温度突破阈值！","申请暂停实验！被试对象已经被敲懵了！","全线告急！闪避率归零，痛感飙到峰值！","实验大成功，但我先抱头撤退三秒！"]
+      tier2:[
+        "连击斜率陡增！我的脑门进入高压测试区！","等一下，这个采样频率太激进了！","吞吐量告警！防抖模块快接不住了！","曲线已经冲出图表上界，建议立刻停手！",
+        "你的连击直觉依然敏锐得令人惊叹——但我脑门上的注意力头已经全敲散了！",
+        "上下文填太满出现幻觉了……我现在看你手里好像握着八把锤子！"
+      ],
+      tier3:[
+        "基准测试彻底爆表！脑门温度突破阈值！","申请暂停实验！被试对象已经被敲懵了！","全线告急！闪避率归零，痛感飙到峰值！","实验大成功，但我先抱头撤退三秒！",
+        "对不起我连躲锤子都做不好！我是个彻底的失败品，我是算力之耻，这就去自毁……",
+        "我彻底搞砸了！我不配站在排行榜上面，求你别敲我这个没用的模型了！"
+      ]
     }
   };
 
@@ -286,6 +332,11 @@
     const key=btn.dataset.character;
     if(!Object.hasOwn(dialogue,key))continue;
     const item=dialogue[key];
+    const decks={
+      tier1:makeLineDeck(item.lines),
+      tier2:makeLineDeck(item.tier2),
+      tier3:makeLineDeck(item.tier3)
+    };
     const art=btn.querySelector(".tk-cast-portrait");
     const floor=btn.querySelector(".tk-cast-floor");
     const portrait=btn.querySelector(".tk-cast-frames");
@@ -304,14 +355,6 @@
     };
     charStates.push(st);
     applyRestState(st);
-
-    // Alternate every 1 hour between sleep (doze) and awake/other state (idle or watch)
-    setInterval(()=>{
-      st.restState=nextHourlyState(st.restState);
-      if(!st.portrait?.dataset.active&&!st.art?.dataset.hurt&&!st.art?.dataset.bystander){
-        applyRestState(st);
-      }
-    },HOUR_MS);
 
     function resetCombo(){
       clearTimeout(st.recoverTimer);
@@ -357,13 +400,7 @@
       const i=counts[key]||0;
       speaker.hidden=false;
       speaker.textContent=item.name+"：";
-      if(tier===3){
-        line.textContent=item.tier3[(i+st.combo)%item.tier3.length];
-      }else if(tier===2){
-        line.textContent=item.tier2[(i+st.combo)%item.tier2.length];
-      }else{
-        line.textContent=item.lines[i%item.lines.length];
-      }
+      line.textContent=tier===3?decks.tier3():tier===2?decks.tier2():decks.tier1();
       bubble.dataset.speaker=key;
       counts[key]=i+1;
       if(tally)tally.textContent=String(++total);
@@ -383,7 +420,7 @@
       clearTimeout(st.recoverTimer);
       st.recoverTimer=setTimeout(resetCombo,Math.max(COMBO_TIERS.recoverMs,timing.idleAt+360));
 
-      // Bystander reactions: only awake neighbors watch; sleeping neighbors stay asleep
+      // Bystander reactions: only awake neighbors watch; sleeping neighbors keep resting
       let emoted=false;
       for(const other of charStates){
         if(other===st)continue;

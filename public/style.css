@@ -1154,7 +1154,7 @@ button, input, select, textarea, a, p, span, li, label, code {
   --cast-blue: #3B55AD;
   --cast-bubble-border: #DEDAD0;
   --cast-bubble-bg: var(--surface);
-  margin: -16px 0 -4px;
+  margin: -24px 0 -4px;
 }
 
 [data-theme="dark"] .cast-section {
@@ -1177,13 +1177,21 @@ button, input, select, textarea, a, p, span, li, label, code {
   isolation: isolate;
 }
 
+.cast-section .tk-cast-quote-slot {
+  min-height: 70px;
+  display: flex;
+  align-items: flex-end;
+  width: 100%;
+  margin: 0 0 12px;
+}
+
 .cast-section .tk-cast-quote {
   position: relative;
   display: block;
   width: fit-content;
-  max-width: min(560px, 96%);
+  max-width: min(600px, 96%);
   min-height: 44px;
-  margin: 0 auto 12px;
+  margin: 0 auto;
   padding: 10px 22px;
   border: 1.5px solid var(--cast-bubble-border);
   border-radius: 22px;
@@ -1220,7 +1228,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .cast-section .tk-cast-quote[data-speaker="claude"] {
   margin-left: 0;
   margin-right: auto;
-  max-width: min(460px, 92%);
+  max-width: min(580px, 96%);
   --bubble-tail: min(clamp(54px, 14.2vw, 168px), calc(100% - 28px));
   --voice: var(--cast-warm);
 }
@@ -1228,7 +1236,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .cast-section .tk-cast-quote[data-speaker="chatgpt"] {
   margin-left: auto;
   margin-right: auto;
-  max-width: min(560px, 96%);
+  max-width: min(600px, 96%);
   --bubble-tail: 50%;
   --voice: var(--cast-mint);
 }
@@ -1236,7 +1244,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .cast-section .tk-cast-quote[data-speaker="gemini"] {
   margin-left: auto;
   margin-right: 0;
-  max-width: min(460px, 92%);
+  max-width: min(580px, 96%);
   --bubble-tail: max(28px, calc(100% - clamp(54px, 14.2vw, 168px)));
   --voice: var(--cast-blue);
 }
@@ -1894,7 +1902,11 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 @media (max-width: 600px) {
   .cast-section {
-    margin: -18px 0 -8px;
+    margin: -22px 0 -8px;
+  }
+  .cast-section .tk-cast-quote-slot {
+    min-height: 62px;
+    margin-bottom: 10px;
   }
   .cast-section .tk-cast-quote {
     font-size: 15px;
