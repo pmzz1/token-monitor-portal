@@ -1331,10 +1331,11 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.9'), true, 'CSS cache-buster v2.9 present');
-  assert.equal(html.includes('/app.js?v=2.9'), true, 'JS cache-buster v2.9 present');
-  assert.equal(html.includes('/cast.js?v=2.9'), true, 'cast.js cache-buster v2.9 present');
-  assert.equal(html.includes('/hits.js?v=2.9'), true, 'hits.js cache-buster v2.9 present');
+  assert.equal(html.includes('/style.css?v=2.10'), true, 'CSS cache-buster v2.10 present');
+  assert.equal(html.includes('/app.js?v=2.10'), true, 'JS cache-buster v2.10 present');
+  assert.equal(html.includes('/cast.js?v=2.10'), true, 'cast.js cache-buster v2.10 present');
+  assert.equal(html.includes('/hits.js?v=2.10'), true, 'hits.js cache-buster v2.10 present');
+  assert.equal(html.includes('把鼠标移过去'), false, 'Initial tutorial quote removed');
   assert.equal(html.includes('data-cast-variant="b"'), true, 'Cast defaults to Variant B');
   assert.equal(html.includes('claude-doze.webp'), true, 'Static HTML includes Variant B doze sprites');
   assert.equal(html.includes('claude-panic.webp'), true, 'Static HTML includes Variant B panic sprites');
