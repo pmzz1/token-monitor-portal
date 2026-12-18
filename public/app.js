@@ -314,9 +314,9 @@
   }
 
   function getDefaultTrendRange(pKey) {
-    if (pKey === 'week') return '16w';
+    if (pKey === 'week') return '8w';
     if (pKey === 'month') return '12m';
-    return '14d';
+    return '7d';
   }
 
   function getTrendRangeOptions(pKey) {
@@ -329,8 +329,9 @@
     }
     if (pKey === 'month') {
       return [
-        { id: '6m', label: '6个月' },
-        { id: '12m', label: '12个月' }
+        { id: '6m', label: '6月' },
+        { id: '12m', label: '12月' },
+        { id: '24m', label: '24月' }
       ];
     }
     return [
@@ -442,9 +443,11 @@
         }))
       };
     }
-    if (rangeId === '6m' || rangeId === '12m') {
-      const monthsCount = rangeId === '6m' ? 6 : 12;
-      const fullMonthly = Array.isArray(member.monthly12) ? member.monthly12 : [];
+    if (rangeId === '6m' || rangeId === '12m' || rangeId === '24m') {
+      const monthsCount = rangeId === '6m' ? 6 : (rangeId === '24m' ? 24 : 12);
+      const fullMonthly = Array.isArray(member.monthly24) && member.monthly24.length > 0
+        ? member.monthly24
+        : (Array.isArray(member.monthly12) ? member.monthly12 : []);
       const raw = fullMonthly.slice(-monthsCount);
       return {
         rangeId,

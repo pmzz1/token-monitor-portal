@@ -295,7 +295,7 @@ class SnapshotEngine {
       for (const row of (m.weekly32 || m.weekly12 || [])) {
         addRowToSeriesBucket(siteWeekly, row.weekStart, row);
       }
-      for (const row of (m.monthly12 || [])) {
+      for (const row of (m.monthly24 || m.monthly12 || [])) {
         addRowToSeriesBucket(siteMonthly, row.month, row);
       }
     }
@@ -378,9 +378,9 @@ class SnapshotEngine {
     }
     const siteWeekly12 = siteWeekly32.slice(-12);
 
-    const siteMonthly12 = [];
-    for (let i = 0; i < 12; i += 1) {
-      const month = addMonthsToMonthKey(shanghaiMonth, i - 11);
+    const siteMonthly24 = [];
+    for (let i = 0; i < 24; i += 1) {
+      const month = addMonthsToMonthKey(shanghaiMonth, i - 23);
       const bucket = siteMonthly[month];
       const t = bucket ? bucket.t : 0n;
       const c = bucket ? bucket.c : 0n;
@@ -393,8 +393,9 @@ class SnapshotEngine {
       if (bucket && Object.keys(bucket.models).length > 0) {
         entry.models = formatSiteModels(bucket.models, bucket.modelCosts);
       }
-      siteMonthly12.push(entry);
+      siteMonthly24.push(entry);
     }
+    const siteMonthly12 = siteMonthly24.slice(-12);
 
     // Final visibilityRevision re-check right before publishing!
     if (this.visibilityRevision !== startRev || this.closed) {
@@ -425,6 +426,7 @@ class SnapshotEngine {
         daily14: siteDaily14,
         weekly32: siteWeekly32,
         weekly12: siteWeekly12,
+        monthly24: siteMonthly24,
         monthly12: siteMonthly12
       },
       members

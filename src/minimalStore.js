@@ -145,6 +145,9 @@ function serializeAndCompactMinimalStore(storeObj) {
     if (dev.weekModels) {
       trimDailyBuckets(dev.weekModels, 13);
     }
+    if (dev.months) {
+      trimDailyBuckets(dev.months, 13);
+    }
   }
   json = `${JSON.stringify(storeObj)}\n`;
   byteLen = Buffer.byteLength(json, 'utf8');
@@ -472,7 +475,7 @@ class MinimalTenantStore {
             }
             incomingMonths[mk] = entry;
           }
-          trimDailyBuckets(incomingMonths, 13);
+          trimDailyBuckets(incomingMonths, 25);
 
           const hasTruncMarker = (Number.isFinite(omittedCount) && omittedCount > 0) || activeDaysComplete === false;
           const incomingKeys = Object.keys(incomingDaily);
@@ -641,7 +644,7 @@ class MinimalTenantStore {
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
           trimDailyBuckets(weekDays, 31);
           trimDailyBuckets(weekModels, 33);
-          trimDailyBuckets(months, 13);
+          trimDailyBuckets(months, 25);
 
           store.devices[opaqueId] = {
             lastReceivedAt: nowIso,
@@ -843,7 +846,7 @@ class MinimalTenantStore {
         }
         months[mk] = entry;
       }
-      trimDailyBuckets(months, 13);
+      trimDailyBuckets(months, 25);
 
       // If duplicate HMAC collides, merge deterministically or keep latest
       const fallbackNowIso = new Date(this.nowFn()).toISOString();

@@ -783,6 +783,14 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
               cost: 0.42,
               perModel: { 'claude-4.5-sonnet': { tokens: 3000, cost: 0.3 }, 'gemini-2.5-pro': { tokens: 1200, cost: 0.12 } }
             }
+          ],
+          monthly: [
+            {
+              month: '2025-08',
+              tokens: 9100,
+              cost: 0.91,
+              perModel: { 'claude-4.5-sonnet': { tokens: 6100, cost: 0.61 }, 'gpt-5': { tokens: 3000, cost: 0.3 } }
+            }
           ]
         },
         periods: {
@@ -802,6 +810,13 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(oldWeekRow.models.find((x) => x.name === 'claude-4.5-sonnet').totalTokens, '3000');
     assert.equal(oldWeekRow.models.find((x) => x.name === 'gemini-2.5-pro').totalTokens, '1200');
     assert.equal(w32Member.weekly12.some((w) => w.weekStart === '2026-07-06'), false, 'weekly12 excludes week older than 12 weeks');
+    assert.equal(w32Member.monthly24.length, 24);
+    const oldMonthRow = w32Member.monthly24.find((m) => m.month === '2025-08');
+    assert.ok(oldMonthRow, 'monthly24 retains 18-month-old month bucket');
+    assert.equal(oldMonthRow.totalTokens, '9100');
+    assert.equal(oldMonthRow.models.find((x) => x.name === 'claude-4.5-sonnet').totalTokens, '6100');
+    assert.equal(oldMonthRow.models.find((x) => x.name === 'gpt-5').totalTokens, '3000');
+    assert.equal(w32Member.monthly12.some((m) => m.month === '2025-08'), false, 'monthly12 excludes month older than 12 months');
 
     const delInv = await httpReq({
       port: h.port, method: 'DELETE', path: `/portal/api/admin/invites/${pubInvRes.json.invite.inviteId}`,
@@ -1383,10 +1398,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.24'), true, 'CSS cache-buster v2.24 present');
-  assert.equal(html.includes('/app.js?v=2.24'), true, 'JS cache-buster v2.24 present');
-  assert.equal(html.includes('/cast.js?v=2.24'), true, 'cast.js cache-buster v2.24 present');
-  assert.equal(html.includes('/hits.js?v=2.24'), true, 'hits.js cache-buster v2.24 present');
+  assert.equal(html.includes('/style.css?v=2.25'), true, 'CSS cache-buster v2.25 present');
+  assert.equal(html.includes('/app.js?v=2.25'), true, 'JS cache-buster v2.25 present');
+  assert.equal(html.includes('/cast.js?v=2.25'), true, 'cast.js cache-buster v2.25 present');
+  assert.equal(html.includes('/hits.js?v=2.25'), true, 'hits.js cache-buster v2.25 present');
   assert.equal(html.includes('id="quotaIntelSection"'), true, 'Quota intel section mounted');
   assert.equal(html.includes('id="quotaIntelToggleBtn"'), true, 'Quota intel toggle button placed in leaderboard header');
   assert.equal(html.includes('额度资讯 ▾'), true, 'Quota toggle button uses 额度资讯 label');
@@ -1419,8 +1434,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('过去 ${weeksCount} 周趋势'), true, 'Weekly multi-range chart title present');
   assert.equal(js.includes('过去 ${monthsCount} 个月趋势'), true, 'Monthly multi-range chart title present');
   assert.equal(js.includes('过去 ${daysCount} 天趋势'), true, 'Daily multi-range chart title present');
+  assert.equal(js.includes("if (pKey === 'week') return '8w';") && js.includes("return '7d';"), true, 'Daily 7d & Weekly 8w defaults configured');
   assert.equal(js.includes("label: '8周'") && js.includes("label: '16周'") && js.includes("label: '32周'"), true, 'Weekly 8w/16w/32w tabs present');
-  assert.equal(js.includes("label: '6个月'") && js.includes("label: '12个月'"), true, 'Monthly 6m/12m tabs present');
+  assert.equal(js.includes("label: '6月'") && js.includes("label: '12月'") && js.includes("label: '24月'"), true, 'Monthly 6m/12m/24m tabs present');
   assert.equal(js.includes('trend-range-tabs'), true, 'Trend range switcher present');
 
   // Verify every CSS font-size in px is >= 14px

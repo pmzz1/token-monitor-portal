@@ -426,8 +426,8 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         months[mk] = entry;
       }
       const allMonthKeys = Object.keys(months).sort();
-      if (allMonthKeys.length > 13) {
-        for (const dropMk of allMonthKeys.slice(0, allMonthKeys.length - 13)) {
+      if (allMonthKeys.length > 25) {
+        for (const dropMk of allMonthKeys.slice(0, allMonthKeys.length - 25)) {
           delete months[dropMk];
         }
       }
@@ -541,9 +541,9 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
   for (let i = 0; i < 32; i += 1) {
     targetWeeks32.push(addDaysToDateKey(shanghaiWeekStart, (i - 31) * 7));
   }
-  const targetMonths12 = [];
-  for (let i = 0; i < 12; i += 1) {
-    targetMonths12.push(addMonthsToMonthKey(shanghaiMonth, i - 11));
+  const targetMonths24 = [];
+  for (let i = 0; i < 24; i += 1) {
+    targetMonths24.push(addMonthsToMonthKey(shanghaiMonth, i - 23));
   }
   let onlineDevices = 0;
   let lastSeenAt = null;
@@ -927,8 +927,8 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
   });
   const weekly12 = weekly32.slice(-12);
 
-  // 12 consecutive calendar months ending at shanghaiMonth
-  const monthly12 = targetMonths12.map((month) => {
+  // 24 consecutive calendar months ending at shanghaiMonth
+  const monthly24 = targetMonths24.map((month) => {
     const bucket = monthlyAgg[month];
     const t = bucket ? bucket.t : 0n;
     const c = bucket ? bucket.c : 0n;
@@ -943,6 +943,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     }
     return entry;
   });
+  const monthly12 = monthly24.slice(-12);
 
   function serializePeriod(p) {
     const modelsList = serializeModelsFromBuckets(p.models, p.modelCosts);
@@ -973,6 +974,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     daily14,
     weekly32,
     weekly12,
+    monthly24,
     monthly12
   };
 }
