@@ -1697,7 +1697,7 @@
       toggleBtn.classList.toggle('is-hidden', !hasData);
       toggleBtn.classList.toggle('is-active', expanded);
       toggleBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
-      toggleBtn.textContent = expanded ? '额度对比 ▴' : '额度对比 ▾';
+      toggleBtn.textContent = expanded ? '额度资讯 ▴' : '额度资讯 ▾';
     }
   }
 
