@@ -347,10 +347,17 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         }
       }
       const sortedRawDates = Object.keys(rawDailyByDate).sort();
+      const perModelByDate = Object.create(null);
+      const getDailyPerModel = (dk) => {
+        if (!Object.hasOwn(perModelByDate, dk)) {
+          perModelByDate[dk] = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+        }
+        return perModelByDate[dk];
+      };
       const recentWeekKeys = sortedRawDates.slice(-31);
       for (const dk of recentWeekKeys) {
         if (dk === todayKey) continue;
-        const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+        const pm = getDailyPerModel(dk);
         if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
           weekDays[dk] = { t: daily[dk].t, c: daily[dk].c, m: pm.m, mc: pm.mc };
         }
@@ -362,7 +369,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         if (dk === todayKey) continue;
         const wk = getIsoWeekStartKey(dk);
         if (!wk) continue;
-        const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+        const pm = getDailyPerModel(dk);
         if (Object.keys(pm.m).length === 0 && Object.keys(pm.mc).length === 0) continue;
         if (!weekAcc[wk]) weekAcc[wk] = { m: Object.create(null), mc: Object.create(null) };
         for (const [mk, mv] of Object.entries(pm.m)) {
@@ -411,7 +418,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         fallbackMonthAcc[mk].t = addDerived20(fallbackMonthAcc[mk].t, BigInt(dRow.t || '0'), 'fm_tok');
         fallbackMonthAcc[mk].c = addDerived20(fallbackMonthAcc[mk].c, BigInt(dRow.c || '0'), 'fm_cost');
         if (rawDailyByDate[dk]) {
-          const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+          const pm = getDailyPerModel(dk);
           for (const [mKey, mv] of Object.entries(pm.m)) {
             fallbackMonthAcc[mk].m[mKey] = addDerived20(fallbackMonthAcc[mk].m[mKey] || 0n, BigInt(mv), 'fm_mtok');
           }

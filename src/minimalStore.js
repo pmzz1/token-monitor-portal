@@ -360,6 +360,13 @@ class MinimalTenantStore {
           const dailyTotalsObj = (h.dailyTotals && typeof h.dailyTotals === 'object' && !Array.isArray(h.dailyTotals)) ? h.dailyTotals : null;
           const monthlyArr = Array.isArray(h.monthly) ? h.monthly : null;
           const rawDailyByDate = Object.create(null);
+          const perModelByDate = Object.create(null);
+          const getDailyPerModel = (dk) => {
+            if (!Object.hasOwn(perModelByDate, dk)) {
+              perModelByDate[dk] = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+            }
+            return perModelByDate[dk];
+          };
 
           if (dailyArr) {
             if (dailyArr.length > 2000) {
@@ -379,7 +386,7 @@ class MinimalTenantStore {
             const sortedRawDates = Object.keys(rawDailyByDate).sort();
             const recentWeekKeys = sortedRawDates.slice(-31);
             for (const dk of recentWeekKeys) {
-              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              const pm = getDailyPerModel(dk);
               if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
                 incomingWeekDays[dk] = { t: incomingDaily[dk].t, c: incomingDaily[dk].c, m: pm.m, mc: pm.mc };
               }
@@ -389,7 +396,7 @@ class MinimalTenantStore {
               if (dk === periodWindows.todayKey) continue;
               const wk = getIsoWeekStartKey(dk);
               if (!wk) continue;
-              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              const pm = getDailyPerModel(dk);
               if (Object.keys(pm.m).length === 0 && Object.keys(pm.mc).length === 0) continue;
               if (!weekAcc[wk]) weekAcc[wk] = { m: Object.create(null), mc: Object.create(null) };
               for (const [mKey, mv] of Object.entries(pm.m)) {
@@ -457,7 +464,7 @@ class MinimalTenantStore {
             fallbackMonthAcc[mk].t = addDerived20(fallbackMonthAcc[mk].t, BigInt(dRow.t || '0'), 'min_fm_tok');
             fallbackMonthAcc[mk].c = addDerived20(fallbackMonthAcc[mk].c, BigInt(dRow.c || '0'), 'min_fm_cost');
             if (rawDailyByDate[dk]) {
-              const pm = extractPerModelFromDailyRow(rawDailyByDate[dk], getWireSource);
+              const pm = getDailyPerModel(dk);
               for (const [mKey, mv] of Object.entries(pm.m)) {
                 fallbackMonthAcc[mk].m[mKey] = addDerived20(fallbackMonthAcc[mk].m[mKey] || 0n, BigInt(mv), 'min_fm_mtok');
               }

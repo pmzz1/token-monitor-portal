@@ -140,7 +140,7 @@ function loadConfig(overrides = {}) {
     maxPublicSse: Number(overrides.maxPublicSse ?? process.env.MAX_PUBLIC_SSE ?? 100),
     maxPrivateSse: Number(overrides.maxPrivateSse ?? process.env.MAX_PRIVATE_SSE ?? 64),
     tenantIdleEvictMs: Number(overrides.tenantIdleEvictMs ?? process.env.TENANT_IDLE_EVICT_MS ?? 30 * 60 * 1000),
-    persistIntervalMs: Number(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS ?? 30000),
+    persistIntervalMs: Number(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS ?? 120000),
     ownerPollIntervalMs: Number(overrides.ownerPollIntervalMs ?? process.env.OWNER_POLL_INTERVAL_MS ?? 30000),
     quotaIntelUrl: overrides.quotaIntelUrl !== undefined
       ? String(overrides.quotaIntelUrl).trim()

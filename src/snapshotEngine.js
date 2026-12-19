@@ -279,7 +279,6 @@ class SnapshotEngine {
 
     // 2. Visible active friends (warm minimal, warm full, or cold SQLite tenant_public_cache)
     const allUsers = this.db.listUsers({ includeDeleted: false });
-    const coldCaches = this.db.listAllTenantPublicCaches();
 
     for (const u of allUsers) {
       if (u.status !== 'active' || !u.showOnLeaderboard) continue;
@@ -292,7 +291,7 @@ class SnapshotEngine {
         devList = this.fullTenantManager.getRunningSanitizedDevices(u.userId);
       }
       if (!devList) {
-        const cached = coldCaches.get(u.userId);
+        const cached = this.db.getTenantPublicCache(u.userId);
         devList = cached && Array.isArray(cached.devices) ? cached.devices : [];
       }
 

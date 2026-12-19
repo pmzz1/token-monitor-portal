@@ -1,11 +1,12 @@
 // @ts-check
 'use strict';
 
-const { mergePeriods, normalizePeriod, stripSessionTextFromPeriod } = require('./usage');
+const { admitSingleFixedRangeRow, mergePeriods, normalizePeriod, stripSessionTextFromPeriod } = require('./usage');
 
 const FIXED_RANGE_NAMES = Object.freeze(['yesterday', 'week', 'last7', 'last30']);
 const DAILY_RANGE_DAYS = 31;
-const encoder = new TextEncoder();
+const ADMITTED_FIXED_RANGE_PAGES = new WeakMap();
+const utf8ByteLength = (str) => typeof Buffer !== 'undefined' ? Buffer.byteLength(str, 'utf8') : new TextEncoder().encode(str).byteLength;
 const DAY_MS = 86_400_000;
 const FIXED_RANGE_HEADER = 'x-token-monitor-fixed-ranges';
 const FIXED_RANGE_VERSION = '1';
@@ -158,7 +159,7 @@ function encodeFixedRangeSnapshot(record, { maxPageBytes, preserveSessionTitles 
       for (const [key, value] of Object.entries(rows).sort(([a], [b]) => compareKeys(a, b))) {
         /** @type {DetailRow} */
         const row = [name, String(kind), key, value];
-        const bytes = encoder.encode(JSON.stringify(row)).byteLength;
+        const bytes = utf8ByteLength(JSON.stringify(row));
         if (bytes + 2 > maxPageBytes) throw new RangeError('fixed range detail row exceeds page budget');
         if (pageBytes + bytes + (page.length ? 1 : 0) > maxPageBytes) {
           pages.push(page);
@@ -294,6 +295,41 @@ function rangesMatchDeviceDay(ranges, today) {
 }
 
 /**
+ * Validate page structure and row uniqueness/counts for a range without building
+ * a decoded period object.
+ * @param {JsonRecord} index
+ * @param {DetailRow[][]} pages
+ * @param {string} name
+ */
+function validateFixedRangePeriodPages(index, pages, name) {
+  if (!detailRangeName(name) || !Object.hasOwn(index, name)) return false;
+  const metadata = index[name];
+  if (pages.length !== metadata.pageCount) return false;
+  const sessions = new Set();
+  const projects = new Set();
+  for (const page of pages) {
+    for (const [range, kind, key] of page) {
+      if (range !== name) return false;
+      if (kind === 'sessions') {
+        if (sessions.has(key)) return false;
+        sessions.add(key);
+      } else if (kind === 'projects') {
+        if (projects.has(key)) return false;
+        projects.add(key);
+      } else {
+        return false;
+      }
+    }
+  }
+  return sessions.size === metadata.sessions && projects.size === metadata.projects;
+}
+
+/** @param {unknown} page */
+function getAdmittedFixedRangePageMeta(page) {
+  return page && typeof page === 'object' ? ADMITTED_FIXED_RANGE_PAGES.get(page) || null : null;
+}
+
+/**
  * Admit one page before staging it. Strip session text at the receiving
  * boundary as well as at the sender. A publish must recheck the policy before
  * persisting, since consent can change while another page is in transit.
@@ -303,7 +339,9 @@ function rangesMatchDeviceDay(ranges, today) {
  */
 function admitFixedRangePage(value, { preserveSessionTitles = false, projectsEnabled = true } = {}) {
   if (!Array.isArray(value) || !value.length
-    || encoder.encode(JSON.stringify(value)).byteLength > FIXED_RANGE_PAGE_BYTES) return null;
+    || utf8ByteLength(JSON.stringify(value)) > FIXED_RANGE_PAGE_BYTES) return null;
+  const preserve = Boolean(preserveSessionTitles);
+  const allowProjects = projectsEnabled !== false;
   /** @type {DetailRow[]} */
   const admitted = [];
   for (const input of value) {
@@ -312,14 +350,15 @@ function admitFixedRangePage(value, { preserveSessionTitles = false, projectsEna
     if (typeof name !== 'string' || !detailRangeName(name) || typeof key !== 'string' || !key || !isObject(row)) return null;
     if (rawKind !== 'sessions' && rawKind !== 'projects') return null;
     const kind = /** @type {'sessions' | 'projects'} */ (rawKind);
-    if (kind === 'projects' && !projectsEnabled) return null;
-    const period = normalizePeriod(stripSessionTextFromPeriod({ [kind]: { [key]: row } }, {
-      preserveSessionTitles
-    }), { projectsEnabled });
-    const normalized = Object.entries(period[kind]);
-    if (normalized.length !== 1 || normalized[0][0] !== key) return null;
-    admitted.push([name, kind, key, normalized[0][1]]);
+    if (kind === 'projects' && !allowProjects) return null;
+    const normalizedRow = admitSingleFixedRangeRow(kind, key, row, {
+      preserveSessionTitles: preserve,
+      projectsEnabled: allowProjects
+    });
+    if (!normalizedRow) return null;
+    admitted.push([name, kind, key, normalizedRow]);
   }
+  ADMITTED_FIXED_RANGE_PAGES.set(admitted, { preserveSessionTitles: preserve, projectsEnabled: allowProjects });
   return admitted;
 }
 
@@ -344,5 +383,6 @@ module.exports = {
   FIXED_RANGE_HEADER, FIXED_RANGE_VERSION, SYNC_WEEK_STARTS_ON, FIXED_RANGE_PAGE_BYTES, MAX_FIXED_RANGE_PAGES,
   MAX_DAILY_RANGE_PAGES, DAILY_RANGE_DAYS, dailyRangeKeys, encodeFixedRangeSnapshot, decodeFixedRangePeriod, legacyFixedRangeView,
   removedPagedClients, restorePagedClientSessions, redactDailyRangeSnapshot,
-  admitFixedRangeIndex, admitFixedRangePage, rangesMatchDeviceDay, fixedRangeRowKey, compareFixedRangeRows
+  admitFixedRangeIndex, admitFixedRangePage, getAdmittedFixedRangePageMeta, validateFixedRangePeriodPages,
+  rangesMatchDeviceDay, fixedRangeRowKey, compareFixedRangeRows
 };

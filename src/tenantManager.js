@@ -73,6 +73,7 @@ class FullTenantManager {
         cachedSanitizedDevices: null,
         cachePendingPersist: false,
         lastCachePersistAt: 0,
+        lastCachePersistJson: null,
         cachePersistTimer: null
       };
       this.tenants.set(userId, t);
@@ -139,7 +140,11 @@ class FullTenantManager {
     if (t.cachePendingPersist) {
       const devices = this._ensureSanitizedDevices(t);
       if (devices) {
-        this.db.setTenantPublicCache(t.userId, { devices });
+        const serialized = JSON.stringify({ devices });
+        if (serialized !== t.lastCachePersistJson) {
+          this.db.setTenantPublicCacheJson(t.userId, serialized);
+          t.lastCachePersistJson = serialized;
+        }
         t.cachePendingPersist = false;
         t.lastCachePersistAt = Date.now();
       }
@@ -174,6 +179,7 @@ class FullTenantManager {
         t.internalSecret = null;
         t.cachedSanitizedDevices = null;
         t.cachePendingPersist = false;
+        t.lastCachePersistJson = null;
         t.state = 'stopped';
         this.reservedSlots.delete(t.userId);
       } catch (err) {
@@ -366,7 +372,7 @@ class FullTenantManager {
     const t = this._getOrCreateSlot(userId);
     t.cachedSanitizedDevices = null;
     t.cachePendingPersist = true;
-    const minInterval = Math.min(10000, Math.max(0, this.persistIntervalMs));
+    const minInterval = Math.min(60000, Math.max(0, this.persistIntervalMs));
     const now = Date.now();
     if (minInterval === 0 || (now - t.lastCachePersistAt >= minInterval)) {
       this._flushTenantPublicCache(t);

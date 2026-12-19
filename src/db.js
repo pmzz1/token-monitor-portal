@@ -58,12 +58,19 @@ class PortalDatabase {
     this.closed = false;
 
     this._initSchema(ownerDefaultNickname, bootstrapOwnerVisible);
+
+    // Periodically truncate WAL so registry.db-wal stays compact under sustained writes.
+    this.walCheckpointTimer = setInterval(() => {
+      this.checkpointWal();
+    }, 10 * 60 * 1000);
+    this.walCheckpointTimer.unref();
   }
 
   _initSchema(ownerDefaultNickname, bootstrapOwnerVisible) {
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA busy_timeout = 2000;');
     this.db.exec('PRAGMA synchronous = FULL;');
+    this.db.exec('PRAGMA journal_size_limit = 2097152;');
     this.db.exec('PRAGMA foreign_keys = ON;');
 
     this.db.exec(`
@@ -766,13 +773,17 @@ class PortalDatabase {
   }
 
   // --- Tenant public cache ---
-  setTenantPublicCache(userId, sanitizedObj) {
+  setTenantPublicCacheJson(userId, serializedJson) {
     const now = new Date().toISOString();
     this.db.prepare(`
       INSERT INTO tenant_public_cache (user_id, sanitized_json, updated_at)
       VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET sanitized_json = excluded.sanitized_json, updated_at = excluded.updated_at
-    `).run(userId, JSON.stringify(sanitizedObj), now);
+    `).run(userId, serializedJson, now);
+  }
+
+  setTenantPublicCache(userId, sanitizedObj) {
+    this.setTenantPublicCacheJson(userId, JSON.stringify(sanitizedObj));
   }
 
   deleteTenantPublicCache(userId) {
@@ -863,9 +874,20 @@ class PortalDatabase {
     this.db.exec(`VACUUM INTO '${escaped}';`);
   }
 
+  checkpointWal() {
+    if (this.closed) return;
+    try {
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } catch (_) {}
+  }
+
   close() {
     if (this.closed) return;
     this.closed = true;
+    if (this.walCheckpointTimer) {
+      clearInterval(this.walCheckpointTimer);
+      this.walCheckpointTimer = null;
+    }
     this.db.close();
   }
 }

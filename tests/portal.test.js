@@ -1945,3 +1945,151 @@ test('Suite 12: QuotaIntelService polls gzipped JSON, honors 304 ETag, and falls
     await new Promise((resolve) => mockServer.close(resolve));
   }
 });
+
+// =========================================================================
+// SUITE 13: v2.29 hot-path equivalence (fixedRanges, uploadDelta, byte accounting)
+// =========================================================================
+test('Suite 13: v2.29 hot-path fast paths preserve exact semantics and byte accounting', async () => {
+  const { normalizePeriod, stripSessionTextFromPeriod, mergeSyncDeviceRecord, mergeDeviceRecord } = require('../vendored/src/shared/usage');
+  const { admitFixedRangePage, encodeFixedRangeSnapshot } = require('../vendored/src/shared/fixedRangeSync');
+  const { createFixedRangeUploads } = require('../vendored/src/shared/fixedRangeUploads');
+  const { createUploadBaselines } = require('../vendored/src/shared/uploadDelta');
+  const { createHub } = require('../vendored/src/hub/server');
+
+  // 1. admitFixedRangePage matches legacy normalizePeriod(stripSessionTextFromPeriod(...)) bit-for-bit
+  const rawRows = [
+    ['2026-12-19', 'sessions', 'codex:sess-1', {
+      client: 'codex', sessionId: 'sess-1', totalTokens: 12345, inputTokens: 10000, outputTokens: 2345,
+      costUsd: 0.42, title: '  Secret   Title  ', preview: 'drop me', projectId: 'p1', projectLabel: 'Proj A',
+      models: { 'gpt-5': 12345 }, modelCosts: { 'gpt-5': 0.42 }
+    }],
+    ['2026-12-19', 'projects', 'proj a', {
+      label: 'Proj A', tokens: 12345, costUsd: 0.42, models: { 'gpt-5': 12345 }, clients: { codex: 12345 }
+    }]
+  ];
+  for (const preserveSessionTitles of [false, true]) {
+    const fast = admitFixedRangePage(rawRows, { preserveSessionTitles, projectsEnabled: true });
+    assert.ok(fast && fast.length === 2);
+    for (let i = 0; i < rawRows.length; i++) {
+      const [name, kind, key, row] = rawRows[i];
+      const legacyPeriod = normalizePeriod(stripSessionTextFromPeriod({ [kind]: { [key]: row } }, { preserveSessionTitles }), { projectsEnabled: true });
+      const legacyRow = Object.entries(legacyPeriod[kind])[0][1];
+      assert.deepEqual(fast[i], [name, kind, key, legacyRow]);
+    }
+  }
+  assert.equal(admitFixedRangePage(rawRows, { preserveSessionTitles: false, projectsEnabled: false }), null, 'Rejects project row when projectsEnabled=false');
+  const sessionOnlyNoProj = admitFixedRangePage([rawRows[0]], { preserveSessionTitles: false, projectsEnabled: false });
+  assert.ok(sessionOnlyNoProj && sessionOnlyNoProj[0][3].projectId === '' && sessionOnlyNoProj[0][3].projectLabel === '' && sessionOnlyNoProj[0][3].title === '');
+
+  // 2. Unchanged page reuse in createFixedRangeUploads reuses exact array ref and respects policy flips
+  const uploads = createFixedRangeUploads();
+  const baseDevice = {
+    deviceId: 'dev-fr', updatedAt: '2026-12-19T03:00:00.000Z',
+    periodWindows: { today: { key: '2026-12-19', endsAt: '2026-12-20T00:00:00.000Z' } },
+    projectsEnabled: true,
+    dailySessionPeriods: {
+      '2026-12-19': {
+        totalTokens: 12345, costUsd: 0.42,
+        sessions: { 'codex:sess-1': rawRows[0][3] },
+        projects: { 'proj a': rawRows[1][3] }
+      }
+    }
+  };
+  // Build 31 daily periods required by rangesMatchDeviceDay
+  for (let d = 1; d <= 30; d++) {
+    const dt = new Date(Date.parse('2026-12-19T00:00:00Z') - d * 86400000).toISOString().slice(0, 10);
+    baseDevice.dailySessionPeriods[dt] = { totalTokens: 0, costUsd: 0, sessions: {}, projects: {} };
+  }
+  const encoded = encodeFixedRangeSnapshot(baseDevice, { maxPageBytes: 512 * 1024, preserveSessionTitles: false });
+  const r1 = uploads.accept('dev-fr', {
+    revision: 'aaaaaaaaaaaaaaaa', observedAt: baseDevice.updatedAt, page: 0,
+    totalPages: encoded.pages.length, ranges: encoded.ranges, rows: encoded.pages[0]
+  }, baseDevice, false, undefined);
+  assert.equal(r1.status, 200);
+  assert.equal(r1.complete, true);
+  assert.ok(r1.snapshot);
+
+  // Second revision with empty delta reuses exact page array ref
+  const dev2 = { ...baseDevice, updatedAt: '2026-12-19T03:05:00.000Z' };
+  const r2 = uploads.accept('dev-fr', {
+    revision: 'bbbbbbbbbbbbbbbb', observedAt: dev2.updatedAt, page: 0,
+    totalPages: encoded.pages.length, ranges: encoded.ranges,
+    delta: { baseRevision: 'aaaaaaaaaaaaaaaa', basePage: 0, upsert: [], remove: [] }
+  }, dev2, false, r1.snapshot);
+  assert.equal(r2.status, 200);
+  assert.equal(r2.complete, true);
+  assert.strictEqual(r2.snapshot.pages[0], r1.snapshot.pages[0], 'Unchanged admitted page must reuse exact array ref');
+
+  // If projectsEnabled flips to false on the device, cached page with projects MUST NOT be reused blindly
+  const dev3 = { ...dev2, updatedAt: '2026-12-19T03:06:00.000Z', projectsEnabled: false };
+  const r3 = uploads.accept('dev-fr', {
+    revision: 'cccccccccccccccc', observedAt: dev3.updatedAt, page: 0,
+    totalPages: encoded.pages.length, ranges: encoded.ranges,
+    delta: { baseRevision: 'bbbbbbbbbbbbbbbb', basePage: 0, upsert: [], remove: [] }
+  }, dev3, false, r2.snapshot);
+  assert.equal(r3.status, 400, 'Policy flip projectsEnabled=false must reject page containing project rows');
+
+  // 3. uploadBaselines copy-on-write immutability across deltas
+  const baselines = createUploadBaselines();
+  const basePayload = { deviceId: 'dev-u', periods: { today: { totalTokens: 100, sessions: { 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 100 } } } } };
+  const c1 = baselines.commit('dev-u', basePayload);
+  assert.ok(c1 && c1.revision);
+  const next1 = baselines.prepare({
+    deviceId: 'dev-u', baseRevision: c1.revision,
+    patch: [{ op: 'replace', path: '/periods/today/totalTokens', value: 250 }]
+  });
+  assert.equal(next1.periods.today.totalTokens, 250);
+  assert.equal(basePayload.periods.today.totalTokens, 100, 'applyStatsPatch must not mutate cached baseline');
+
+  // 4. mergeSyncDeviceRecord fast-path matches fresh merge
+  const m1 = mergeSyncDeviceRecord(undefined, {
+    deviceId: 'dev-m', updatedAt: '2026-12-19T03:00:00.000Z',
+    periods: { today: { totalTokens: 100, sessions: { 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 100, title: 'drop' } } } }
+  }, { preserveSessionTitles: false });
+  const inc2 = {
+    deviceId: 'dev-m', updatedAt: '2026-12-19T03:01:00.000Z',
+    periods: { today: { totalTokens: 200, sessions: { 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 200 } } } }
+  };
+  const m2Fast = mergeSyncDeviceRecord(m1, inc2, { preserveSessionTitles: false });
+  const m2Clone = mergeDeviceRecord(JSON.parse(JSON.stringify(m1)), inc2);
+  assert.deepEqual({ ...m2Fast, receivedAt: 'X' }, { ...m2Clone, receivedAt: 'X' });
+
+  // 5. serializedBytesOf with per-page fixedRanges caching matches actual file size byte-for-byte
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-v229-bytes-'));
+  const dataFile = path.join(tmpDir, 'devices.json');
+  let reportedBytes = 0;
+  const hub = createHub({
+    port: 0, host: '127.0.0.1', secret: 's', persistIntervalMs: 0, dataFile,
+    maxSerializedBytes: 64 * 1024 * 1024,
+    onPersistResult: (info) => { if (info.ok) reportedBytes = info.bytes; },
+    logger: { log: () => {}, warn: () => {}, error: () => {} }
+  });
+  await hub.start();
+  try {
+    const port = hub.server.address().port;
+    const ingRes = await httpReq({
+      port, method: 'POST', path: '/api/ingest',
+      headers: { authorization: 'Bearer s', 'content-type': 'application/json', 'x-token-monitor-fixed-ranges': '1' },
+      body: JSON.stringify({
+        deviceId: 'dev-fr', updatedAt: baseDevice.updatedAt,
+        periodWindows: baseDevice.periodWindows, projectsEnabled: true,
+        periods: { today: { totalTokens: 12345, costUsd: 0.42 }, month: { totalTokens: 12345, costUsd: 0.42 }, allTime: { totalTokens: 12345, costUsd: 0.42 } }
+      })
+    });
+    assert.equal(ingRes.status, 200);
+    const frRes = await httpReq({
+      port, method: 'PUT', path: '/api/fixed-ranges?deviceId=dev-fr',
+      headers: { authorization: 'Bearer s', 'content-type': 'application/json' },
+      body: JSON.stringify({
+        revision: 'dddddddddddddddd', observedAt: baseDevice.updatedAt, page: 0,
+        totalPages: encoded.pages.length, ranges: encoded.ranges, rows: encoded.pages[0]
+      })
+    });
+    assert.equal(frRes.status, 200);
+    const actualDiskBytes = fs.statSync(dataFile).size;
+    assert.equal(reportedBytes, actualDiskBytes, 'Per-page cached serializedBytesOf must match actual devices.json byte size exactly');
+  } finally {
+    await hub.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

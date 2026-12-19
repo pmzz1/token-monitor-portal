@@ -138,6 +138,7 @@ function createHub({
   const entryJsonBytesCache = new WeakMap();
   const stringJsonBytesCache = new Map();
   const MAP_CONTAINER_KEYS = new Set(['devices', 'syncTitlePolicies', 'syncSettings', 'fixedRanges', 'projectPages']);
+  const PAGED_MAP_CONTAINER_KEYS = new Set(['fixedRanges', 'projectPages']);
 
   function jsonStringBytes(str) {
     let cached = stringJsonBytesCache.get(str);
@@ -159,12 +160,47 @@ function createHub({
     return Buffer.byteLength(JSON.stringify(val), 'utf8');
   }
 
-  function mapContainerBytes(mapObj) {
+  function arrayContainerBytes(arr) {
+    let cached = entryJsonBytesCache.get(arr);
+    if (cached !== undefined) return cached;
+    let total = 2; // []
+    for (let i = 0; i < arr.length; i++) {
+      const el = arr[i];
+      total += (el === undefined || typeof el === 'function' || typeof el === 'symbol')
+        ? 4 // null
+        : jsonValueBytes(el);
+    }
+    if (arr.length > 1) total += arr.length - 1;
+    entryJsonBytesCache.set(arr, total);
+    return total;
+  }
+
+  function pagedSnapshotBytes(val) {
+    if (val !== null && typeof val === 'object' && !Array.isArray(val)
+      && typeof val.toJSON !== 'function' && Array.isArray(val.pages)) {
+      let cached = entryJsonBytesCache.get(val);
+      if (cached !== undefined) return cached;
+      let total = 2; // {}
+      let count = 0;
+      for (const [k, v] of Object.entries(val)) {
+        if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        const vBytes = k === 'pages' ? arrayContainerBytes(v) : jsonValueBytes(v);
+        total += jsonStringBytes(k) + 1 + vBytes;
+        count += 1;
+      }
+      if (count > 1) total += count - 1;
+      entryJsonBytesCache.set(val, total);
+      return total;
+    }
+    return jsonValueBytes(val);
+  }
+
+  function mapContainerBytes(mapObj, pagedEntries = false) {
     let total = 2; // {}
     let count = 0;
     for (const [k, v] of Object.entries(mapObj)) {
       if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
-      total += jsonStringBytes(k) + 1 + jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + (pagedEntries ? pagedSnapshotBytes(v) : jsonValueBytes(v));
       count += 1;
     }
     if (count > 1) total += count - 1;
@@ -182,7 +218,7 @@ function createHub({
     for (const [k, v] of Object.entries(stamped)) {
       if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
       const valBytes = (MAP_CONTAINER_KEYS.has(k) && v && typeof v === 'object' && !Array.isArray(v))
-        ? mapContainerBytes(v)
+        ? mapContainerBytes(v, PAGED_MAP_CONTAINER_KEYS.has(k))
         : jsonValueBytes(v);
       total += jsonStringBytes(k) + 1 + valBytes;
       count += 1;
@@ -309,7 +345,9 @@ function createHub({
     try {
       if (sqlite) database.write(store);
       else writeJsonAtomic(dataFile, store, 0);
-      const bytes = serializedBytesOf(store);
+      const bytes = (maxSerializedBytes > 0 || typeof onPersistResult === 'function')
+        ? serializedBytesOf(store)
+        : 0;
       flushedGen = targetGen;
       clearTimeout(persistTimer);
       persistTimer = null;

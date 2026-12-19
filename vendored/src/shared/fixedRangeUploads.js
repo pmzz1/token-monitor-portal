@@ -2,7 +2,10 @@
 'use strict';
 
 const { applyStatsPatch } = require('./hubDelta');
-const { admitFixedRangeIndex, admitFixedRangePage, decodeFixedRangePeriod, MAX_DAILY_RANGE_PAGES, rangesMatchDeviceDay, fixedRangeRowKey, compareFixedRangeRows } = require('./fixedRangeSync');
+const {
+  admitFixedRangeIndex, admitFixedRangePage, getAdmittedFixedRangePageMeta, validateFixedRangePeriodPages,
+  MAX_DAILY_RANGE_PAGES, rangesMatchDeviceDay, fixedRangeRowKey, compareFixedRangeRows
+} = require('./fixedRangeSync');
 
 /** @typedef {Record<string, any>} JsonRecord */
 const MAX_STAGED_UPLOADS = 4;
@@ -150,6 +153,7 @@ function createFixedRangeUploads() {
     }
     let rowsInput = payload.rows;
     let baseHash;
+    let reusedAdmittedPage = null;
     if (payload.delta !== undefined) {
       const delta = payload.delta;
       if (!delta || typeof delta !== 'object' || rowsInput !== undefined
@@ -161,8 +165,20 @@ function createFixedRangeUploads() {
       }
       const baseRows = published.pages?.[delta.basePage] ?? published.baseRows;
       if (Array.isArray(baseRows)) {
-        rowsInput = applyFixedRangePageDelta(delta, baseRows);
-        if (!rowsInput) return { status: 400 };
+        if (!Array.isArray(delta.upsert) || !Array.isArray(delta.remove)) return { status: 400 };
+        if (delta.upsert.length === 0 && delta.remove.length === 0) {
+          const admittedMeta = getAdmittedFixedRangePageMeta(baseRows);
+          if (admittedMeta && admittedMeta.preserveSessionTitles === Boolean(preserveSessionTitles)
+            && admittedMeta.projectsEnabled === projectsEnabled && baseRows.length > 0) {
+            reusedAdmittedPage = baseRows;
+            rowsInput = baseRows;
+          } else {
+            rowsInput = baseRows;
+          }
+        } else {
+          rowsInput = applyFixedRangePageDelta(delta, baseRows);
+          if (!rowsInput) return { status: 400 };
+        }
       } else {
         if (published.revision === revision || !Number.isInteger(published.pageCount)
           || delta.basePage >= published.pageCount) return { status: 409 };
@@ -173,6 +189,7 @@ function createFixedRangeUploads() {
     }
     const admitPage = (/** @type {number} */ totalPages) => {
       if (totalPages === 0) return Array.isArray(rowsInput) && rowsInput.length === 0 ? [] : null;
+      if (reusedAdmittedPage) return reusedAdmittedPage;
       return admitFixedRangePage(rowsInput, { projectsEnabled, preserveSessionTitles });
     };
     const indexMatches = (/** @type {JsonRecord} */ ranges, /** @type {number} */ totalPages) => (
@@ -239,7 +256,20 @@ function createFixedRangeUploads() {
     for (const [name, entry] of Object.entries(stage.ranges)) {
       const rangePages = pages.slice(entry.firstPage, entry.firstPage + entry.pageCount);
       if (rangePages.length === 1 && rangePages[0].hash) continue;
-      if (!decodeFixedRangePeriod(stage.ranges, rangePages, name)) return { status: 400 };
+      const prevRange = published?.ranges?.[name];
+      if (prevRange && prevRange.pageCount === entry.pageCount
+        && prevRange.sessions === entry.sessions && prevRange.projects === entry.projects
+        && Array.isArray(published.pages)) {
+        let sameRefs = true;
+        for (let i = 0; i < entry.pageCount; i++) {
+          if (rangePages[i] !== published.pages[prevRange.firstPage + i]) {
+            sameRefs = false;
+            break;
+          }
+        }
+        if (sameRefs) continue;
+      }
+      if (!validateFixedRangePeriodPages(stage.ranges, rangePages, name)) return { status: 400 };
     }
     stages.delete(deviceId);
     return { status: 200, complete: true, snapshot: {

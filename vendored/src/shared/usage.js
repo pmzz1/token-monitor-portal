@@ -196,11 +196,37 @@ function stripSessionTextFromPeriod(period, { preserveSessionTitles = false } = 
   if (!period || typeof period !== 'object' || !period.sessions || typeof period.sessions !== 'object') {
     return period;
   }
-  const sessions = {};
-  for (const [key, value] of Object.entries(period.sessions)) {
+  let changed = false;
+  let sessions = null;
+  const entries = Object.entries(period.sessions);
+  for (let i = 0; i < entries.length; i++) {
+    const [key, value] = entries[i];
     if (!value || typeof value !== 'object') {
-      sessions[key] = value;
+      if (sessions) sessions[key] = value;
       continue;
+    }
+    let needsStrip = false;
+    for (let f = 0; f < SESSION_TEXT_KEYS.length; f++) {
+      const field = SESSION_TEXT_KEYS[f];
+      if (!hasOwn(value, field)) continue;
+      if (field === 'title' && preserveSessionTitles && typeof value.title === 'string' && value.title) {
+        if (normalizeSessionTitle(value.title) !== value.title) {
+          needsStrip = true;
+          break;
+        }
+        continue;
+      }
+      needsStrip = true;
+      break;
+    }
+    if (!needsStrip) {
+      if (sessions) sessions[key] = value;
+      continue;
+    }
+    if (!changed) {
+      changed = true;
+      sessions = {};
+      for (let j = 0; j < i; j++) sessions[entries[j][0]] = entries[j][1];
     }
     const session = { ...value };
     for (const field of SESSION_TEXT_KEYS) delete session[field];
@@ -209,7 +235,7 @@ function stripSessionTextFromPeriod(period, { preserveSessionTitles = false } = 
     }
     sessions[key] = session;
   }
-  return { ...period, sessions };
+  return changed ? { ...period, sessions } : period;
 }
 
 // Hub ingress is a trust boundary. Only explicitly permitted canonical titles
@@ -217,22 +243,70 @@ function stripSessionTextFromPeriod(period, { preserveSessionTitles = false } = 
 // Preserve non-text classification such as `sessionKind`.
 function stripSessionTextFromDeviceRecord(record, { preserveSessionTitles = false } = {}) {
   if (!record || typeof record !== 'object') return record;
-  const stripped = { ...record };
+  let changed = false;
+  let stripped = record;
   for (const periodName of PERIODS) {
-    if (hasOwn(stripped, periodName)) {
-      stripped[periodName] = stripSessionTextFromPeriod(stripped[periodName], { preserveSessionTitles });
+    if (hasOwn(record, periodName)) {
+      const nextPeriod = stripSessionTextFromPeriod(record[periodName], { preserveSessionTitles });
+      if (nextPeriod !== record[periodName]) {
+        if (!changed) { stripped = { ...record }; changed = true; }
+        stripped[periodName] = nextPeriod;
+      }
     }
   }
-  if (stripped.periods && typeof stripped.periods === 'object') {
-    stripped.periods = { ...stripped.periods };
+  if (record.periods && typeof record.periods === 'object') {
+    let periodsChanged = false;
+    let nextPeriods = record.periods;
     for (const periodName of PERIODS) {
-      if (hasOwn(stripped.periods, periodName)) {
-        stripped.periods[periodName] = stripSessionTextFromPeriod(stripped.periods[periodName], { preserveSessionTitles });
+      if (hasOwn(record.periods, periodName)) {
+        const nextPeriod = stripSessionTextFromPeriod(record.periods[periodName], { preserveSessionTitles });
+        if (nextPeriod !== record.periods[periodName]) {
+          if (!periodsChanged) { nextPeriods = { ...record.periods }; periodsChanged = true; }
+          nextPeriods[periodName] = nextPeriod;
+        }
       }
+    }
+    if (periodsChanged) {
+      if (!changed) { stripped = { ...record }; changed = true; }
+      stripped.periods = nextPeriods;
     }
   }
   return stripped;
 }
+
+function admitSingleFixedRangeRow(kind, key, row, { preserveSessionTitles = false, projectsEnabled = true } = {}) {
+  if (kind === 'sessions') {
+    const stripped = { ...row };
+    for (const field of SESSION_TEXT_KEYS) delete stripped[field];
+    if (preserveSessionTitles && typeof row.title === 'string' && row.title) {
+      stripped.title = normalizeSessionTitle(row.title);
+    }
+    const session = normalizeSession(stripped, key);
+    if (!session) return null;
+    if (!projectsEnabled) {
+      session.projectId = '';
+      session.projectLabel = '';
+    }
+    if (!session.client || !session.sessionId || isReasonixSyntheticSession(session)) return null;
+    const outKey = sessionKey(session.client, session.sessionId);
+    if (outKey !== key || isReasonixSyntheticSession(session, outKey)) return null;
+    const target = emptySession(session.client, session.sessionId);
+    mergeSession(target, session, undefined);
+    return target;
+  }
+  if (kind === 'projects') {
+    if (!projectsEnabled) return null;
+    const projects = Object.create(null);
+    addProjectInto(projects, key, row);
+    const keys = Object.keys(projects);
+    if (keys.length !== 1 || keys[0] !== key) return null;
+    return projects[key];
+  }
+  return null;
+}
+
+const NORMALIZED_DEVICE_REFS = new WeakSet();
+const STRIPPED_NO_TITLES_DEVICE_REFS = new WeakSet();
 
 function emptyPeriod() {
   return {
@@ -1523,6 +1597,7 @@ function normalizeDeviceRecord(record, options = {}) {
       projectsEnabled: normalized.projectsEnabled !== false
     });
   }
+  if (!options.normalizePeriod) NORMALIZED_DEVICE_REFS.add(normalized);
   return normalized;
 }
 
@@ -1750,7 +1825,9 @@ function mergeDeviceRecord(existing, incoming) {
   const normalizedIncoming = normalizeDeviceRecord(incoming || {});
   if (!hasExisting) return ensureZeroUsageHistory(normalizedIncoming);
 
-  const normalizedExisting = normalizeDeviceRecord(existing);
+  const normalizedExisting = (NORMALIZED_DEVICE_REFS.has(existing) && incoming?.limitsOnly !== true)
+    ? existing
+    : normalizeDeviceRecord(existing);
   if (!hasOwn(normalizedIncoming, 'deviceKind') && hasOwn(normalizedExisting, 'deviceKind')) {
     normalizedIncoming.deviceKind = normalizedExisting.deviceKind;
   }
@@ -1830,7 +1907,10 @@ function mergeDeviceRecord(existing, incoming) {
 // titles after mergeDeviceRecord has retained the previous usage counters.
 function mergeSyncDeviceRecord(existing, incoming, { preserveSessionTitles = false } = {}) {
   const safeIncoming = stripSessionTextFromDeviceRecord(incoming, { preserveSessionTitles });
-  const record = mergeDeviceRecord(stripSessionTextFromDeviceRecord(existing), safeIncoming);
+  const safeExisting = (existing && STRIPPED_NO_TITLES_DEVICE_REFS.has(existing) && NORMALIZED_DEVICE_REFS.has(existing) && safeIncoming?.limitsOnly !== true)
+    ? existing
+    : stripSessionTextFromDeviceRecord(existing);
+  const record = mergeDeviceRecord(safeExisting, safeIncoming);
   if (preserveSessionTitles && safeIncoming?.limitsOnly === true) {
     for (const periodName of PERIODS) {
       const period = safeIncoming[periodName] || safeIncoming.periods?.[periodName];
@@ -1843,6 +1923,7 @@ function mergeSyncDeviceRecord(existing, incoming, { preserveSessionTitles = fal
       }
     }
   }
+  if (!preserveSessionTitles) STRIPPED_NO_TITLES_DEVICE_REFS.add(record);
   return record;
 }
 
@@ -2561,6 +2642,7 @@ function deltaValue(base, fresh, anchor, key) {
 module.exports = {
   PERIODS,
   UNATTRIBUTED_USAGE_CLIENT,
+  admitSingleFixedRangeRow,
   addPeriodInto,
   isPeriodExpired,
   aggregateDevices,
