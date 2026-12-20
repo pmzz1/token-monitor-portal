@@ -117,14 +117,22 @@ function loadConfig(overrides = {}) {
     .map(parseCidrEntry)
     .filter(Boolean);
 
+  const resolvedOwnerDataFile = overrides.ownerDataFile !== undefined
+    ? String(overrides.ownerDataFile || '')
+    : String(process.env.OWNER_DATA_FILE || '');
+  const defaultSub2apiQuotaFile = resolvedOwnerDataFile
+    ? path.join(path.dirname(resolvedOwnerDataFile), 'sub2api-quota.json')
+    : '';
+
   return {
     ownerSecret,
     adminPassword,
     dataDir,
     ownerHubUrl: String(overrides.ownerHubUrl || process.env.OWNER_HUB_URL || 'http://token-monitor-hub:17321').replace(/\/+$/, ''),
-    ownerDataFile: overrides.ownerDataFile !== undefined
-      ? overrides.ownerDataFile
-      : (process.env.OWNER_DATA_FILE || ''),
+    ownerDataFile: resolvedOwnerDataFile,
+    sub2apiQuotaFile: overrides.sub2apiQuotaFile !== undefined
+      ? String(overrides.sub2apiQuotaFile || '').trim()
+      : String(process.env.SUB2API_QUOTA_FILE !== undefined ? process.env.SUB2API_QUOTA_FILE : defaultSub2apiQuotaFile).trim(),
     host: String(overrides.host || process.env.PORTAL_HOST || '0.0.0.0'),
     port: Number(overrides.port ?? process.env.PORTAL_PORT ?? 17321),
     internalHost: String(overrides.internalHost || process.env.PORTAL_INTERNAL_HOST || '127.0.0.1'),

@@ -46,6 +46,8 @@
     showExactKpiTokens: false,
     quotaIntel: null,
     showQuotaIntel: false,
+    quotaCarnival: null,
+    showExactCarnivalTokens: false,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
@@ -1131,10 +1133,13 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && (pendingVisibilityRender || pendingSseRender) && !isPointerDown) {
-      pendingVisibilityRender = false;
-      pendingSseRender = false;
-      renderLeaderboard();
+    if (!document.hidden) {
+      fetchQuotaCarnival();
+      if ((pendingVisibilityRender || pendingSseRender) && !isPointerDown) {
+        pendingVisibilityRender = false;
+        pendingSseRender = false;
+        renderLeaderboard();
+      }
     }
   });
 
@@ -2056,8 +2061,129 @@
     }
   }
 
+  function formatCarnivalPercent(rawPct) {
+    const pct = Math.min(100, Math.max(0, Number(rawPct) || 0));
+    const rounded = Math.round(pct * 10) / 10;
+    return {
+      pct,
+      rounded,
+      text: Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+    };
+  }
+
+  function formatCarnivalTokensLabel(tokenStr) {
+    const formatted = state.showExactCarnivalTokens
+      ? formatExactTokens(tokenStr)
+      : formatTokensDisplay(tokenStr);
+    return `已用 ${formatted} Tokens`;
+  }
+
+  function buildCarnivalBarRow(labelText, rawPct, itemTokensStr, isMulti) {
+    const { pct, rounded, text } = formatCarnivalPercent(rawPct);
+    const row = el('div', isMulti ? 'carnival-bar-row is-multi' : 'carnival-bar-row');
+    row.appendChild(el('span', 'carnival-bar-label', labelText));
+
+    const track = el('div', 'bar-track bar-track-lg carnival-track');
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', isMulti ? `${labelText}周额度进度` : '周额度进度');
+    track.setAttribute('aria-valuemin', '0');
+    track.setAttribute('aria-valuemax', '100');
+    track.setAttribute('aria-valuenow', String(rounded));
+
+    const fill = el('span', 'carnival-fill');
+    const visualPct = pct <= 0 ? 0 : Math.max(1.8, pct);
+    fill.style.width = `${visualPct}%`;
+    fill.dataset.tone = pct >= 85 ? 'hot' : (pct >= 60 ? 'warn' : 'cool');
+    if (pct <= 0) fill.dataset.zero = 'true';
+    track.appendChild(fill);
+    row.appendChild(track);
+
+    if (isMulti && typeof itemTokensStr === 'string') {
+      const itemTok = el('span', 'carnival-item-tokens', state.showExactCarnivalTokens ? formatExactTokens(itemTokensStr) : formatTokensDisplay(itemTokensStr));
+      itemTok.dataset.rawTokens = itemTokensStr;
+      row.appendChild(itemTok);
+    }
+
+    row.appendChild(el('strong', 'carnival-pct', `${text}%`));
+    return row;
+  }
+
+  function renderQuotaCarnival(data) {
+    const section = document.getElementById('quotaCarnivalSection');
+    const cardRoot = document.getElementById('quotaCarnivalCard');
+    if (!section || !cardRoot) return;
+
+    if (!data || typeof data.usedTokens !== 'string') {
+      clearChildren(cardRoot);
+      state.quotaCarnival = null;
+      section.classList.add('is-hidden');
+      return;
+    }
+
+    state.quotaCarnival = data;
+    clearChildren(cardRoot);
+
+    const head = el('div', 'carnival-head');
+    head.appendChild(el('h2', 'carnival-title', '额度狂欢'));
+
+    const tokensBtn = el('button', 'carnival-tokens', formatCarnivalTokensLabel(data.usedTokens));
+    tokensBtn.type = 'button';
+    tokensBtn.title = '点击切换精确 Token 数';
+    tokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
+    tokensBtn.addEventListener('click', () => {
+      if (!state.quotaCarnival) return;
+      state.showExactCarnivalTokens = !state.showExactCarnivalTokens;
+      tokensBtn.textContent = formatCarnivalTokensLabel(state.quotaCarnival.usedTokens);
+      tokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
+      for (const node of cardRoot.querySelectorAll('.carnival-item-tokens')) {
+        const raw = node.dataset.rawTokens;
+        if (typeof raw === 'string') {
+          node.textContent = state.showExactCarnivalTokens
+            ? formatExactTokens(raw)
+            : formatTokensDisplay(raw);
+        }
+      }
+    });
+    head.appendChild(tokensBtn);
+    cardRoot.appendChild(head);
+
+    const items = Array.isArray(data.items) ? data.items : [];
+    const rowsWrap = el('div', 'carnival-rows');
+    if (items.length > 1) {
+      for (const item of items) {
+        const label = (item && item.label) ? String(item.label) : '周额度';
+        const itemPct = item ? item.weeklyUsedPercent : 0;
+        const itemTok = item && typeof item.usedTokens === 'string' ? item.usedTokens : undefined;
+        rowsWrap.appendChild(buildCarnivalBarRow(label, itemPct, itemTok, true));
+      }
+    } else {
+      rowsWrap.appendChild(buildCarnivalBarRow('周额度', data.weeklyUsedPercent, undefined, false));
+    }
+    cardRoot.appendChild(rowsWrap);
+    section.classList.remove('is-hidden');
+  }
+
+  async function fetchQuotaCarnival() {
+    try {
+      const res = await fetch('/portal/api/quota-carnival', { cache: 'no-store' });
+      if (!res.ok) return;
+      const body = await res.json();
+      if (body && body.available && body.data) {
+        renderQuotaCarnival(body.data);
+      } else if (body && body.ok) {
+        renderQuotaCarnival(null);
+      }
+    } catch (_) {
+      // Keep previously rendered quota carnival state if network blips
+    }
+  }
+
   fetchLeaderboardInitial();
   fetchQuotaIntel();
+  fetchQuotaCarnival();
   setInterval(fetchQuotaIntel, 60 * 60 * 1000);
+  setInterval(() => {
+    if (!document.hidden) fetchQuotaCarnival();
+  }, 30 * 1000);
   connectSse();
 })();

@@ -162,6 +162,7 @@ async function setupHarness(opts = {}) {
       persistIntervalMs: opts.persistIntervalMs ?? 200,
       ownerPollIntervalMs: 60000,
       quotaIntelUrl: opts.quotaIntelUrl !== undefined ? opts.quotaIntelUrl : '',
+      ...(opts.sub2apiQuotaFile !== undefined ? { sub2apiQuotaFile: opts.sub2apiQuotaFile } : {}),
       ...opts.configOverrides
     }, {
       testHooks: opts.testHooks || null,
@@ -1418,10 +1419,13 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.28'), true, 'CSS cache-buster v2.28 present');
-  assert.equal(html.includes('/app.js?v=2.28'), true, 'JS cache-buster v2.28 present');
-  assert.equal(html.includes('/cast.js?v=2.28'), true, 'cast.js cache-buster v2.28 present');
-  assert.equal(html.includes('/hits.js?v=2.28'), true, 'hits.js cache-buster v2.28 present');
+  assert.equal(html.includes('/style.css?v=2.30'), true, 'CSS cache-buster v2.30 present');
+  assert.equal(html.includes('/app.js?v=2.30'), true, 'JS cache-buster v2.30 present');
+  assert.equal(html.includes('/cast.js?v=2.30'), true, 'cast.js cache-buster v2.30 present');
+  assert.equal(html.includes('/hits.js?v=2.30'), true, 'hits.js cache-buster v2.30 present');
+  assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
+  assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
+  assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer and poller present');
   assert.equal(js.includes('member-drawer-alltime'), true, 'All-time member drawer full-width model layout present in app.js');
   assert.equal(css.includes('.member-drawer-alltime'), true, 'All-time member drawer layout styles present in style.css');
   assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');
@@ -2090,6 +2094,70 @@ test('Suite 13: v2.29 hot-path fast paths preserve exact semantics and byte acco
     assert.equal(reportedBytes, actualDiskBytes, 'Per-page cached serializedBytesOf must match actual devices.json byte size exactly');
   } finally {
     await hub.stop();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+// =========================================================================
+// SUITE 14: Quota Carnival (/portal/api/quota-carnival & Sub2apiQuotaService)
+// =========================================================================
+test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, strips unknown fields, and handles missing/corrupt files', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'portal-v230-carnival-'));
+  const quotaFile = path.join(tmpDir, 'sub2api-quota.json');
+  const h = await setupHarness({ sub2apiQuotaFile: quotaFile });
+
+  try {
+    // 1. Missing file -> available: false
+    const r0 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
+    assert.equal(r0.status, 200);
+    assert.deepEqual(r0.json, { ok: true, available: false, updatedAt: null, data: null });
+
+    // 2. Write payload (including extraneous secret/PII fields that must be stripped)
+    fs.writeFileSync(quotaFile, JSON.stringify({
+      schemaVersion: 1,
+      updatedAt: '2026-12-20T03:06:35Z',
+      secretLeak: 'must_not_appear',
+      items: [
+        {
+          label: 'Pro 200',
+          usedTokens: '30271039',
+          weeklyUsedPercent: 1,
+          email: 'hidden@example.com',
+          credentials: { token: 'secret' }
+        }
+      ]
+    }), 'utf8');
+    h.portal.sub2apiQuotaService.refreshIfNeeded(true);
+
+    const r1 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
+    assert.equal(r1.status, 200);
+    assert.equal(r1.json.ok, true);
+    assert.equal(r1.json.available, true);
+    assert.equal(r1.json.updatedAt, '2026-12-20T03:06:35Z');
+    assert.equal(r1.json.data.usedTokens, '30271039');
+    assert.equal(r1.json.data.weeklyUsedPercent, 1);
+    assert.deepEqual(r1.json.data.items, [{ label: 'Pro 200', usedTokens: '30271039', weeklyUsedPercent: 1 }]);
+    const rawResp = JSON.stringify(r1.json);
+    assert.equal(rawResp.includes('hidden@example.com'), false, 'PII must be stripped');
+    assert.equal(rawResp.includes('must_not_appear'), false, 'Unknown root fields must be stripped');
+
+    // 3. Corrupt JSON keeps last valid snapshot in memory
+    fs.writeFileSync(quotaFile, '{broken_json', 'utf8');
+    const badRefresh = h.portal.sub2apiQuotaService.refreshIfNeeded(true);
+    assert.equal(badRefresh.ok, false);
+    assert.equal(badRefresh.available, true);
+    const r2 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
+    assert.equal(r2.json.available, true);
+    assert.equal(r2.json.data.usedTokens, '30271039');
+
+    // 4. Removing file resets available to false
+    fs.unlinkSync(quotaFile);
+    h.portal.sub2apiQuotaService.refreshIfNeeded(true);
+    const r3 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
+    assert.equal(r3.json.available, false);
+    assert.equal(r3.json.data, null);
+  } finally {
+    await h.teardown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

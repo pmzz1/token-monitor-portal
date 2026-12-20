@@ -18,6 +18,7 @@ const { FullTenantManager } = require('./tenantManager');
 const { BackupCoordinator } = require('./backupCoordinator');
 const { SnapshotEngine } = require('./snapshotEngine');
 const { QuotaIntelService } = require('./quotaIntel');
+const { Sub2apiQuotaService } = require('./sub2apiQuota');
 const { HubGateway, sendJson, timingSafeEqualText, readBoundedBody } = require('./gateway');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
@@ -64,6 +65,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/portal/api/leaderboard') return 'portal_leaderboard';
   if (pathname === '/portal/api/leaderboard/stream') return 'portal_leaderboard_stream';
   if (pathname === '/portal/api/quota-intel') return 'portal_quota_intel';
+  if (pathname === '/portal/api/quota-carnival') return 'portal_quota_carnival';
   if (pathname === '/portal/api/token-hits') return 'portal_token_hits';
   if (pathname === '/portal/api/register') return 'portal_register';
   if (pathname === '/portal/api/me') return 'portal_me';
@@ -190,6 +192,11 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     url: config.quotaIntelUrl,
     dataDir: config.dataDir,
     pollIntervalMs: config.quotaIntelPollMs,
+    nowFn: testHooks?.nowFn || (() => Date.now())
+  });
+
+  const sub2apiQuotaService = new Sub2apiQuotaService({
+    filePath: config.sub2apiQuotaFile,
     nowFn: testHooks?.nowFn || (() => Date.now())
   });
 
@@ -405,6 +412,10 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
 
     if (method === 'GET' && pathname === '/portal/api/quota-intel') {
       return sendJson(res, 200, quotaIntelService.getPublicPayload());
+    }
+
+    if (method === 'GET' && pathname === '/portal/api/quota-carnival') {
+      return sendJson(res, 200, sub2apiQuotaService.getPublicPayload());
     }
 
     if (pathname === '/portal/api/token-hits') {
@@ -1154,6 +1165,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     // Warm initial snapshot without blocking server bind
     snapshotEngine.scheduleRebuild('startup').catch(() => {});
     quotaIntelService.start();
+    sub2apiQuotaService.refreshIfNeeded(true);
     return {
       port: publicServer.address().port,
       internalPort: internalServer.address().port
@@ -1209,6 +1221,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     avatarService,
     snapshotEngine,
     quotaIntelService,
+    sub2apiQuotaService,
     backupCoordinator,
     gateway,
     publicServer,
