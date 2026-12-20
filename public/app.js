@@ -2075,11 +2075,46 @@
     };
   }
 
-  function formatCarnivalTokensLabel(tokenStr) {
-    const formatted = state.showExactCarnivalTokens
-      ? formatExactTokens(tokenStr)
-      : formatTokensDisplay(tokenStr);
-    return `已用 ${formatted} Tokens`;
+  function estimateSingleWeeklyQuotaBigInt(usedTokensStr, rawPct) {
+    let used;
+    try { used = BigInt(usedTokensStr || '0'); } catch (_) { return null; }
+    const pct = Number(rawPct);
+    if (used <= 0n || !Number.isFinite(pct) || pct <= 0) return null;
+    const clampedPct = Math.min(100, pct);
+    const pctTenths = BigInt(Math.max(1, Math.round(clampedPct * 10)));
+    return (used * 1000n + pctTenths / 2n) / pctTenths;
+  }
+
+  function estimateCarnivalWeeklyTokensStr(data) {
+    if (!data || typeof data !== 'object') return null;
+    const items = Array.isArray(data.items) ? data.items : [];
+    if (items.length > 1) {
+      let sum = 0n;
+      for (const item of items) {
+        const est = estimateSingleWeeklyQuotaBigInt(item && item.usedTokens, item && item.weeklyUsedPercent);
+        if (est === null) {
+          const fallback = estimateSingleWeeklyQuotaBigInt(data.usedTokens, data.weeklyUsedPercent);
+          return fallback ? fallback.toString() : null;
+        }
+        sum += est;
+      }
+      return sum > 0n ? sum.toString() : null;
+    }
+    const single = estimateSingleWeeklyQuotaBigInt(data.usedTokens, data.weeklyUsedPercent);
+    return single ? single.toString() : null;
+  }
+
+  function renderCarnivalTokensContent(tokensBtn, data) {
+    if (!tokensBtn || !data) return;
+    const fmt = state.showExactCarnivalTokens ? formatExactTokens : formatTokensDisplay;
+    const formattedUsed = fmt(data.usedTokens);
+    const estStr = estimateCarnivalWeeklyTokensStr(data);
+    clearChildren(tokensBtn);
+    tokensBtn.appendChild(el('span', 'carnival-tokens-used', `已用 ${formattedUsed}`));
+    if (estStr) {
+      tokensBtn.appendChild(el('span', 'carnival-tokens-est', ` / 预估 ~${fmt(estStr)}`));
+    }
+    tokensBtn.appendChild(el('span', 'carnival-tokens-unit', ' Tokens'));
   }
 
   function buildCarnivalBarRow(labelText, rawPct, itemTokensStr, isMulti) {
@@ -2291,7 +2326,7 @@
       existingRows.length === desiredRowCount &&
       existingIsMulti === isMulti
     ) {
-      existingTokensBtn.textContent = formatCarnivalTokensLabel(data.usedTokens);
+      renderCarnivalTokensContent(existingTokensBtn, data);
       existingTokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
       if (isMulti) {
         items.forEach((item, idx) => {
@@ -2313,14 +2348,15 @@
     const head = el('div', 'carnival-head');
     head.appendChild(el('h2', 'carnival-title', '额度狂欢'));
 
-    const tokensBtn = el('button', 'carnival-tokens', formatCarnivalTokensLabel(data.usedTokens));
+    const tokensBtn = el('button', 'carnival-tokens');
     tokensBtn.type = 'button';
     tokensBtn.title = '点击切换精确 Token 数';
     tokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
+    renderCarnivalTokensContent(tokensBtn, data);
     tokensBtn.addEventListener('click', () => {
       if (!state.quotaCarnival) return;
       state.showExactCarnivalTokens = !state.showExactCarnivalTokens;
-      tokensBtn.textContent = formatCarnivalTokensLabel(state.quotaCarnival.usedTokens);
+      renderCarnivalTokensContent(tokensBtn, state.quotaCarnival);
       tokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
       for (const node of cardRoot.querySelectorAll('.carnival-item-tokens')) {
         const raw = node.dataset.rawTokens;

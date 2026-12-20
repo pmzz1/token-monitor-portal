@@ -1252,6 +1252,11 @@ button, input, select, textarea, a, p, span, li, label, code {
   opacity: 0.78;
 }
 
+.carnival-tokens-est {
+  color: var(--muted);
+  font-weight: 800;
+}
+
 .carnival-tokens:focus-visible {
   outline: 3px solid var(--carnival-cool);
   outline-offset: 4px;
