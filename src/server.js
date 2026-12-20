@@ -66,6 +66,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/portal/api/leaderboard/stream') return 'portal_leaderboard_stream';
   if (pathname === '/portal/api/quota-intel') return 'portal_quota_intel';
   if (pathname === '/portal/api/quota-carnival') return 'portal_quota_carnival';
+  if (pathname === '/portal/api/quota-carnival/like') return 'portal_quota_carnival_like';
   if (pathname === '/portal/api/token-hits') return 'portal_token_hits';
   if (pathname === '/portal/api/register') return 'portal_register';
   if (pathname === '/portal/api/me') return 'portal_me';
@@ -415,7 +416,57 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     }
 
     if (method === 'GET' && pathname === '/portal/api/quota-carnival') {
-      return sendJson(res, 200, sub2apiQuotaService.getPublicPayload());
+      return sendJson(res, 200, {
+        ...sub2apiQuotaService.getPublicPayload(),
+        likes: db.getCarnivalLikes()
+      });
+    }
+
+    if (pathname === '/portal/api/quota-carnival/like') {
+      if (method !== 'POST') {
+        return sendJson(res, 405, { error: 'method_not_allowed' });
+      }
+      const origin = String(req.headers.origin || '').trim();
+      const sfs = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+      if (origin !== config.publicOrigin || (sfs && sfs !== 'same-origin')) {
+        return sendJson(res, 403, { error: 'origin' });
+      }
+      const ct = String(req.headers['content-type'] || '').trim();
+      const ce = String(req.headers['content-encoding'] || '').trim().toLowerCase();
+      if (!/^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i.test(ct) || (ce && ce !== 'identity')) {
+        return sendJson(res, 415, { error: 'unsupported_media_type' });
+      }
+      let buf;
+      try {
+        buf = await readBoundedBody(req, 128, 5000);
+      } catch (err) {
+        if (err.code === 'payload_too_large') return sendJson(res, 413, { error: 'payload_too_large' });
+        return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
+      }
+      if (!buf.length) {
+        return sendJson(res, 400, { error: 'content_length' });
+      }
+      let obj;
+      try {
+        const rawText = buf.toString('utf8');
+        if ((rawText.match(/"id"\s*:/g) || []).length !== 1) {
+          return sendJson(res, 400, { error: 'invalid_like' });
+        }
+        obj = JSON.parse(rawText);
+      } catch (_) {
+        return sendJson(res, 400, { error: 'invalid_like' });
+      }
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)
+        || Object.keys(obj).length !== 1 || !Object.hasOwn(obj, 'id')) {
+        return sendJson(res, 400, { error: 'invalid_like' });
+      }
+      try {
+        const likes = db.recordCarnivalLike(obj.id, testHooks?.carnivalLikeOptions || {});
+        return sendJson(res, 200, { ok: true, likes }, { 'cross-origin-resource-policy': 'same-origin' });
+      } catch (err) {
+        const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
+        return sendJson(res, err.status || 400, { error: err.code || 'invalid_like' }, extra);
+      }
     }
 
     if (pathname === '/portal/api/token-hits') {

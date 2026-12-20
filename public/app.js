@@ -48,6 +48,10 @@
     showQuotaIntel: false,
     quotaCarnival: null,
     showExactCarnivalTokens: false,
+    carnivalMyLikes: 0,
+    carnivalGlobalPrimed: false,
+    carnivalGlobalLikes: 0,
+    carnivalPendingLikes: 0,
     sse: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
@@ -2108,6 +2112,158 @@
     return row;
   }
 
+  const CARNIVAL_MY_LIKES_KEY = 'token-rank:carnival-like:my';
+
+  function readStoredMyLikes() {
+    try {
+      const raw = localStorage.getItem(CARNIVAL_MY_LIKES_KEY);
+      if (!raw) return 0;
+      const n = Number(raw);
+      if (!Number.isFinite(n) || n < 0) return 0;
+      return Math.trunc(n);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function writeStoredMyLikes(count) {
+    try {
+      localStorage.setItem(CARNIVAL_MY_LIKES_KEY, String(Math.max(0, Math.trunc(count))));
+    } catch (_) {
+      // Private browsing or quota errors fall back cleanly to in-memory state
+    }
+  }
+
+  function makeLikeUuid() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID().toLowerCase();
+    }
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
+  function buildCarnivalThumbSvg() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('width', '18');
+    svg.setAttribute('height', '18');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('class', 'carnival-like-icon');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const cuff = document.createElementNS(ns, 'path');
+    cuff.setAttribute('d', 'M7 10v12');
+    const hand = document.createElementNS(ns, 'path');
+    hand.setAttribute('d', 'M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z');
+    svg.append(cuff, hand);
+    return svg;
+  }
+
+  function formatCarnivalGlobalCount() {
+    if (state.carnivalGlobalPrimed) {
+      return formatBigIntWithCommas(BigInt(Math.max(0, state.carnivalGlobalLikes + state.carnivalPendingLikes)));
+    }
+    if (state.carnivalPendingLikes > 0) {
+      return formatBigIntWithCommas(BigInt(Math.max(0, state.carnivalMyLikes)));
+    }
+    return '—';
+  }
+
+  function syncCarnivalLikeUi() {
+    const btn = document.querySelector('#quotaCarnivalCard .carnival-like-btn');
+    if (!btn) return;
+    const isLiked = state.carnivalMyLikes > 0;
+    btn.classList.toggle('is-liked', isLiked);
+    btn.setAttribute('aria-pressed', isLiked ? 'true' : 'false');
+    const myEl = btn.querySelector('.carnival-like-my');
+    if (myEl) {
+      myEl.textContent = formatBigIntWithCommas(BigInt(Math.max(0, state.carnivalMyLikes)));
+    }
+    const globalEl = btn.querySelector('.carnival-like-global');
+    if (globalEl) {
+      globalEl.textContent = formatCarnivalGlobalCount();
+    }
+  }
+
+  async function handleCarnivalLikeClick(btn) {
+    state.carnivalMyLikes = Math.max(state.carnivalMyLikes, readStoredMyLikes()) + 1;
+    writeStoredMyLikes(state.carnivalMyLikes);
+    state.carnivalPendingLikes += 1;
+    syncCarnivalLikeUi();
+
+    btn.classList.remove('is-popped');
+    void btn.offsetWidth;
+    btn.classList.add('is-popped');
+
+    try {
+      const res = await fetch('/portal/api/quota-carnival/like', {
+        method: 'POST',
+        mode: 'same-origin',
+        referrerPolicy: 'strict-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json'
+        },
+        body: JSON.stringify({ id: makeLikeUuid() })
+      });
+      state.carnivalPendingLikes = Math.max(0, state.carnivalPendingLikes - 1);
+      if (res.ok) {
+        const respBody = await res.json();
+        if (respBody && typeof respBody.likes === 'number' && Number.isFinite(respBody.likes) && respBody.likes >= 0) {
+          state.carnivalGlobalPrimed = true;
+          state.carnivalGlobalLikes = Math.max(state.carnivalGlobalLikes, Math.trunc(respBody.likes));
+        }
+      }
+      syncCarnivalLikeUi();
+    } catch (_) {
+      state.carnivalPendingLikes = Math.max(0, state.carnivalPendingLikes - 1);
+      syncCarnivalLikeUi();
+    }
+  }
+
+  function updateCarnivalBarRowInPlace(row, labelText, rawPct, itemTokensStr, isMulti) {
+    const { pct, rounded, text } = formatCarnivalPercent(rawPct);
+    const labelEl = row.querySelector('.carnival-bar-label');
+    if (labelEl) labelEl.textContent = labelText;
+
+    const track = row.querySelector('.carnival-track');
+    if (track) {
+      track.setAttribute('aria-label', isMulti ? `${labelText}周额度进度` : '周额度进度');
+      track.setAttribute('aria-valuenow', String(rounded));
+    }
+
+    const fill = row.querySelector('.carnival-fill');
+    if (fill) {
+      const visualPct = pct <= 0 ? 0 : Math.max(1.8, pct);
+      fill.style.width = `${visualPct}%`;
+      fill.dataset.tone = pct >= 85 ? 'hot' : (pct >= 60 ? 'warn' : 'cool');
+      if (pct <= 0) fill.dataset.zero = 'true';
+      else delete fill.dataset.zero;
+    }
+
+    if (isMulti && typeof itemTokensStr === 'string') {
+      const itemTok = row.querySelector('.carnival-item-tokens');
+      if (itemTok) {
+        itemTok.dataset.rawTokens = itemTokensStr;
+        itemTok.textContent = state.showExactCarnivalTokens
+          ? formatExactTokens(itemTokensStr)
+          : formatTokensDisplay(itemTokensStr);
+      }
+    }
+
+    const pctEl = row.querySelector('.carnival-pct');
+    if (pctEl) pctEl.textContent = `${text}%`;
+  }
+
   function renderQuotaCarnival(data) {
     const section = document.getElementById('quotaCarnivalSection');
     const cardRoot = document.getElementById('quotaCarnivalCard');
@@ -2121,6 +2277,37 @@
     }
 
     state.quotaCarnival = data;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const isMulti = items.length > 1;
+    const desiredRowCount = isMulti ? items.length : 1;
+    const existingRows = cardRoot.querySelectorAll('.carnival-bar-row');
+    const existingTokensBtn = cardRoot.querySelector('.carnival-tokens');
+    const existingLikeBtn = cardRoot.querySelector('.carnival-like-btn');
+    const existingIsMulti = existingRows.length > 0 && existingRows[0].classList.contains('is-multi');
+
+    if (
+      existingTokensBtn &&
+      existingLikeBtn &&
+      existingRows.length === desiredRowCount &&
+      existingIsMulti === isMulti
+    ) {
+      existingTokensBtn.textContent = formatCarnivalTokensLabel(data.usedTokens);
+      existingTokensBtn.setAttribute('aria-pressed', state.showExactCarnivalTokens ? 'true' : 'false');
+      if (isMulti) {
+        items.forEach((item, idx) => {
+          const label = (item && item.label) ? String(item.label) : '周额度';
+          const itemPct = item ? item.weeklyUsedPercent : 0;
+          const itemTok = item && typeof item.usedTokens === 'string' ? item.usedTokens : undefined;
+          updateCarnivalBarRowInPlace(existingRows[idx], label, itemPct, itemTok, true);
+        });
+      } else {
+        updateCarnivalBarRowInPlace(existingRows[0], '周额度', data.weeklyUsedPercent, undefined, false);
+      }
+      syncCarnivalLikeUi();
+      section.classList.remove('is-hidden');
+      return;
+    }
+
     clearChildren(cardRoot);
 
     const head = el('div', 'carnival-head');
@@ -2147,9 +2334,8 @@
     head.appendChild(tokensBtn);
     cardRoot.appendChild(head);
 
-    const items = Array.isArray(data.items) ? data.items : [];
     const rowsWrap = el('div', 'carnival-rows');
-    if (items.length > 1) {
+    if (isMulti) {
       for (const item of items) {
         const label = (item && item.label) ? String(item.label) : '周额度';
         const itemPct = item ? item.weeklyUsedPercent : 0;
@@ -2160,7 +2346,32 @@
       rowsWrap.appendChild(buildCarnivalBarRow('周额度', data.weeklyUsedPercent, undefined, false));
     }
     cardRoot.appendChild(rowsWrap);
-    cardRoot.appendChild(el('p', 'carnival-credit', '感谢韩圣开源 🙏🙏🙏'));
+
+    const foot = el('div', 'carnival-foot');
+    foot.appendChild(el('p', 'carnival-credit', '感谢韩圣开源 🙏🙏🙏'));
+
+    const isLiked = state.carnivalMyLikes > 0;
+    const likeBtn = el('button', isLiked ? 'carnival-like-btn is-liked' : 'carnival-like-btn');
+    likeBtn.type = 'button';
+    likeBtn.setAttribute('aria-label', '点赞感谢');
+    likeBtn.setAttribute('aria-pressed', isLiked ? 'true' : 'false');
+
+    const myStat = el('span', 'carnival-like-stat');
+    myStat.append('我的 ', el('b', 'carnival-like-my', formatBigIntWithCommas(BigInt(Math.max(0, state.carnivalMyLikes)))));
+
+    const globalStat = el('span', 'carnival-like-stat');
+    globalStat.append('全球 ', el('b', 'carnival-like-global', formatCarnivalGlobalCount()));
+
+    likeBtn.append(
+      buildCarnivalThumbSvg(),
+      el('span', 'carnival-like-label', '赞'),
+      myStat,
+      globalStat
+    );
+    likeBtn.addEventListener('click', () => handleCarnivalLikeClick(likeBtn));
+    foot.appendChild(likeBtn);
+
+    cardRoot.appendChild(foot);
     section.classList.remove('is-hidden');
   }
 
@@ -2169,6 +2380,10 @@
       const res = await fetch('/portal/api/quota-carnival', { cache: 'no-store' });
       if (!res.ok) return;
       const body = await res.json();
+      if (body && typeof body.likes === 'number' && Number.isFinite(body.likes) && body.likes >= 0) {
+        state.carnivalGlobalPrimed = true;
+        state.carnivalGlobalLikes = Math.max(state.carnivalGlobalLikes, Math.trunc(body.likes));
+      }
       if (body && body.available && body.data) {
         renderQuotaCarnival(body.data);
       } else if (body && body.ok) {
@@ -2178,6 +2393,17 @@
       // Keep previously rendered quota carnival state if network blips
     }
   }
+
+  state.carnivalMyLikes = readStoredMyLikes();
+  window.addEventListener('storage', (ev) => {
+    if (ev && ev.key === CARNIVAL_MY_LIKES_KEY) {
+      const stored = readStoredMyLikes();
+      if (stored !== state.carnivalMyLikes) {
+        state.carnivalMyLikes = stored;
+        syncCarnivalLikeUi();
+      }
+    }
+  });
 
   fetchLeaderboardInitial();
   fetchQuotaIntel();

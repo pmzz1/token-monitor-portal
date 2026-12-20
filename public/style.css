@@ -1332,12 +1332,108 @@ button, input, select, textarea, a, p, span, li, label, code {
   min-width: 3ch;
 }
 
+.carnival-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: -2px;
+  min-width: 0;
+}
+
 .carnival-credit {
-  margin: -4px 0 0;
+  margin: 0;
   font-size: 15px;
   font-weight: 700;
   line-height: 1.35;
   color: var(--muted);
+}
+
+.carnival-like-btn {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 6px 14px;
+  font-size: 15px;
+  font-weight: 800;
+  line-height: 1.25;
+  border: 2.5px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 3px 3px 0 var(--border);
+  cursor: pointer;
+  margin-left: auto;
+  max-width: 100%;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.carnival-like-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 var(--border);
+}
+
+.carnival-like-btn:active {
+  transform: translate(1.5px, 1.5px);
+  box-shadow: 1.5px 1.5px 0 var(--border);
+}
+
+.carnival-like-btn:focus-visible {
+  outline: 3px solid var(--carnival-cool);
+  outline-offset: 3px;
+}
+
+.carnival-like-btn.is-liked {
+  background: var(--yellow);
+  color: #111115;
+}
+
+.carnival-like-btn.is-popped {
+  animation: carnival-like-pop 0.34s cubic-bezier(0.18, 0.89, 0.32, 1.28);
+}
+
+.carnival-like-icon {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.carnival-like-btn.is-liked .carnival-like-icon path:last-child {
+  fill: currentColor;
+  fill-opacity: 0.16;
+}
+
+.carnival-like-label {
+  white-space: nowrap;
+}
+
+.carnival-like-stat {
+  font-weight: 700;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.carnival-like-my,
+.carnival-like-global {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 900;
+}
+
+@keyframes carnival-like-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.16) rotate(-3deg); }
+  72% { transform: scale(0.96) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .carnival-like-btn.is-popped {
+    animation: none;
+  }
 }
 
 @media (max-width: 600px) {
@@ -1374,9 +1470,21 @@ button, input, select, textarea, a, p, span, li, label, code {
   .carnival-pct {
     font-size: 18px;
   }
+  .carnival-foot {
+    gap: 8px 12px;
+  }
   .carnival-credit {
-    margin-top: -2px;
+    margin: 0;
     font-size: 14px;
+  }
+  .carnival-like-btn {
+    padding: 5px 12px;
+    font-size: 14px;
+    gap: 4px 8px;
+  }
+  .carnival-like-icon {
+    width: 16px;
+    height: 16px;
   }
 }
 

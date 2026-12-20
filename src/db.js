@@ -160,12 +160,22 @@ class PortalDatabase {
         epoch INTEGER NOT NULL,
         n INTEGER NOT NULL CHECK(n >= 0)
       ) WITHOUT ROWID;
+
+      CREATE TABLE IF NOT EXISTS carnival_like_totals (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        n INTEGER NOT NULL DEFAULT 0 CHECK(n >= 0)
+      );
+
+      CREATE TABLE IF NOT EXISTS carnival_like_events (
+        id TEXT PRIMARY KEY
+      ) WITHOUT ROWID;
     `);
 
     const seedTap = this.db.prepare('INSERT OR IGNORE INTO tap_totals(character, n) VALUES (?, 0)');
     for (const ch of TAP_CHARACTERS) {
       seedTap.run(ch);
     }
+    this.db.prepare('INSERT OR IGNORE INTO carnival_like_totals(id, n) VALUES (1, 0)').run();
 
     // Enforce minimum compatible schema version gate.
     const minRow = this.db.prepare("SELECT value FROM meta WHERE key = 'min_compatible_schema_version'").get();
@@ -865,6 +875,56 @@ class PortalDatabase {
       this.db.prepare('UPDATE tap_totals SET n = n + 1 WHERE character = ?').run(character);
       counts[character] += 1;
       return counts;
+    });
+  }
+
+  // --- Quota Carnival global like counter (does not bump policy_backup_rev) ---
+  getCarnivalLikes() {
+    const row = this.db.prepare('SELECT n FROM carnival_like_totals WHERE id = 1').get();
+    return Number(row?.n || 0);
+  }
+
+  recordCarnivalLike(likeId, {
+    nowSec = Math.floor(Date.now() / 1000),
+    perMinute = 300,
+    perHour = 10000,
+    maxEvents = 2_000_000
+  } = {}) {
+    if (typeof likeId !== 'string' || !TAP_UUID_RE.test(likeId)) {
+      throw Object.assign(new Error('invalid_like'), { status: 400, code: 'invalid_like' });
+    }
+    return this._inTransaction(() => {
+      const existing = this.db.prepare('SELECT id FROM carnival_like_events WHERE id = ?').get(likeId);
+      if (existing) {
+        return this.getCarnivalLikes();
+      }
+      const current = this.getCarnivalLikes();
+      if (current >= maxEvents) {
+        throw Object.assign(new Error('counter_capacity'), { status: 503, code: 'counter_capacity' });
+      }
+      const charge = (scope, windowSec, limit) => {
+        let epoch = Math.floor(nowSec / windowSec);
+        const prev = this.db.prepare('SELECT epoch, n FROM tap_budgets WHERE scope = ?').get(scope);
+        let n = 0;
+        if (prev && prev.epoch >= epoch) {
+          epoch = prev.epoch;
+          n = prev.n;
+        }
+        if (n >= limit) {
+          const retryAfter = Math.max(1, (epoch + 1) * windowSec - nowSec);
+          throw Object.assign(new Error('rate_limited'), { status: 429, code: 'rate_limited', retryAfter });
+        }
+        this.db.prepare(`
+          INSERT INTO tap_budgets(scope, epoch, n) VALUES (?, ?, ?)
+          ON CONFLICT(scope) DO UPDATE SET epoch = excluded.epoch, n = excluded.n
+        `).run(scope, epoch, n + 1);
+      };
+      charge('minute:carnival_like', 60, perMinute);
+      charge('hour:carnival_like', 3600, perHour);
+
+      this.db.prepare('INSERT INTO carnival_like_events(id) VALUES (?)').run(likeId);
+      this.db.prepare('UPDATE carnival_like_totals SET n = n + 1 WHERE id = 1').run();
+      return current + 1;
     });
   }
 

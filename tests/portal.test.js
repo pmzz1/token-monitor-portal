@@ -1419,13 +1419,14 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.31'), true, 'CSS cache-buster v2.31 present');
-  assert.equal(html.includes('/app.js?v=2.31'), true, 'JS cache-buster v2.31 present');
-  assert.equal(html.includes('/cast.js?v=2.31'), true, 'cast.js cache-buster v2.31 present');
-  assert.equal(html.includes('/hits.js?v=2.31'), true, 'hits.js cache-buster v2.31 present');
+  assert.equal(html.includes('/style.css?v=2.32'), true, 'CSS cache-buster v2.32 present');
+  assert.equal(html.includes('/app.js?v=2.32'), true, 'JS cache-buster v2.32 present');
+  assert.equal(html.includes('/cast.js?v=2.32'), true, 'cast.js cache-buster v2.32 present');
+  assert.equal(html.includes('/hits.js?v=2.32'), true, 'hits.js cache-buster v2.32 present');
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
   assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('感谢韩圣开源 🙏🙏🙏') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer, credit line and poller present');
+  assert.equal(js.includes('/portal/api/quota-carnival/like') && js.includes('carnival-like-btn') && js.includes('carnival-like-my') && js.includes('carnival-like-global'), true, 'Carnival local + global like button present');
   assert.equal(js.includes('member-drawer-alltime'), true, 'All-time member drawer full-width model layout present in app.js');
   assert.equal(css.includes('.member-drawer-alltime'), true, 'All-time member drawer layout styles present in style.css');
   assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');
@@ -2107,10 +2108,10 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
   const h = await setupHarness({ sub2apiQuotaFile: quotaFile });
 
   try {
-    // 1. Missing file -> available: false
+    // 1. Missing file -> available: false, likes: 0
     const r0 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
     assert.equal(r0.status, 200);
-    assert.deepEqual(r0.json, { ok: true, available: false, updatedAt: null, data: null });
+    assert.deepEqual(r0.json, { ok: true, available: false, updatedAt: null, data: null, likes: 0 });
 
     // 2. Write payload (including extraneous secret/PII fields that must be stripped)
     fs.writeFileSync(quotaFile, JSON.stringify({
@@ -2150,12 +2151,57 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
     assert.equal(r2.json.available, true);
     assert.equal(r2.json.data.usedTokens, '30271039');
 
-    // 4. Removing file resets available to false
+    // 4. Removing file resets available to false while keeping persistent global likes
     fs.unlinkSync(quotaFile);
     h.portal.sub2apiQuotaService.refreshIfNeeded(true);
+
+    const likeId1 = '11111111-1111-4111-8111-111111111111';
+    const badOrigin = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/quota-carnival/like',
+      headers: { origin: 'https://evil.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: likeId1 })
+    });
+    assert.equal(badOrigin.status, 403);
+
+    const okLike = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/quota-carnival/like',
+      headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: likeId1 })
+    });
+    assert.equal(okLike.status, 200);
+    assert.deepEqual(okLike.json, { ok: true, likes: 1 });
+
+    // Idempotent replay of same UUID stays at 1
+    const replayLike = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/quota-carnival/like',
+      headers: { origin: ORIGIN, 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' },
+      body: JSON.stringify({ id: likeId1 })
+    });
+    assert.equal(replayLike.status, 200);
+    assert.deepEqual(replayLike.json, { ok: true, likes: 1 });
+
+    // Malformed / duplicate key rejected with 400
+    const badBody = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/quota-carnival/like',
+      headers: { origin: ORIGIN, 'content-type': 'application/json' },
+      body: '{"id":"22222222-2222-4222-8222-222222222222","id":"33333333-3333-4333-8333-333333333333"}'
+    });
+    assert.equal(badBody.status, 400);
+
     const r3 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
     assert.equal(r3.json.available, false);
     assert.equal(r3.json.data, null);
+    assert.equal(r3.json.likes, 1);
+
+    // 5. Rate-limit enforcement on db.recordCarnivalLike
+    const baseSec = Math.floor(Date.now() / 1000) + 120;
+    h.portal.db.recordCarnivalLike('22222222-2222-4222-8222-222222222222', { nowSec: baseSec, perMinute: 2 });
+    h.portal.db.recordCarnivalLike('33333333-3333-4333-8333-333333333333', { nowSec: baseSec, perMinute: 2 });
+    assert.throws(
+      () => h.portal.db.recordCarnivalLike('44444444-4444-4444-8444-444444444444', { nowSec: baseSec, perMinute: 2 }),
+      (err) => err.status === 429 && err.code === 'rate_limited' && err.retryAfter >= 1
+    );
+    assert.equal(h.portal.db.getCarnivalLikes(), 3);
   } finally {
     await h.teardown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
