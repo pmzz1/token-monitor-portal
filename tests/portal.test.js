@@ -1419,13 +1419,13 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.30'), true, 'CSS cache-buster v2.30 present');
-  assert.equal(html.includes('/app.js?v=2.30'), true, 'JS cache-buster v2.30 present');
-  assert.equal(html.includes('/cast.js?v=2.30'), true, 'cast.js cache-buster v2.30 present');
-  assert.equal(html.includes('/hits.js?v=2.30'), true, 'hits.js cache-buster v2.30 present');
+  assert.equal(html.includes('/style.css?v=2.31'), true, 'CSS cache-buster v2.31 present');
+  assert.equal(html.includes('/app.js?v=2.31'), true, 'JS cache-buster v2.31 present');
+  assert.equal(html.includes('/cast.js?v=2.31'), true, 'cast.js cache-buster v2.31 present');
+  assert.equal(html.includes('/hits.js?v=2.31'), true, 'hits.js cache-buster v2.31 present');
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
-  assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer and poller present');
+  assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('感谢韩圣开源 🙏🙏🙏') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer, credit line and poller present');
   assert.equal(js.includes('member-drawer-alltime'), true, 'All-time member drawer full-width model layout present in app.js');
   assert.equal(css.includes('.member-drawer-alltime'), true, 'All-time member drawer layout styles present in style.css');
   assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');

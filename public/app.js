@@ -2160,6 +2160,7 @@
       rowsWrap.appendChild(buildCarnivalBarRow('周额度', data.weeklyUsedPercent, undefined, false));
     }
     cardRoot.appendChild(rowsWrap);
+    cardRoot.appendChild(el('p', 'carnival-credit', '感谢韩圣开源 🙏🙏🙏'));
     section.classList.remove('is-hidden');
   }
 

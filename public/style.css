@@ -1332,6 +1332,14 @@ button, input, select, textarea, a, p, span, li, label, code {
   min-width: 3ch;
 }
 
+.carnival-credit {
+  margin: -4px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
 @media (max-width: 600px) {
   .carnival-card {
     padding: 18px 16px;
@@ -1365,6 +1373,10 @@ button, input, select, textarea, a, p, span, li, label, code {
   }
   .carnival-pct {
     font-size: 18px;
+  }
+  .carnival-credit {
+    margin-top: -2px;
+    font-size: 14px;
   }
 }
 
