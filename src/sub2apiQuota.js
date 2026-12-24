@@ -5,6 +5,7 @@ const path = require('node:path');
 
 const MAX_QUOTA_FILE_BYTES = 64 * 1024;
 const TOKEN_DECIMAL_RE = /^\d{1,24}$/;
+const MAX_RANK_GROUP = 100;
 
 function cleanLabel(raw, maxLen = 32) {
   if (raw === undefined || raw === null) return '';
@@ -29,6 +30,29 @@ function sanitizePercent(raw) {
   if (!Number.isFinite(n)) return null;
   const clamped = Math.min(100, Math.max(0, n));
   return Math.round(clamped * 10) / 10;
+}
+
+// A malformed ranking must not hide a valid quota or skew the share denominator.
+// Check uniqueness internally. The public order conveys rank without group IDs.
+function sanitizeRanking(raw, totalTokens) {
+  if (!Array.isArray(raw) || raw.length > MAX_RANK_GROUP + 1) return undefined;
+  const groups = new Set();
+  const ranking = [];
+  let sum = 0n;
+  for (const row of raw) {
+    const group = row?.group;
+    if (!Number.isInteger(group) || group < 0 || group > MAX_RANK_GROUP || groups.has(group)) return undefined;
+    if (typeof row.usedTokens !== 'string' || !TOKEN_DECIMAL_RE.test(row.usedTokens)) return undefined;
+    const tokens = BigInt(row.usedTokens);
+    if (tokens === 0n) return undefined;
+    sum += tokens;
+    if (sum > totalTokens) return undefined;
+    groups.add(group);
+    ranking.push(tokens);
+  }
+  return ranking
+    .sort((a, b) => a === b ? 0 : a > b ? -1 : 1)
+    .map(tokens => ({ usedTokens: tokens.toString() }));
 }
 
 function sanitizeSub2apiQuotaPayload(raw) {
@@ -62,13 +86,15 @@ function sanitizeSub2apiQuotaPayload(raw) {
 
   const avgPct = Math.round((weightedPctSum / items.length) * 10) / 10;
   const updatedAt = cleanLabel(raw.updatedAt, 40) || null;
+  const ranking = sanitizeRanking(raw.ranking, totalTokens);
 
   return {
     updatedAt,
     data: {
       usedTokens: totalTokens.toString(),
       weeklyUsedPercent: items.length === 1 ? items[0].weeklyUsedPercent : avgPct,
-      items
+      items,
+      ...(ranking !== undefined ? { ranking } : {})
     }
   };
 }

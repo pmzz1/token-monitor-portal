@@ -11,6 +11,7 @@ const zlib = require('node:zlib');
 const { createHub } = require('../vendored/src/hub/server');
 const { createPortalServer } = require('../src/server');
 const { QuotaIntelService } = require('../src/quotaIntel');
+const { sanitizeSub2apiQuotaPayload } = require('../src/sub2apiQuota');
 const { acquireInstanceLock } = require('../src/instanceLock');
 const { reconcileRestoredData } = require('../src/backupCoordinator');
 const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
@@ -241,7 +242,7 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthAnon.json.ok, true);
     assert.equal(healthAnon.json.version, 1);
     assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthAnon.json.hubBuild?.coreRevision, 171);
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 176);
     assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 23);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
@@ -290,7 +291,7 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthMin.status, 200);
     assert.equal(healthMin.json.version, 1);
     assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthMin.json.hubBuild?.coreRevision, 171);
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 176);
     assert.equal(healthMin.json.hubBuild?.runtimeRevision, 23);
 
     const gzipReq = await httpReq({
@@ -548,10 +549,10 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     assert.ok(events.some((e) => e.event_type === 'register' && e.accepted_full_sync === 0));
     assert.ok(events.some((e) => e.event_type === 'enable_full_sync' && e.accepted_full_sync === 1));
 
-    // Upgraded full tenant supports v0.109.0+ hubBuild and v2 subscriptions write route
+    // Upgraded full tenant supports v0.111.0+ hubBuild and v2 subscriptions write route
     const fullHealth = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${winner.key}` } });
     assert.equal(fullHealth.status, 200);
-    assert.ok(fullHealth.json.hubBuild.coreRevision >= 171);
+    assert.ok(fullHealth.json.hubBuild.coreRevision >= 176);
     assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 23);
     const v1SubPut = await httpReq({
       port: h.port, method: 'PUT', path: '/api/subscriptions',
@@ -1398,7 +1399,7 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('fonts.googleapis.com'), false, 'Zero external Google Fonts');
   assert.equal(html.includes('fonts.gstatic.com'), false, 'Zero external font CDN');
   assert.equal(html.includes('style="'), false, 'Zero inline styles (strict CSP style-src self)');
-  assert.equal(html.includes('<title>TOKEN RANK</title>'), true, 'Title updated to TOKEN RANK');
+  assert.equal(html.includes('<title>Token Rank</title>'), true, 'Title updated to Token Rank');
   assert.equal(html.includes('>TOKEN RANK</h1>'), true, 'Header updated to TOKEN RANK');
   assert.equal(html.includes('data-period="today"') && html.includes('>日榜<'), true, 'Daily leaderboard tab present');
   assert.equal(html.includes('data-period="week"') && html.includes('>周榜<'), true, 'Weekly leaderboard tab present');
@@ -1419,14 +1420,17 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.equal(html.includes('/style.css?v=2.33'), true, 'CSS cache-buster v2.33 present');
-  assert.equal(html.includes('/app.js?v=2.33'), true, 'JS cache-buster v2.33 present');
-  assert.equal(html.includes('/cast.js?v=2.33'), true, 'cast.js cache-buster v2.33 present');
-  assert.equal(html.includes('/hits.js?v=2.33'), true, 'hits.js cache-buster v2.33 present');
+  assert.ok(html.includes('/style.css?v=2.40'), 'style.css cache-buster v2.40 present');
+  for (const asset of ['app.js', 'cast.js', 'hits.js']) {
+    assert.ok(html.includes('/' + asset + '?v=2.36'), asset + ' cache-buster v2.36 present');
+  }
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
   assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('感谢韩圣开源 🙏🙏🙏') && js.includes('预估 ~') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer, weekly estimate, credit line and poller present');
   assert.equal(js.includes('/portal/api/quota-carnival/like') && js.includes('carnival-like-btn') && js.includes('carnival-like-my') && js.includes('carnival-like-global'), true, 'Carnival local + global like button present');
+  assert.ok(js.includes('carnivalRankingToggle') && js.includes('用量排行 ▾') &&
+    js.includes('showCarnivalRanking: false') && js.includes('formatCarnivalTokens'), 'Carnival ranking defaults to collapsed with M/B display');
+  assert.ok(!js.includes('carnival-rank-name') && !js.includes('设备组'), 'No device labels in the ranking');
   assert.equal(js.includes('member-drawer-alltime'), true, 'All-time member drawer full-width model layout present in app.js');
   assert.equal(css.includes('.member-drawer-alltime'), true, 'All-time member drawer layout styles present in style.css');
   assert.equal(js.includes('avatarBlobMap'), true, 'Avatar Blob cache present to prevent no-store image reload thrash');
@@ -2118,6 +2122,10 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
       schemaVersion: 1,
       updatedAt: '2026-12-20T03:06:35Z',
       secretLeak: 'must_not_appear',
+      ranking: [
+        { group: 1, usedTokens: '10271039', label: 'must_not_appear', session: 'must_not_appear' },
+        { group: 2, usedTokens: '20000000', ip: 'must_not_appear', client: 'must_not_appear' }
+      ],
       items: [
         {
           label: 'Pro 200',
@@ -2138,6 +2146,10 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
     assert.equal(r1.json.data.usedTokens, '30271039');
     assert.equal(r1.json.data.weeklyUsedPercent, 1);
     assert.deepEqual(r1.json.data.items, [{ label: 'Pro 200', usedTokens: '30271039', weeklyUsedPercent: 1 }]);
+    assert.deepEqual(r1.json.data.ranking, [
+      { usedTokens: '20000000' },
+      { usedTokens: '10271039' }
+    ]);
     const rawResp = JSON.stringify(r1.json);
     assert.equal(rawResp.includes('hidden@example.com'), false, 'PII must be stripped');
     assert.equal(rawResp.includes('must_not_appear'), false, 'Unknown root fields must be stripped');
@@ -2150,6 +2162,7 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
     const r2 = await httpReq({ port: h.port, path: '/portal/api/quota-carnival' });
     assert.equal(r2.json.available, true);
     assert.equal(r2.json.data.usedTokens, '30271039');
+    assert.deepEqual(r2.json.data.ranking, r1.json.data.ranking);
 
     // 4. Removing file resets available to false while keeping persistent global likes
     fs.unlinkSync(quotaFile);
@@ -2205,5 +2218,33 @@ test('Suite 14: Sub2apiQuotaService serves sanitized weekly quota & tokens, stri
   } finally {
     await h.teardown();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Suite 15: Carnival ranking is optional, bounded, anonymous and sorted with exact integers', () => {
+  const base = { items: [{ label: 'Pro 200', usedTokens: '20000000000000000', weeklyUsedPercent: 25 }] };
+  const clean = ranking => sanitizeSub2apiQuotaPayload({ ...base, ranking }).data;
+  const original = sanitizeSub2apiQuotaPayload(base).data;
+  assert.equal(Object.hasOwn(original, 'ranking'), false);
+  assert.deepEqual(clean([]).ranking, []);
+  assert.deepEqual(clean([
+    { group: 3, usedTokens: '9007199254740992' },
+    { group: 4, usedTokens: '9007199254740993' },
+    { group: 7, usedTokens: '001' },
+    { group: 0, usedTokens: '1' }
+  ]).ranking, [
+    { usedTokens: '9007199254740993' },
+    { usedTokens: '9007199254740992' },
+    { usedTokens: '1' },
+    { usedTokens: '1' }
+  ]);
+  const valid = { group: 1, usedTokens: '1' };
+  for (const invalid of [
+    null, {}, [null], [valid, valid], [valid, { group: 2, usedTokens: base.items[0].usedTokens }],
+    ...[-1, 101, 1.5, '1', null].map(group => [{ ...valid, group }]),
+    ...['-1', '0', '1.5', '1e6', 'invalid', 100, null, ['1']].map(usedTokens => [{ ...valid, usedTokens }]),
+    Array.from({ length: 102 }, (_, group) => ({ group, usedTokens: '1' }))
+  ]) {
+    assert.deepEqual(clean(invalid), original, 'Reject the full invalid ranking and retain account totals');
   }
 });

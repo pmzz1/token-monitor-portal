@@ -1,29 +1,32 @@
 :root {
-  --bg: #FFFDF7;
-  --surface: #FFFFFF;
-  --surface-alt: #F7F4EC;
-  --ink: #111115;
-  --muted: #4A4A55;
-  --border: #111115;
-  --shadow: 5px 5px 0 #111115;
-  --pink: #FF4D9D;
-  --yellow: #FFD000;
-  --blue: #1E5EFF;
-  --red: #FF2E3B;
-  --cyan: #00D2FF;
-  --ok: #139A43;
-  --font-sans: "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
-  --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", ui-monospace, monospace;
+  --bg: var(--ds-bg);
+  --surface: var(--ds-surface);
+  --surface-alt: var(--ds-surface-alt);
+  --ink: var(--ds-ink);
+  --muted: var(--ds-muted);
+  --border: var(--ds-line);
+  --shadow: var(--ds-shadow-card);
+  --shadow-ctl: var(--ds-shadow-ctl);
+  --pink: var(--ds-pink);
+  --yellow: var(--ds-yellow);
+  --blue: var(--ds-blue);
+  --red: var(--ds-red);
+  --cyan: var(--ds-cyan);
+  --ok: var(--ds-ok);
+  --font-display: var(--ds-font-display);
+  --font-sans: var(--ds-font-body);
+  --font-mono: var(--ds-font-mono);
 }
 
 [data-theme="dark"] {
-  --bg: #131318;
-  --surface: #1D1D25;
-  --surface-alt: #252530;
-  --ink: #FAF8F2;
-  --muted: #C2C0CC;
-  --border: #FAF8F2;
-  --shadow: 5px 5px 0 #FF4D9D;
+  --bg: var(--ds-bg);
+  --surface: var(--ds-surface);
+  --surface-alt: var(--ds-surface-alt);
+  --ink: var(--ds-ink);
+  --muted: var(--ds-muted);
+  --border: var(--ds-line);
+  --shadow: var(--ds-shadow-card);
+  --shadow-ctl: var(--ds-shadow-ctl);
 }
 
 * {
@@ -52,9 +55,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .kessoku-top-bars {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  height: 10px;
+  display: none;
 }
 .k-pink { background: var(--pink); }
 .k-yellow { background: var(--yellow); }
@@ -79,30 +80,25 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .brand-group {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 18px;
+  gap: 8px 20px;
+  min-width: 0;
 }
 
-.twin-cubes {
-  flex-shrink: 0;
-}
-
-.brand-title {
-  margin: 0;
-  font-size: 35px;
-  font-weight: 900;
-  letter-spacing: 0.03em;
-  line-height: 1.15;
+.brand-title.ds-masthead-wordmark {
+  font-size: clamp(28px, 3vw, 38px);
 }
 
 .live-status {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--muted);
-  margin-top: 3px;
+  margin-top: 2px;
+  white-space: nowrap;
 }
 
 .status-dot {
@@ -130,12 +126,13 @@ button, input, select, textarea, a, p, span, li, label, code {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 13px 22px;
+  min-height: 44px;
+  padding: 10px 22px;
   font-size: 20px;
   font-weight: 800;
-  border: 3px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 4px 4px 0 var(--border);
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  box-shadow: var(--ds-shadow-ctl);
   cursor: pointer;
   text-decoration: none;
   color: var(--ink);
@@ -144,13 +141,13 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .btn:hover:not(:disabled) {
-  transform: translate(-1px, -1px);
-  box-shadow: 5px 5px 0 var(--border);
+  transform: var(--ds-lift);
+  box-shadow: var(--ds-shadow-card);
 }
 
 .btn:active:not(:disabled) {
-  transform: translate(2px, 2px);
-  box-shadow: 2px 2px 0 var(--border);
+  transform: var(--ds-press);
+  box-shadow: none;
 }
 
 .btn:disabled {
@@ -176,9 +173,9 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .zine-card {
   background: var(--surface);
-  border: 3px solid var(--border);
-  border-radius: 15px;
-  box-shadow: var(--shadow);
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-radius: var(--ds-r-card);
+  box-shadow: var(--ds-shadow-card);
 }
 
 .overview-head {
@@ -202,16 +199,17 @@ button, input, select, textarea, a, p, span, li, label, code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 13px 28px;
+  min-height: 44px;
+  padding: 10px 26px;
   font-size: 20px;
   font-weight: 800;
   line-height: 1.35;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--surface);
   color: var(--ink);
   cursor: pointer;
-  box-shadow: 4px 4px 0 var(--border);
+  box-shadow: var(--ds-shadow-ctl);
 }
 
 .overview-controls .btn {
@@ -295,6 +293,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .section-title {
   margin: 0;
+  font-family: var(--ds-font-display);
   font-size: 30px;
   font-weight: 900;
 }
@@ -348,8 +347,8 @@ button, input, select, textarea, a, p, span, li, label, code {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   font-family: var(--font-mono);
   font-size: 22px;
   font-weight: 900;
@@ -363,8 +362,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 .avatar-box {
   width: 60px;
   height: 60px;
-  border-radius: 12px;
-  border: 3px solid var(--border);
+  border-radius: var(--ds-r-img);
+  border: var(--ds-bw-card) solid var(--ds-line);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -661,9 +660,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   max-width: 100%;
   min-width: 0;
   background: var(--surface);
-  border: 2.5px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 3px 3px 0 var(--border);
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-card);
+  box-shadow: var(--ds-shadow-ctl);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -748,7 +747,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .btn-compact {
   padding: 9px 20px;
   font-size: 18px;
-  box-shadow: 3px 3px 0 var(--border);
+  box-shadow: var(--ds-shadow-ctl);
 }
 
 .chart-svg {
@@ -807,6 +806,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .modal-title {
   margin: 0;
+  font-family: var(--ds-font-display);
   font-size: 28px;
   font-weight: 900;
 }
@@ -839,10 +839,16 @@ button, input, select, textarea, a, p, span, li, label, code {
   width: 100%;
   padding: 15px 18px;
   font-size: 20px;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--surface);
   color: var(--ink);
+}
+
+.text-input:focus,
+.text-input:focus-visible {
+  outline: 3px solid var(--ds-yellow);
+  outline-offset: 1px;
 }
 
 .input-narrow {
@@ -867,8 +873,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .notice-box {
   padding: 18px 20px;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--surface-alt);
   font-size: 18px;
   font-weight: 600;
@@ -878,8 +884,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 .error-banner {
   margin: 0;
   padding: 15px 18px;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--red);
   color: #FFFFFF;
   font-size: 19px;
@@ -888,8 +894,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .success-banner {
   padding: 15px 18px;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--yellow);
   color: #111115;
   font-size: 19px;
@@ -910,8 +916,8 @@ button, input, select, textarea, a, p, span, li, label, code {
   justify-content: space-between;
   gap: 12px;
   padding: 15px 18px;
-  border: 3px solid var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
   background: var(--surface-alt);
 }
 
@@ -924,8 +930,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .setup-guide {
   padding: 18px 20px;
-  border: 3px dashed var(--border);
-  border-radius: 10px;
+  border: var(--ds-bw-ctl) dashed var(--ds-line);
+  border-radius: var(--ds-r-ctl);
 }
 
 .guide-title {
@@ -959,8 +965,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 .avatar-preview {
   width: 80px;
   height: 80px;
-  border-radius: 12px;
-  border: 3px solid var(--border);
+  border-radius: var(--ds-r-img);
+  border: var(--ds-bw-card) solid var(--ds-line);
   object-fit: cover;
 }
 
@@ -978,8 +984,8 @@ button, input, select, textarea, a, p, span, li, label, code {
 .color-swatch {
   width: 50px;
   height: 50px;
-  border-radius: 10px;
-  border: 3px solid var(--border);
+  border-radius: var(--ds-r-ctl);
+  border: var(--ds-bw-ctl) solid var(--ds-line);
   cursor: pointer;
 }
 
@@ -1093,14 +1099,22 @@ button, input, select, textarea, a, p, span, li, label, code {
     padding-left: 16px;
     padding-right: 16px;
   }
-  .brand-title {
-    font-size: 26px;
+  .brand-group {
+    gap: 8px 12px;
+  }
+  .brand-title.ds-masthead-wordmark {
+    font-size: clamp(23px, 6.8vw, 29px);
+  }
+  .live-status {
+    font-size: 15px;
   }
   .btn, .period-tab {
-    padding: 10px 16px;
+    min-height: 40px;
+    padding: 8px 16px;
     font-size: 16px;
   }
   .btn-compact {
+    min-height: 40px;
     padding: 8px 16px;
     font-size: 16px;
   }
@@ -1108,9 +1122,10 @@ button, input, select, textarea, a, p, span, li, label, code {
     gap: 8px;
   }
   .quota-toggle-btn {
-    height: 38px;
-    padding: 0 11px;
-    font-size: 15px;
+    min-height: 40px;
+    height: auto;
+    padding: 8px 12px;
+    font-size: 16px;
     line-height: 1;
   }
   .kpi-card {
@@ -1219,7 +1234,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .carnival-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 10px 18px;
   min-width: 0;
@@ -1227,12 +1242,19 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .carnival-title {
   margin: 0;
-  font-size: 26px;
+  font-family: var(--ds-font-display);
+  font-size: 30px;
   font-weight: 900;
   line-height: 1.2;
 }
 
+.carnival-head .quota-toggle-btn {
+  font-size: 19px;
+  height: 46px;
+}
+
 .carnival-tokens {
+  max-width: 100%;
   padding: 0;
   margin: 0;
   border: none;
@@ -1240,7 +1262,7 @@ button, input, select, textarea, a, p, span, li, label, code {
   color: var(--ink);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 22px;
+  font-size: 25px;
   font-weight: 900;
   line-height: 1.2;
   cursor: pointer;
@@ -1257,7 +1279,8 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-weight: 800;
 }
 
-.carnival-tokens:focus-visible {
+.carnival-tokens:focus-visible,
+.carnival-head .quota-toggle-btn:focus-visible {
   outline: 3px solid var(--carnival-cool);
   outline-offset: 4px;
   border-radius: 6px;
@@ -1283,7 +1306,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .carnival-bar-label {
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 800;
   white-space: nowrap;
 }
@@ -1291,13 +1314,14 @@ button, input, select, textarea, a, p, span, li, label, code {
 .carnival-item-tokens {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 16px;
+  font-size: 20px;
   font-weight: 700;
   color: var(--muted);
   white-space: nowrap;
 }
 
 .carnival-track {
+  height: 36px;
   background: var(--carnival-track-bg);
   min-width: 0;
 }
@@ -1329,12 +1353,76 @@ button, input, select, textarea, a, p, span, li, label, code {
 .carnival-pct {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 20px;
+  font-size: 24px;
   font-weight: 900;
   line-height: 1.2;
   white-space: nowrap;
   text-align: right;
   min-width: 3ch;
+}
+
+.carnival-ranking {
+  border-top: 2px dashed var(--border);
+  padding-top: 14px;
+  font-size: 20px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+
+.carnival-rank-summary {
+  color: var(--muted);
+  margin: 0;
+}
+
+.carnival-rank-summary + .carnival-rank-list {
+  margin-top: 12px;
+}
+
+.carnival-rank-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.carnival-rank-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 5em 4.5em;
+  align-items: center;
+  gap: 14px;
+}
+
+.carnival-rank-row .rank-badge {
+  width: 100%;
+  height: 38px;
+  font-size: inherit;
+  border-width: 2px;
+  border-radius: 7px;
+}
+
+.carnival-rank-track {
+  height: 22px;
+  border: 2px solid var(--border);
+  background: var(--carnival-track-bg);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.carnival-rank-track .carnival-fill:not([data-zero="true"]) {
+  min-width: 2px;
+}
+
+.carnival-rank-tokens,
+.carnival-rank-total,
+.carnival-rank-share {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.carnival-rank-share {
+  color: var(--muted);
 }
 
 .carnival-foot {
@@ -1349,7 +1437,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .carnival-credit {
   margin: 0;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.35;
   color: var(--muted);
@@ -1361,15 +1449,16 @@ button, input, select, textarea, a, p, span, li, label, code {
   flex-wrap: wrap;
   justify-content: center;
   gap: 4px 10px;
+  min-height: 40px;
   padding: 6px 14px;
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 800;
   line-height: 1.25;
-  border: 2.5px solid var(--border);
-  border-radius: 999px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-chip);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: 3px 3px 0 var(--border);
+  box-shadow: var(--ds-shadow-ctl);
   cursor: pointer;
   margin-left: auto;
   max-width: 100%;
@@ -1377,13 +1466,13 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .carnival-like-btn:hover {
-  transform: translate(-1px, -1px);
-  box-shadow: 4px 4px 0 var(--border);
+  transform: var(--ds-lift);
+  box-shadow: var(--ds-shadow-card);
 }
 
 .carnival-like-btn:active {
-  transform: translate(1.5px, 1.5px);
-  box-shadow: 1.5px 1.5px 0 var(--border);
+  transform: var(--ds-press);
+  box-shadow: none;
 }
 
 .carnival-like-btn:focus-visible {
@@ -1448,11 +1537,18 @@ button, input, select, textarea, a, p, span, li, label, code {
     gap: 14px;
   }
   .carnival-title {
-    font-size: 22px;
+    font-size: 25px;
+  }
+  .carnival-head .quota-toggle-btn {
+    font-size: 17px;
+    height: 42px;
   }
   .carnival-tokens {
-    font-size: 18px;
+    font-size: 19px;
     text-align: left;
+  }
+  .carnival-track {
+    height: 32px;
   }
   .carnival-bar-row {
     gap: 10px;
@@ -1467,29 +1563,58 @@ button, input, select, textarea, a, p, span, li, label, code {
   .carnival-bar-row.is-multi .carnival-item-tokens {
     order: 4;
     grid-column: 1 / -1;
-    font-size: 16px;
+    font-size: 18px;
   }
   .carnival-bar-label {
-    font-size: 16px;
+    font-size: 19px;
   }
   .carnival-pct {
+    font-size: 21px;
+  }
+  .carnival-ranking {
     font-size: 18px;
+  }
+  .carnival-rank-row {
+    grid-template-columns: 38px minmax(0, 1fr) 4.4em 4em;
+    gap: 8px;
+  }
+  .carnival-rank-row .rank-badge {
+    height: 34px;
+  }
+  .carnival-rank-track {
+    height: 18px;
   }
   .carnival-foot {
     gap: 8px 12px;
   }
   .carnival-credit {
     margin: 0;
-    font-size: 14px;
+    font-size: 16px;
   }
   .carnival-like-btn {
     padding: 5px 12px;
-    font-size: 14px;
+    font-size: 16px;
     gap: 4px 8px;
   }
   .carnival-like-icon {
     width: 16px;
     height: 16px;
+  }
+}
+
+@media (max-width: 430px) {
+  .carnival-tokens[aria-pressed="false"] .carnival-tokens-unit {
+    display: none;
+  }
+}
+
+@media (max-width: 360px) {
+  .carnival-tokens,
+  .carnival-ranking {
+    font-size: 17px;
+  }
+  .carnival-rank-row {
+    gap: 5px;
   }
 }
 
@@ -1546,6 +1671,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .qs-heading {
   margin: 0;
+  font-family: var(--ds-font-display);
   font-size: 23px;
   font-weight: 900;
   letter-spacing: 0.01em;
@@ -1911,14 +2037,14 @@ button, input, select, textarea, a, p, span, li, label, code {
   min-height: 44px;
   margin: 0 auto;
   padding: 10px 22px;
-  border: 1.5px solid var(--cast-bubble-border);
-  border-radius: 22px;
+  border: 2px solid var(--ds-line);
+  border-radius: var(--ds-r-card);
   background: var(--cast-bubble-bg);
   color: var(--ink);
   font-size: 17px;
   line-height: 1.4;
   text-align: left;
-  box-shadow: 0 2px 8px rgba(17, 17, 21, 0.04);
+  box-shadow: var(--ds-shadow-ctl);
   text-wrap: pretty;
   transition: opacity 0.16s ease;
 }
@@ -1937,8 +2063,8 @@ button, input, select, textarea, a, p, span, li, label, code {
   top: 100%;
   width: 8px;
   height: 8px;
-  border-bottom: 1.5px solid var(--cast-bubble-border);
-  border-right: 1.5px solid var(--cast-bubble-border);
+  border-bottom: 2px solid var(--ds-line);
+  border-right: 2px solid var(--ds-line);
   background: var(--cast-bubble-bg);
   transform: translate(-50%, -3.5px) rotate(45deg);
 }

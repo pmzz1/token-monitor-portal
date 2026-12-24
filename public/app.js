@@ -48,6 +48,7 @@
     showQuotaIntel: false,
     quotaCarnival: null,
     showExactCarnivalTokens: false,
+    showCarnivalRanking: false,
     carnivalMyLikes: 0,
     carnivalGlobalPrimed: false,
     carnivalGlobalLikes: 0,
@@ -2104,9 +2105,16 @@
     return single ? single.toString() : null;
   }
 
+  function formatCarnivalTokens(value) {
+    const tokens = BigInt(value || '0');
+    if (tokens >= 1_000_000n) return formatTokensDisplay(tokens);
+    if (tokens > 0n && tokens < 10_000n) return '<0.01M';
+    return `0.${String(tokens / 10_000n).padStart(2, '0')}M`;
+  }
+
   function renderCarnivalTokensContent(tokensBtn, data) {
     if (!tokensBtn || !data) return;
-    const fmt = state.showExactCarnivalTokens ? formatExactTokens : formatTokensDisplay;
+    const fmt = state.showExactCarnivalTokens ? formatExactTokens : formatCarnivalTokens;
     const formattedUsed = fmt(data.usedTokens);
     const estStr = estimateCarnivalWeeklyTokensStr(data);
     clearChildren(tokensBtn);
@@ -2138,7 +2146,7 @@
     row.appendChild(track);
 
     if (isMulti && typeof itemTokensStr === 'string') {
-      const itemTok = el('span', 'carnival-item-tokens', state.showExactCarnivalTokens ? formatExactTokens(itemTokensStr) : formatTokensDisplay(itemTokensStr));
+      const itemTok = el('span', 'carnival-item-tokens', state.showExactCarnivalTokens ? formatExactTokens(itemTokensStr) : formatCarnivalTokens(itemTokensStr));
       itemTok.dataset.rawTokens = itemTokensStr;
       row.appendChild(itemTok);
     }
@@ -2291,12 +2299,56 @@
         itemTok.dataset.rawTokens = itemTokensStr;
         itemTok.textContent = state.showExactCarnivalTokens
           ? formatExactTokens(itemTokensStr)
-          : formatTokensDisplay(itemTokensStr);
+          : formatCarnivalTokens(itemTokensStr);
       }
     }
 
     const pctEl = row.querySelector('.carnival-pct');
     if (pctEl) pctEl.textContent = `${text}%`;
+  }
+
+  function renderCarnivalRanking(cardRoot, ranking) {
+    const toggle = cardRoot.querySelector('#carnivalRankingToggle');
+    const panel = cardRoot.querySelector('#carnivalRanking');
+    const available = Array.isArray(ranking);
+    const expanded = available && state.showCarnivalRanking;
+    toggle.classList.toggle('is-hidden', !available);
+    toggle.classList.toggle('is-active', expanded);
+    toggle.setAttribute('aria-expanded', String(expanded));
+    toggle.textContent = expanded ? '用量排行 ▴' : '用量排行 ▾';
+    panel.hidden = !expanded;
+    clearChildren(panel);
+    if (!expanded) return;
+
+    // The shared-key ranking can cover only part of the card's account usage.
+    const total = ranking.reduce((sum, row) => sum + BigInt(row.usedTokens), 0n);
+    if (total === 0n) {
+      panel.appendChild(el('p', 'carnival-rank-summary', '本周期暂无共享用量'));
+      return;
+    }
+    if (total !== BigInt(state.quotaCarnival.usedTokens)) {
+      panel.appendChild(el('p', 'carnival-rank-summary carnival-rank-total', `共享周用量 ${formatCarnivalTokens(total)}`));
+    }
+    const list = el('ol', 'carnival-rank-list');
+    ranking.forEach(({ usedTokens }, idx) => {
+      const row = el('li', 'carnival-rank-row');
+      const badge = el('span', 'rank-badge', idx + 1);
+      if (idx < 3) badge.classList.add(`rank-${idx + 1}`);
+      const track = el('span', 'carnival-rank-track');
+      track.setAttribute('aria-hidden', 'true');
+      if (usedTokens !== '0') {
+        const fill = el('span', 'carnival-fill');
+        fill.style.width = `${bigPercent(usedTokens, total)}%`;
+        track.appendChild(fill);
+      }
+      row.append(
+        badge, track,
+        el('strong', 'carnival-rank-tokens', formatCarnivalTokens(usedTokens)),
+        el('span', 'carnival-rank-share', formatExactPercent(usedTokens, total))
+      );
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
   }
 
   function renderQuotaCarnival(data) {
@@ -2338,6 +2390,7 @@
       } else {
         updateCarnivalBarRowInPlace(existingRows[0], '周额度', data.weeklyUsedPercent, undefined, false);
       }
+      renderCarnivalRanking(cardRoot, data.ranking);
       syncCarnivalLikeUi();
       section.classList.remove('is-hidden');
       return;
@@ -2346,7 +2399,18 @@
     clearChildren(cardRoot);
 
     const head = el('div', 'carnival-head');
-    head.appendChild(el('h2', 'carnival-title', '额度狂欢'));
+    const titleGroup = el('div', 'section-title-group');
+    const toggle = el('button', 'btn btn-ghost btn-compact quota-toggle-btn');
+    toggle.type = 'button';
+    toggle.id = 'carnivalRankingToggle';
+    toggle.setAttribute('aria-label', '用量排行');
+    toggle.setAttribute('aria-controls', 'carnivalRanking');
+    toggle.addEventListener('click', () => {
+      state.showCarnivalRanking = !state.showCarnivalRanking;
+      renderCarnivalRanking(cardRoot, state.quotaCarnival.ranking);
+    });
+    titleGroup.append(el('h2', 'carnival-title', '额度狂欢'), toggle);
+    head.appendChild(titleGroup);
 
     const tokensBtn = el('button', 'carnival-tokens');
     tokensBtn.type = 'button';
@@ -2363,7 +2427,7 @@
         if (typeof raw === 'string') {
           node.textContent = state.showExactCarnivalTokens
             ? formatExactTokens(raw)
-            : formatTokensDisplay(raw);
+            : formatCarnivalTokens(raw);
         }
       }
     });
@@ -2382,6 +2446,12 @@
       rowsWrap.appendChild(buildCarnivalBarRow('周额度', data.weeklyUsedPercent, undefined, false));
     }
     cardRoot.appendChild(rowsWrap);
+
+    const rankingPanel = el('section', 'carnival-ranking');
+    rankingPanel.id = 'carnivalRanking';
+    rankingPanel.setAttribute('aria-label', '用量排行');
+    cardRoot.appendChild(rankingPanel);
+    renderCarnivalRanking(cardRoot, data.ranking);
 
     const foot = el('div', 'carnival-foot');
     foot.appendChild(el('p', 'carnival-credit', '感谢韩圣开源 🙏🙏🙏'));
