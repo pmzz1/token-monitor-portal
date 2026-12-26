@@ -324,6 +324,7 @@ async function reconcileRestoredData({
         `).run(nextMode, now, u.userId);
       }
       db.db.prepare('DELETE FROM tenant_public_cache').run();
+      if (typeof db.bumpAllPublicCacheRevs === 'function') db.bumpAllPublicCacheRevs();
     });
   } else {
     // Replay authoritative post-backup changes first.
@@ -360,6 +361,7 @@ async function reconcileRestoredData({
         }
       }
       db.db.prepare('DELETE FROM tenant_public_cache').run();
+      if (typeof db.bumpAllPublicCacheRevs === 'function') db.bumpAllPublicCacheRevs();
     });
   }
 

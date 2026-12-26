@@ -207,6 +207,22 @@ class MinimalTenantStore {
     this.nowFn = nowFn;
     // Per-tenant serial write queue + drain barrier for mode transitions
     this.barriers = new Map();
+    // In-memory hot cache for minimal tenants: userId -> { dataGen, devices }
+    this.memCache = new Map();
+    this.nextDataGen = 1;
+  }
+
+  _setMemCache(userId, devices) {
+    const entry = {
+      dataGen: this.nextDataGen++,
+      devices: Array.isArray(devices) ? devices : []
+    };
+    this.memCache.set(userId, entry);
+    return entry;
+  }
+
+  invalidateMemCache(userId) {
+    this.memCache.delete(userId);
   }
 
   _getBarrier(userId) {
@@ -249,11 +265,13 @@ class MinimalTenantStore {
   async fenceAndDrain(userId) {
     const b = this._getBarrier(userId);
     b.fenced = true;
+    this.memCache.delete(userId);
     if (b.activeCount > 0) {
       await new Promise((resolve) => b.drainWaiters.push(resolve));
     }
     // Also wait for any chained promise tail
     await b.tail.catch(() => {});
+    this.memCache.delete(userId);
   }
 
   unfence(userId) {
@@ -268,26 +286,40 @@ class MinimalTenantStore {
   }
 
   getDeviceCount(userId) {
+    return this.getPublicDevicesWithGen(userId).devices.length;
+  }
+
+  getPublicDevicesWithGen(userId) {
+    const cached = this.memCache.get(userId);
+    const b = this.barriers.get(userId);
+    if (cached && (!b || !b.fenced)) {
+      return cached;
+    }
     try {
       const { exists, store } = this.readMinimalStoreStrict(userId);
-      return exists ? Object.keys(store.devices).length : 0;
+      const devices = exists ? Object.values(store.devices) : [];
+      if (!b || !b.fenced) {
+        return this._setMemCache(userId, devices);
+      }
+      return { dataGen: this.nextDataGen++, devices };
     } catch (_) {
-      return 0;
+      return { dataGen: 0, devices: [] };
     }
   }
 
   getSanitizedDevicesForPublic(userId) {
-    try {
-      const { exists, store } = this.readMinimalStoreStrict(userId);
-      if (!exists) return [];
-      return Object.values(store.devices);
-    } catch (_) {
-      return [];
-    }
+    return this.getPublicDevicesWithGen(userId).devices;
   }
 
   rebuildCacheFromMinimalFile(user) {
-    const devices = this.getSanitizedDevicesForPublic(user.userId);
+    let devices = [];
+    try {
+      const { exists, store } = this.readMinimalStoreStrict(user.userId);
+      devices = exists ? Object.values(store.devices) : [];
+    } catch (_) {
+      devices = [];
+    }
+    this._setMemCache(user.userId, devices);
     this.db.setTenantPublicCache(user.userId, { devices });
     return devices;
   }
@@ -685,7 +717,9 @@ class MinimalTenantStore {
           // If superseded right after rename during an unexpected race, leave cleanup to upgrade barrier.
           throw Object.assign(new Error('superseded_by_mode_change'), { status: 409, code: 'superseded_by_mode_change' });
         }
-        this.db.setTenantPublicCache(user.userId, { devices: Object.values(store.devices) });
+        const nextDevices = Object.values(store.devices);
+        this._setMemCache(user.userId, nextDevices);
+        this.db.setTenantPublicCache(user.userId, { devices: nextDevices });
         if (typeof this.onTenantUpdated === 'function') {
           this.onTenantUpdated(user.userId);
         }
@@ -728,7 +762,9 @@ class MinimalTenantStore {
         delete store.devices[opaqueId];
         const { json } = serializeAndCompactMinimalStore(store);
         writeFileAtomicSync(this.minimalFilePath(user.userId), json, { mode: 0o600, faultHooks });
-        this.db.setTenantPublicCache(user.userId, { devices: Object.values(store.devices) });
+        const nextDevices = Object.values(store.devices);
+        this._setMemCache(user.userId, nextDevices);
+        this.db.setTenantPublicCache(user.userId, { devices: nextDevices });
         if (typeof this.onTenantUpdated === 'function') {
           this.onTenantUpdated(user.userId);
         }
@@ -924,7 +960,9 @@ class MinimalTenantStore {
       unlinkManyAndSyncDirSync(toUnlink, tDir, { faultHooks });
 
       // Step 5: Rebuild tenant_public_cache solely from new minimal.json, then commit `minimal`
-      this.db.setTenantPublicCache(userId, { devices: Object.values(finalStore.devices) });
+      const scrubbedDevices = Object.values(finalStore.devices);
+      this._setMemCache(userId, scrubbedDevices);
+      this.db.setTenantPublicCache(userId, { devices: scrubbedDevices });
       if (!skipFinishDb) {
         const updated = await this.db.finishDowngradeToMinimal(userId, downgradeGen);
         if (typeof this.onTenantUpdated === 'function') {
@@ -963,6 +1001,7 @@ class MinimalTenantStore {
         }
         unlinkManyAndSyncDirSync(toUnlink, tDir, { faultHooks });
       }
+      this.memCache.delete(userId);
       this.db.deleteTenantPublicCache(userId);
       const updated = await this.db.finishUpgradeToFull(userId, upgradeGen);
       if (typeof this.onTenantUpdated === 'function') {

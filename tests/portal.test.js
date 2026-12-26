@@ -692,29 +692,24 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(dec31Daily.models.find((x) => x.name === 'muse-spark').totalTokens, '300');
     assert.equal(dec31Daily.models.find((x) => x.name === 'mimo-v2.5-free').totalTokens, '200');
 
-    // Verify daily30, daily14, weekly32, weekly12, monthly12 period-linked trend series
+    // Verify daily30, weekly32, monthly24 period-linked trend series (redundant daily14/weekly12/monthly12 removed in v2.41)
     assert.equal(kitaWeekBefore.daily30.length, 30, 'daily30 has 30 consecutive calendar days');
     assert.equal(kitaWeekBefore.daily30[0].date, '2026-12-02');
     assert.equal(kitaWeekBefore.daily30[29].date, '2026-12-31');
     assert.equal(kitaWeekBefore.daily30[29].totalTokens, '1500');
-    assert.equal(kitaWeekBefore.daily14.length, 14, 'daily14 has 14 consecutive calendar days');
-    assert.equal(kitaWeekBefore.daily14[13].date, '2026-12-31');
-    assert.equal(kitaWeekBefore.daily14[13].totalTokens, '1500');
+    assert.equal(kitaWeekBefore.daily14, undefined, 'daily14 removed from public payload');
     assert.equal(kitaWeekBefore.weekly32.length, 32, 'weekly32 has 32 consecutive ISO weeks');
     assert.equal(kitaWeekBefore.weekly32[31].weekStart, '2026-12-28');
     assert.equal(kitaWeekBefore.weekly32[31].weekEnd, '2027-01-03');
     assert.equal(kitaWeekBefore.weekly32[31].totalTokens, '3500', 'weekly32 current week matches periods.week');
     assert.equal(kitaWeekBefore.weekly32[31].models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
-    assert.equal(kitaWeekBefore.weekly12.length, 12, 'weekly12 has 12 consecutive ISO weeks');
-    assert.equal(kitaWeekBefore.weekly12[11].weekStart, '2026-12-28');
-    assert.equal(kitaWeekBefore.weekly12[11].weekEnd, '2027-01-03');
-    assert.equal(kitaWeekBefore.weekly12[11].totalTokens, '3500', 'weekly12 current week matches periods.week');
-    assert.equal(kitaWeekBefore.weekly12[11].models.find((x) => x.name === 'claude-3.7-sonnet').totalTokens, '2100');
-    assert.equal(kitaWeekBefore.weekly12[11].models.find((x) => x.name === 'muse-spark').totalTokens, '300');
-    assert.equal(kitaWeekBefore.monthly12.length, 12, 'monthly12 has 12 consecutive calendar months');
-    assert.equal(kitaWeekBefore.monthly12[11].month, '2026-12');
-    assert.equal(kitaWeekBefore.monthly12[11].totalTokens, kitaWeekBefore.periods.month.totalTokens, 'monthly12 current month matches periods.month 1:1');
-    assert.ok(kitaWeekBefore.monthly12[11].models.some((x) => x.name === 'muse-spark'), 'monthly12 current month includes headless muse-spark');
+    assert.equal(kitaWeekBefore.weekly32[31].models.find((x) => x.name === 'muse-spark').totalTokens, '300');
+    assert.equal(kitaWeekBefore.weekly12, undefined, 'weekly12 removed from public payload');
+    assert.equal(kitaWeekBefore.monthly24.length, 24, 'monthly24 has 24 consecutive calendar months');
+    assert.equal(kitaWeekBefore.monthly24[23].month, '2026-12');
+    assert.equal(kitaWeekBefore.monthly24[23].totalTokens, kitaWeekBefore.periods.month.totalTokens, 'monthly24 current month matches periods.month 1:1');
+    assert.ok(kitaWeekBefore.monthly24[23].models.some((x) => x.name === 'muse-spark'), 'monthly24 current month includes headless muse-spark');
+    assert.equal(kitaWeekBefore.monthly12, undefined, 'monthly12 removed from public payload');
 
     assert.equal(sanitizeModelName('qwq-32b'), 'qwq-32b');
     assert.equal(sanitizeModelName('qvq-max'), 'qvq-max');
@@ -820,14 +815,14 @@ test('Suite 3: Minimal disk canary, limitsOnly heartbeat, custom model alias -> 
     assert.equal(oldWeekRow.totalTokens, '4200');
     assert.equal(oldWeekRow.models.find((x) => x.name === 'claude-4.5-sonnet').totalTokens, '3000');
     assert.equal(oldWeekRow.models.find((x) => x.name === 'gemini-2.5-pro').totalTokens, '1200');
-    assert.equal(w32Member.weekly12.some((w) => w.weekStart === '2026-07-06'), false, 'weekly12 excludes week older than 12 weeks');
+    assert.equal(w32Member.weekly12, undefined);
     assert.equal(w32Member.monthly24.length, 24);
     const oldMonthRow = w32Member.monthly24.find((m) => m.month === '2025-08');
     assert.ok(oldMonthRow, 'monthly24 retains 18-month-old month bucket');
     assert.equal(oldMonthRow.totalTokens, '9100');
     assert.equal(oldMonthRow.models.find((x) => x.name === 'claude-4.5-sonnet').totalTokens, '6100');
     assert.equal(oldMonthRow.models.find((x) => x.name === 'gpt-5').totalTokens, '3000');
-    assert.equal(w32Member.monthly12.some((m) => m.month === '2025-08'), false, 'monthly12 excludes month older than 12 months');
+    assert.equal(w32Member.monthly12, undefined);
 
     const delInv = await httpReq({
       port: h.port, method: 'DELETE', path: `/portal/api/admin/invites/${pubInvRes.json.invite.inviteId}`,
@@ -1420,9 +1415,8 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('精确总计：'), false, 'No standalone member exact strip');
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
-  assert.ok(html.includes('/style.css?v=2.40'), 'style.css cache-buster v2.40 present');
-  for (const asset of ['app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.36'), asset + ' cache-buster v2.36 present');
+  for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
+    assert.ok(html.includes('/' + asset + '?v=2.41'), asset + ' cache-buster v2.41 present');
   }
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
@@ -2246,5 +2240,538 @@ test('Suite 15: Carnival ranking is optional, bounded, anonymous and sorted with
     Array.from({ length: 102 }, (_, group) => ({ group, usedTokens: '1' }))
   ]) {
     assert.deepEqual(clean(invalid), original, 'Reject the full invalid ranking and retain account totals');
+  }
+});
+
+// =========================================================================
+// SUITE 16: v2.41 P0-1..P0-5 & P1-1..P1-2 invariants, ETag/304, SSE ?since=, 8 MiB full upload & SSE-pinned eviction
+// =========================================================================
+test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag/304, SSE ?since=, 8 MiB full upload & Tier-2 SSE eviction', async () => {
+  const { normalizeDeviceRecord, aggregateDevices } = require('../vendored/src/shared/usage');
+  const { statsPatch } = require('../vendored/src/shared/hubDelta');
+  const { createUploadBaselines } = require('../vendored/src/shared/uploadDelta');
+
+  function deepFreeze(obj) {
+    if (!obj || typeof obj !== 'object' || Object.isFrozen(obj)) return obj;
+    Object.freeze(obj);
+    for (const k of Object.keys(obj)) deepFreeze(obj[k]);
+    return obj;
+  }
+
+  // 1. [P0-1] aggregateDevices zero in-place mutation on deep-frozen canonical normalized records
+  const rawDev = {
+    deviceId: 'freeze-dev-1',
+    hostname: 'FreezeHost',
+    updatedAt: '2026-12-26T06:00:00.000Z',
+    receivedAt: '2026-12-26T06:00:01.000Z',
+    periodWindows: { today: { key: '2026-12-26' }, month: { key: '2026-12' } },
+    periods: {
+      today: {
+        totalTokens: 1200,
+        costUsd: 0.45,
+        models: { 'claude-sonnet-4': 1200 },
+        modelCosts: { 'claude-sonnet-4': 0.45 },
+        sessions: {
+          'sess-a': { client: 'claude', model: 'claude-sonnet-4', project: 'proj1', totalTokens: 1200, costUsd: 0.45, title: '' }
+        }
+      },
+      month: { totalTokens: 1200, costUsd: 0.45, models: { 'claude-sonnet-4': 1200 }, modelCosts: { 'claude-sonnet-4': 0.45 } },
+      allTime: { totalTokens: 5000, costUsd: 1.5, models: { 'claude-sonnet-4': 5000 }, modelCosts: { 'claude-sonnet-4': 1.5 } }
+    },
+    history: { daily: [{ date: '2026-12-26', totalTokens: 1200, costUsd: 0.45 }] }
+  };
+  const normFrozen = deepFreeze(normalizeDeviceRecord(rawDev));
+  const evalNowMs = Date.parse('2026-12-26T06:00:10.000Z');
+  const fastAgg = aggregateDevices([normFrozen], 180000, evalNowMs);
+  const refAgg = aggregateDevices([JSON.parse(JSON.stringify(rawDev))], 180000, evalNowMs, {
+    normalizeRecord: (r) => normalizeDeviceRecord(r)
+  });
+  assert.deepEqual({ ...fastAgg, updatedAt: '' }, { ...refAgg, updatedAt: '' }, 'Canonical fast path matches full normalize path 1:1 with 0 mutation');
+
+  // 2. [P1-1 Hub] createUploadBaselines caps memory at <= 32 MiB even when maxUploadBytes = 8 MiB
+  const baselines = createUploadBaselines({ maxUploadBytes: 8 * 1024 * 1024 });
+  assert.equal(baselines.maxBytes, 32 * 1024 * 1024, 'Upload baselines hard-capped at 32 MiB');
+  const committedRevs = [];
+  for (let i = 0; i < 7; i += 1) {
+    const c = baselines.commit(`dev-heavy-${i}`, {
+      deviceId: `dev-heavy-${i}`,
+      pad: 'x'.repeat(6 * 1024 * 1024)
+    });
+    committedRevs.push(c.revision);
+  }
+  // At most 5 x ~6 MiB entries fit inside 32 MiB; oldest entries dev-heavy-0 and dev-heavy-1 must be evicted
+  assert.ok(baselines.getBytes() <= 32 * 1024 * 1024);
+  assert.equal(baselines.getEntryCount(), 5);
+  assert.throws(
+    () => baselines.prepare({ deviceId: 'dev-heavy-0', baseRevision: committedRevs[0], patch: [] }),
+    (err) => err.status === 409 && err.code === 'upload_baseline_mismatch'
+  );
+  assert.equal(
+    baselines.prepare({ deviceId: 'dev-heavy-6', baseRevision: committedRevs[6], patch: [] }).deviceId,
+    'dev-heavy-6'
+  );
+
+  let fakeNowMs = Date.now();
+  const initCal = getShanghaiCalendarKeys(fakeNowMs);
+  const prevDayIso = new Date(fakeNowMs - 86400000).toISOString();
+  const prevDayKey = getShanghaiCalendarKeys(fakeNowMs - 86400000).todayKey;
+  const h = await setupHarness({
+    maxActiveFullHubs: 2,
+    testHooks: { nowFn: () => fakeNowMs }
+  });
+
+  const openSseStream = (port, reqPath, headers = {}) => new Promise((resolve, reject) => {
+    const chunks = [];
+    const req = http.get({ hostname: '127.0.0.1', port, path: reqPath, headers }, (res) => {
+      res.on('error', () => {});
+      res.on('data', (c) => {
+        chunks.push(c.toString('utf8'));
+        resolve({
+          req,
+          res,
+          getText: () => chunks.join(''),
+          close: () => { try { req.destroy(); } catch (_) {} }
+        });
+      });
+    });
+    req.on('error', reject);
+  });
+
+  try {
+    const ownerPort = h.ownerHub.server.address().port;
+
+    // 3. [P0-3 Hub] GET /api/devices strong ETag ("<bootId>-<mutationGen>"), 401 gate, 304 hit, W/ rejection, mutation bump & bootId isolation
+    const unauthDev = await httpReq({ port: ownerPort, path: '/api/devices', headers: { 'if-none-match': '*' } });
+    assert.equal(unauthDev.status, 401, 'Auth check precedes If-None-Match');
+
+    const devRes1 = await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}` }
+    });
+    assert.equal(devRes1.status, 200);
+    const ownerEtag1 = devRes1.headers.etag;
+    assert.match(ownerEtag1, /^"[0-9a-f-]+-\d+"$/, 'Strong quoted "<bootId>-<mutationGen>" ETag');
+
+    const dev304Exact = await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': ownerEtag1 }
+    });
+    assert.equal(dev304Exact.status, 304);
+    assert.equal(dev304Exact.rawBuf.length, 0);
+    assert.equal(dev304Exact.headers.etag, ownerEtag1);
+
+    const dev304List = await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': `"other-tag", ${ownerEtag1}` }
+    });
+    assert.equal(dev304List.status, 304);
+
+    const devWeakMiss = await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': `W/${ownerEtag1}` }
+    });
+    assert.equal(devWeakMiss.status, 200, 'Hub strong ETag rejects weak W/ If-None-Match');
+
+    // 4. [P0-1 & P0-2] Mixed v4 delta + legacy non-delta Hub SSE clients + exact serializedBytesOf across full + delta ingest
+    const hubSseDelta = await openSseStream(ownerPort, '/api/stats/stream?delta=1&freshness=1', {
+      authorization: `Bearer ${OWNER_SECRET}`
+    });
+    const hubSseLegacy = await openSseStream(ownerPort, '/api/stats/stream?freshness=1', {
+      authorization: `Bearer ${OWNER_SECRET}`
+    });
+
+    const basePayload = {
+      deviceId: 'owner-rig',
+      updatedAt: new Date(fakeNowMs).toISOString(),
+      periodWindows: { today: { key: initCal.todayKey }, month: { key: initCal.monthKey } },
+      periods: {
+        today: {
+          totalTokens: 1000,
+          costUsd: 0.5,
+          models: { 'claude-sonnet-4': 1000 },
+          modelCosts: { 'claude-sonnet-4': 0.5 },
+          sessions: {
+            's-old': { client: 'claude', model: 'claude-sonnet-4', totalTokens: 600, costUsd: 0.3 },
+            's-hot': { client: 'claude', model: 'claude-sonnet-4', totalTokens: 400, costUsd: 0.2 }
+          }
+        },
+        month: { totalTokens: 1000, costUsd: 0.5, models: { 'claude-sonnet-4': 1000 }, modelCosts: { 'claude-sonnet-4': 0.5 } },
+        allTime: { totalTokens: 1000, costUsd: 0.5, models: { 'claude-sonnet-4': 1000 }, modelCosts: { 'claude-sonnet-4': 0.5 } }
+      },
+      history: {
+        daily: [
+          { date: prevDayKey, totalTokens: 500, costUsd: 0.25, updatedAt: prevDayIso },
+          { date: initCal.todayKey, totalTokens: 1000, costUsd: 0.5 }
+        ]
+      }
+    };
+
+    const ingOwner1 = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: {
+        authorization: `Bearer ${OWNER_SECRET}`,
+        'content-type': 'application/json',
+        'x-token-monitor-upload': '1'
+      },
+      body: JSON.stringify(basePayload)
+    });
+    assert.equal(ingOwner1.status, 200);
+    assert.ok(ingOwner1.json?.upload?.revision, 'Owner /api/ingest returns upload baseline revision');
+
+    const nextPayload = JSON.parse(JSON.stringify(basePayload));
+    nextPayload.updatedAt = new Date(fakeNowMs + 2000).toISOString();
+    nextPayload.periods.today.totalTokens = 1600;
+    nextPayload.periods.today.costUsd = 0.8;
+    nextPayload.periods.today.models['claude-sonnet-4'] = 1600;
+    nextPayload.periods.today.modelCosts['claude-sonnet-4'] = 0.8;
+    nextPayload.periods.today.sessions['s-hot'].totalTokens = 1000;
+    nextPayload.periods.today.sessions['s-hot'].costUsd = 0.5;
+    nextPayload.periods.month.totalTokens = 1600;
+    nextPayload.periods.month.costUsd = 0.8;
+    nextPayload.periods.month.models['claude-sonnet-4'] = 1600;
+    nextPayload.periods.month.modelCosts['claude-sonnet-4'] = 0.8;
+    nextPayload.periods.allTime.totalTokens = 1600;
+    nextPayload.periods.allTime.costUsd = 0.8;
+    nextPayload.periods.allTime.models['claude-sonnet-4'] = 1600;
+    nextPayload.periods.allTime.modelCosts['claude-sonnet-4'] = 0.8;
+    nextPayload.history.daily[1].totalTokens = 1600;
+    nextPayload.history.daily[1].costUsd = 0.8;
+
+    const deltaPatch = statsPatch(basePayload, nextPayload);
+    assert.ok(Array.isArray(deltaPatch) && deltaPatch.length > 0, 'statsPatch produces compact delta ops');
+    const ingOwnerDelta = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest/delta',
+      headers: {
+        authorization: `Bearer ${OWNER_SECRET}`,
+        'content-type': 'application/json',
+        'x-token-monitor-upload': '1'
+      },
+      body: JSON.stringify({
+        deviceId: 'owner-rig',
+        baseRevision: ingOwner1.json.upload.revision,
+        patch: deltaPatch
+      })
+    });
+    assert.equal(ingOwnerDelta.status, 200);
+
+    await new Promise((r) => setTimeout(r, 120));
+    const legacySseOut = hubSseLegacy.getText();
+    assert.ok(
+      (legacySseOut.match(/event: stats/g) || []).length >= 2 || (legacySseOut.includes('1600')),
+      'Mixed SSE pool falls back cleanly so non-delta client still receives full stats frame with updated 1600 tokens'
+    );
+    hubSseDelta.close();
+    hubSseLegacy.close();
+
+    // Verify mutation bumped Owner Hub ETag
+    const devAfterMut = await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': ownerEtag1 }
+    });
+    assert.equal(devAfterMut.status, 200);
+    assert.notEqual(devAfterMut.headers.etag, ownerEtag1);
+
+    // 5. [P0-3, P0-5 & P1-2] Portal Owner 304 short-circuit, Leaderboard ETag/304, costUsdExact trim, SSE ?since= & static immutable cache
+    await h.portal.snapshotEngine.scheduleRebuild('s16_after_owner_delta');
+    const savedOwnerEtag = h.portal.snapshotEngine.ownerEtag;
+    assert.equal(savedOwnerEtag, devAfterMut.headers.etag, 'SnapshotEngine recorded Owner Hub ETag');
+    const prevOwnerGen = h.portal.snapshotEngine.ownerPublicDataGen;
+    await h.portal.snapshotEngine.scheduleRebuild('owner_poll');
+    assert.equal(h.portal.snapshotEngine.ownerPublicDataGen, prevOwnerGen, 'Owner 304 hit skips re-sanitizing & projection invalidation');
+
+    // Static asset ?v=2.41 immutable cache vs unversioned vs index.html
+    const cssImmutable = await httpReq({ port: h.port, path: '/style.css?v=2.41' });
+    assert.equal(cssImmutable.status, 200);
+    assert.equal(cssImmutable.headers['cache-control'], 'public, max-age=604800, immutable');
+    const cssPlain = await httpReq({ port: h.port, path: '/style.css' });
+    assert.equal(cssPlain.headers['cache-control'], 'public, max-age=300');
+    const idxNoCache = await httpReq({ port: h.port, path: '/?v=2.41' });
+    assert.equal(idxNoCache.headers['cache-control'], 'no-cache');
+
+    // Concurrent gzip leaderboard requests share single-flight async compression
+    const [lbGz1, lbGz2] = await Promise.all([
+      httpReq({ port: h.port, path: '/portal/api/leaderboard', headers: { 'accept-encoding': 'gzip' } }),
+      httpReq({ port: h.port, path: '/portal/api/leaderboard', headers: { 'accept-encoding': 'gzip' } })
+    ]);
+    assert.equal(lbGz1.status, 200);
+    assert.equal(lbGz1.headers['content-encoding'], 'gzip');
+    assert.equal(lbGz1.headers['cache-control'], 'private, no-cache, must-revalidate');
+    const lbData = JSON.parse(zlib.gunzipSync(lbGz1.rawBuf).toString('utf8'));
+    assert.match(lbData.liveHash, /^[0-9a-f]{16}$/);
+    assert.equal(lbGz1.headers.etag, `"${lbData.liveHash}"`);
+    assert.equal(lbGz2.headers.etag, `"${lbData.liveHash}"`);
+    assert.equal(lbData.summary.periods.today.costUsdExact, '0.800000', 'Top-level summary costUsdExact preserved');
+    assert.equal(lbData.summary.periods.today.models[0].costUsdExact, undefined, 'Model detail costUsdExact stripped');
+    const ownerRow = lbData.members.find((m) => m.id === 'owner');
+    assert.equal(ownerRow.periods.today.costUsdExact, '0.800000', 'Member top-level period costUsdExact preserved');
+    assert.equal(ownerRow.periods.today.models[0].costUsdExact, undefined, 'Member model detail costUsdExact stripped');
+    assert.equal(ownerRow.daily30[29].costUsdExact, undefined, 'Bucket costUsdExact stripped');
+
+    // Leaderboard If-None-Match (both strong and weak W/) -> 304
+    const lb304Strong = await httpReq({
+      port: h.port,
+      path: '/portal/api/leaderboard',
+      headers: { 'if-none-match': `"${lbData.liveHash}"`, 'accept-encoding': 'gzip' }
+    });
+    assert.equal(lb304Strong.status, 304);
+    assert.equal(lb304Strong.rawBuf.length, 0);
+    const lb304Weak = await httpReq({
+      port: h.port,
+      path: '/portal/api/leaderboard',
+      headers: { 'if-none-match': `W/"${lbData.liveHash}"` }
+    });
+    assert.equal(lb304Weak.status, 304);
+
+    // Public SSE ?since=<liveHash>: match skips initial snapshot; heartbeat suppresses live; token change emits live; mismatch sends snapshot
+    const pubSseMatch = await openSseStream(h.port, `/portal/api/leaderboard/stream?since=${lbData.liveHash}`);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.ok(pubSseMatch.getText().includes('retry: 15000\n: connected\n\n'), 'Immediate retry + connected comment sent');
+    assert.equal(pubSseMatch.getText().includes('event: snapshot'), false, 'Exact ?since= match skips duplicate initial snapshot');
+
+    // Limits-only heartbeat updates receivedAt/lastSeenAt without changing tokens/online -> zero event: live
+    fakeNowMs += 5000;
+    const hbOwner = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-rig', limitsOnly: true, updatedAt: new Date(fakeNowMs).toISOString() })
+    });
+    assert.equal(hbOwner.status, 200);
+    await h.portal.snapshotEngine.scheduleRebuild('s16_hb_only');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(pubSseMatch.getText().includes('event: live'), false, 'Heartbeat-only rebuild suppresses redundant event: live');
+
+    // Advancing clock > 180s past real Date.now() decays onlineDevices (1 -> 0), invalidating projection cache!
+    fakeNowMs = Date.now() + 200_000;
+    const sameDayAfterDecay = getShanghaiCalendarKeys(fakeNowMs).todayKey === initCal.todayKey;
+    await h.portal.snapshotEngine.scheduleRebuild('online_decay');
+    await new Promise((r) => setTimeout(r, 60));
+    if (sameDayAfterDecay) {
+      assert.equal(pubSseMatch.getText().includes('event: live'), true, 'Online decay invalidates projection cache & emits event: live');
+    } else {
+      assert.equal(pubSseMatch.getText().includes('event: snapshot'), true, 'Online decay across midnight emits event: snapshot');
+    }
+    assert.equal(h.portal.snapshotEngine.publishedSnapshot.members.find((m) => m.id === 'owner').online, false);
+    pubSseMatch.close();
+
+    const pubSseMismatch = await openSseStream(h.port, '/portal/api/leaderboard/stream?since=0000000000000000');
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(pubSseMismatch.getText().includes('event: snapshot'), true, 'Mismatched ?since= sends full snapshot');
+    pubSseMismatch.close();
+
+    // 6. [P1-1] 8 MiB full upload acceptance (>2 MiB succeeds on full, >2 MiB fails 413 on minimal) + Tier-2 SSE-pinned eviction
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 10 });
+
+    const minReg = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'MinCapUser', inviteCode: inv.code, enableFullSync: false })
+    });
+    assert.equal(minReg.status, 201);
+
+    const fullUsers = [];
+    for (let i = 0; i < 3; i += 1) {
+      const r = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: `FullCapU${i}`, inviteCode: inv.code, enableFullSync: true })
+      });
+      assert.equal(r.status, 201);
+      fullUsers.push(r.json);
+    }
+
+    // Build a ~2.12 MiB valid ingest payload (>2 MiB minimal limit, <=8 MiB new full limit)
+    const sessionsBig = {};
+    for (let i = 0; i < 10300; i += 1) {
+      sessionsBig[`session-long-identifier-${String(i).padStart(5, '0')}`] = {
+        client: 'claude',
+        model: 'claude-sonnet-4',
+        project: 'workspace-alpha-extended',
+        totalTokens: 10,
+        costUsd: 0.0001,
+        updatedAt: '2026-12-26T08:00:00.000Z'
+      };
+    }
+    const payload24M = JSON.stringify({
+      deviceId: 'big-full-dev',
+      updatedAt: new Date(fakeNowMs).toISOString(),
+      periodWindows: { today: { key: initCal.todayKey }, month: { key: initCal.monthKey } },
+      periods: {
+        today: { totalTokens: 103000, costUsd: 1.03, models: { 'claude-sonnet-4': 103000 }, modelCosts: { 'claude-sonnet-4': 1.03 }, sessions: sessionsBig },
+        month: { totalTokens: 103000, costUsd: 1.03, models: { 'claude-sonnet-4': 103000 }, modelCosts: { 'claude-sonnet-4': 1.03 }, sessions: sessionsBig },
+        allTime: { totalTokens: 103000, costUsd: 1.03, models: { 'claude-sonnet-4': 103000 }, modelCosts: { 'claude-sonnet-4': 1.03 } }
+      }
+    });
+    assert.ok(Buffer.byteLength(payload24M) > 2 * 1024 * 1024, 'Payload exceeds 2 MiB');
+
+    const minBigRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${minReg.json.key}`, 'content-type': 'application/json' },
+      body: payload24M
+    });
+    assert.equal(minBigRes.status, 413, 'Minimal tenant strictly enforces 2 MiB upload cap');
+
+    // Full tenant U1 ingests 2.4 MiB payload -> 200 OK (also sets U1.lastWriteAt > U0.lastWriteAt)
+    const fullBigRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${fullUsers[1].key}`, 'content-type': 'application/json' },
+      body: payload24M
+    });
+    assert.equal(fullBigRes.status, 200, 'Full tenant accepts >2 MiB (<=8 MiB) ingest payload');
+
+    // Verify exact serializedBytesOf consistency on U1's Hub disk flush
+    const u1Slot = h.portal.fullTenantManager.tenants.get(fullUsers[1].userId);
+    const predictedBytes = u1Slot.hub.getSerializedBytes();
+    u1Slot.hub.flushNow();
+    const u1DiskBytes = fs.statSync(path.join(h.portal.config.dataDir, 'tenants', fullUsers[1].userId, 'devices.json')).size;
+    assert.equal(predictedBytes, u1DiskBytes, 'Hub incremental serializedBytesOf matches flushed devices.json byte-for-byte');
+
+    // Pin both maxActiveFullHubs=2 slots (U0 and U1) with open private SSE streams (/api/stats/stream)
+    const privSse0 = await openSseStream(h.port, '/api/stats/stream', { authorization: `Bearer ${fullUsers[0].key}` });
+    const privSse1 = await openSseStream(h.port, '/api/stats/stream', { authorization: `Bearer ${fullUsers[1].key}` });
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 2);
+
+    // Admitting U2 must NOT deadlock with 503: Tier-2 evicts U0 (lastWriteAt=0 < U1.lastWriteAt), preserving U1!
+    const u2Stats = await httpReq({
+      port: h.port,
+      path: '/api/stats',
+      headers: { authorization: `Bearer ${fullUsers[2].key}` }
+    });
+    assert.equal(u2Stats.status, 200, 'U2 admitted by evicting oldest-write SSE-pinned tenant U0');
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 2);
+    assert.equal(h.portal.fullTenantManager.tenants.get(fullUsers[0].userId).state, 'stopped');
+    assert.equal(h.portal.fullTenantManager.tenants.get(fullUsers[1].userId).state, 'running');
+    privSse0.close();
+    privSse1.close();
+
+    // 7. [KeepAlive reusedSocket resilience] Same-port Owner Hub restart (new bootId, mutationGen=1) & mid-idle socket reset
+    let restartedOwnerHub = null;
+    try {
+      const oldBootPrefix = h.portal.snapshotEngine.ownerEtag.split('-').slice(0, -1).join('-');
+      await h.ownerHub.stop();
+
+      const ownerDir2 = path.join(h.dir, 'owner-hub-restarted');
+      fs.mkdirSync(ownerDir2, { recursive: true });
+      restartedOwnerHub = createHub({
+        port: ownerPort,
+        host: '127.0.0.1',
+        secret: OWNER_SECRET,
+        persistIntervalMs: 0,
+        dataFile: path.join(ownerDir2, 'devices.json'),
+        logger: { log: () => {}, warn: () => {}, error: () => {} }
+      });
+      const trackedSockets = new Set();
+      restartedOwnerHub.server.on('connection', (sock) => {
+        trackedSockets.add(sock);
+        sock.on('close', () => trackedSockets.delete(sock));
+      });
+      await restartedOwnerHub.start();
+
+      // Immediate ingest after Owner Hub restart on same port (mutationGen=1, new bootId, 7777 tokens) -> 200 (never 502)
+      fakeNowMs = Date.now();
+      const curCal = getShanghaiCalendarKeys(fakeNowMs);
+      const postRestartIngest = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/api/ingest',
+        headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: 'owner-restarted-rig',
+          updatedAt: new Date(fakeNowMs).toISOString(),
+          periodWindows: { today: { key: curCal.todayKey }, month: { key: curCal.monthKey } },
+          periods: {
+            today: { totalTokens: 7777, costUsd: 0.77, models: { 'claude-sonnet-4': 7777 }, modelCosts: { 'claude-sonnet-4': 0.77 } },
+            month: { totalTokens: 7777, costUsd: 0.77, models: { 'claude-sonnet-4': 7777 }, modelCosts: { 'claude-sonnet-4': 0.77 } },
+            allTime: { totalTokens: 7777, costUsd: 0.77, models: { 'claude-sonnet-4': 7777 }, modelCosts: { 'claude-sonnet-4': 0.77 } }
+          }
+        })
+      });
+      assert.equal(postRestartIngest.status, 200, 'First POST /api/ingest after Owner Hub restart succeeds without 502');
+
+      // Prime keep-alive sockets in both HubGateway.loopbackAgent (/api/devices) and SnapshotEngine.ownerAgent
+      const devPrime = await httpReq({
+        port: h.port,
+        path: '/api/devices',
+        headers: { authorization: `Bearer ${OWNER_SECRET}` }
+      });
+      assert.equal(devPrime.status, 200);
+      await h.portal.snapshotEngine.scheduleRebuild('owner_poll');
+      assert.equal(h.portal.snapshotEngine.ownerStatus, 'ok', 'ownerStatus remains ok across Owner Hub restart');
+      const newBootPrefix = h.portal.snapshotEngine.ownerEtag.split('-').slice(0, -1).join('-');
+      assert.notEqual(newBootPrefix, oldBootPrefix, 'New bootId recognized despite mutationGen=1');
+      assert.equal(
+        h.portal.snapshotEngine.publishedSnapshot.members.find((m) => m.id === 'owner').periods.today.totalTokens,
+        '7777',
+        'Leaderboard immediately reflects restarted Owner Hub data'
+      );
+
+      // Deterministically simulate 5000ms keepAliveTimeout race: arm all currently pooled idle server sockets to RST on next write!
+      assert.ok(trackedSockets.size >= 2, 'Both loopbackAgent and ownerAgent hold pooled keep-alive sockets');
+      for (const sock of Array.from(trackedSockets)) {
+        sock.once('data', () => sock.destroy());
+      }
+
+      // 1) Gateway _proxyHttpRequest (POST /api/ingest) on dead reusedSocket -> transparent 1x retry -> 200 (never 502!)
+      const raceIngest = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/api/ingest',
+        headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: 'owner-restarted-rig',
+          updatedAt: new Date(fakeNowMs + 1000).toISOString(),
+          periodWindows: { today: { key: curCal.todayKey }, month: { key: curCal.monthKey } },
+          periods: {
+            today: { totalTokens: 8888, costUsd: 0.88, models: { 'claude-sonnet-4': 8888 }, modelCosts: { 'claude-sonnet-4': 0.88 } },
+            month: { totalTokens: 8888, costUsd: 0.88, models: { 'claude-sonnet-4': 8888 }, modelCosts: { 'claude-sonnet-4': 0.88 } },
+            allTime: { totalTokens: 8888, costUsd: 0.88, models: { 'claude-sonnet-4': 8888 }, modelCosts: { 'claude-sonnet-4': 0.88 } }
+          }
+        })
+      });
+      assert.equal(raceIngest.status, 200, 'HubGateway._proxyHttpRequest transparently retries dead reusedSocket without 502');
+
+      // 2) SnapshotEngine._fetchOwnerDevicesInternal on dead reusedSocket -> transparent 1x retry -> ownerStatus === 'ok' (never 'degraded'!)
+      await h.portal.snapshotEngine.scheduleRebuild('owner_poll');
+      assert.equal(h.portal.snapshotEngine.ownerStatus, 'ok', 'SnapshotEngine transparently retries dead reusedSocket without false degraded');
+      assert.equal(
+        h.portal.snapshotEngine.publishedSnapshot.members.find((m) => m.id === 'owner').periods.today.totalTokens,
+        '8888'
+      );
+
+      // 3) Re-prime and arm dead reusedSocket for HubGateway._proxyOwnerDevicesNormalized (GET /api/devices) -> 200 (never 502!)
+      assert.equal((await httpReq({ port: h.port, path: '/api/devices', headers: { authorization: `Bearer ${OWNER_SECRET}` } })).status, 200);
+      for (const sock of Array.from(trackedSockets)) {
+        sock.once('data', () => sock.destroy());
+      }
+      const raceDevices = await httpReq({
+        port: h.port,
+        path: '/api/devices',
+        headers: { authorization: `Bearer ${OWNER_SECRET}` }
+      });
+      assert.equal(raceDevices.status, 200, 'HubGateway._proxyOwnerDevicesNormalized transparently retries dead reusedSocket without 502');
+    } finally {
+      if (restartedOwnerHub) await restartedOwnerHub.stop();
+    }
+  } finally {
+    await h.teardown();
   }
 });

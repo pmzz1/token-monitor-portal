@@ -143,10 +143,11 @@ function loadConfig(overrides = {}) {
     bootstrapOwnerVisible: overrides.bootstrapOwnerVisible !== undefined
       ? Boolean(overrides.bootstrapOwnerVisible)
       : process.env.BOOTSTRAP_OWNER_VISIBLE === '1',
-    maxActiveFullHubs: Number(overrides.maxActiveFullHubs ?? process.env.MAX_ACTIVE_FULL_HUBS ?? 16),
+    maxActiveFullHubs: Number(overrides.maxActiveFullHubs ?? process.env.MAX_ACTIVE_FULL_HUBS ?? 64),
+    maxFullUploadBytes: Number(overrides.maxFullUploadBytes ?? process.env.MAX_FULL_UPLOAD_BYTES ?? 8 * 1024 * 1024),
     maxTenantUploadConcurrency: Number(overrides.maxTenantUploadConcurrency ?? process.env.MAX_TENANT_UPLOAD_CONCURRENCY ?? 10),
     maxPublicSse: Number(overrides.maxPublicSse ?? process.env.MAX_PUBLIC_SSE ?? 100),
-    maxPrivateSse: Number(overrides.maxPrivateSse ?? process.env.MAX_PRIVATE_SSE ?? 64),
+    maxPrivateSse: Number(overrides.maxPrivateSse ?? process.env.MAX_PRIVATE_SSE ?? 48),
     tenantIdleEvictMs: Number(overrides.tenantIdleEvictMs ?? process.env.TENANT_IDLE_EVICT_MS ?? 30 * 60 * 1000),
     persistIntervalMs: Number(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS ?? 120000),
     ownerPollIntervalMs: Number(overrides.ownerPollIntervalMs ?? process.env.OWNER_POLL_INTERVAL_MS ?? 30000),

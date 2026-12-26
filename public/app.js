@@ -8,6 +8,10 @@
   const CONSENT_NOTICE_VERSION = 'v11-2026-12';
   const SITE_MODELS_COLLAPSED_COUNT = 8;
   const MEMBER_MODELS_COLLAPSED_COUNT = 6;
+  const HIDDEN_SSE_CLOSE_MS = 60 * 1000;
+  const SSE_CLOSED_RETRY_MIN_MS = 15 * 1000;
+  const SSE_CLOSED_RETRY_JITTER_MS = 5 * 1000;
+  const AVATAR_RETRY_COOLDOWN_MS = 30 * 1000;
 
   const AI_VENDORS = [
     { id: 'claude', label: 'Claude', color: '#D97757', prefixes: ['claude-', 'sonnet', 'opus', 'haiku'] },
@@ -53,7 +57,13 @@
     carnivalGlobalPrimed: false,
     carnivalGlobalLikes: 0,
     carnivalPendingLikes: 0,
+    lastLiveHash: '',
+    lastLeaderboardEtag: '',
     sse: null,
+    sseReconnectTimer: null,
+    hiddenCloseTimer: null,
+    deferredRawSnapshot: null,
+    deferredRawLive: null,
     // Strictly in-memory credentials (NEVER written to localStorage / sessionStorage / URL)
     issuedKeyInMemory: null,
     meKeyInMemory: null,
@@ -227,24 +237,35 @@
     return dot;
   }
 
+  function updateProportionalBarStackInPlace(stack, models, totalTokensStr, totalCostMicroStr, outerPct) {
+    const nextWidth = `${outerPct}%`;
+    if (stack.style.width !== nextWidth) stack.style.width = nextWidth;
+    const groups = aggregateModelsByVendor(models, totalTokensStr, totalCostMicroStr);
+    const desired = groups.length === 0
+      ? [{ width: '100%', color: OTHER_VENDOR.color, title: '' }]
+      : groups.map((g) => ({
+        width: `${g.widthPct}%`,
+        color: g.vendor.color,
+        title: `${g.vendor.label}: ${formatExactTokens(g.totalTokens)} Tokens (${formatExactPercent(g.totalTokens, totalTokensStr)})`
+      }));
+    while (stack.children.length > desired.length) {
+      stack.removeChild(stack.children[stack.children.length - 1]);
+    }
+    while (stack.children.length < desired.length) {
+      stack.appendChild(el('span', 'bar-seg'));
+    }
+    for (let i = 0; i < desired.length; i += 1) {
+      const seg = stack.children[i];
+      const spec = desired[i];
+      if (seg.style.width !== spec.width) seg.style.width = spec.width;
+      if (seg.style.background !== spec.color) seg.style.background = spec.color;
+      if ((seg.title || '') !== spec.title) seg.title = spec.title;
+    }
+  }
+
   function buildProportionalBarStack(models, totalTokensStr, totalCostMicroStr, outerPct) {
     const stack = el('div', 'bar-stack');
-    stack.style.width = `${outerPct}%`;
-    const groups = aggregateModelsByVendor(models, totalTokensStr, totalCostMicroStr);
-    if (groups.length === 0) {
-      const seg = el('span', 'bar-seg');
-      seg.style.width = '100%';
-      seg.style.background = OTHER_VENDOR.color;
-      stack.appendChild(seg);
-      return stack;
-    }
-    for (const g of groups) {
-      const seg = el('span', 'bar-seg');
-      seg.style.width = `${g.widthPct}%`;
-      seg.style.background = g.vendor.color;
-      seg.title = `${g.vendor.label}: ${formatExactTokens(g.totalTokens)} Tokens (${formatExactPercent(g.totalTokens, totalTokensStr)})`;
-      stack.appendChild(seg);
-    }
+    updateProportionalBarStackInPlace(stack, models, totalTokensStr, totalCostMicroStr, outerPct);
     return stack;
   }
 
@@ -331,10 +352,13 @@
   function ensureAvatarBlob(avatarUrl, nickname) {
     let entry = state.avatarBlobMap.get(avatarUrl);
     if (!entry) {
-      entry = { blobUrl: null, failed: false, inflight: null };
+      entry = { blobUrl: null, failed: false, retryAt: 0, inflight: null };
       state.avatarBlobMap.set(avatarUrl, entry);
     }
-    if (entry.blobUrl || entry.failed || entry.inflight) return entry;
+    const now = Date.now();
+    if (entry.blobUrl || entry.inflight) return entry;
+    if (entry.failed && now < entry.retryAt) return entry;
+    entry.failed = false;
     entry.inflight = fetch(avatarUrl, { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error(`avatar_${res.status}`);
@@ -344,50 +368,80 @@
         if (state.avatarBlobMap.get(avatarUrl) !== entry) return;
         const objUrl = URL.createObjectURL(blob);
         entry.blobUrl = objUrl;
+        entry.failed = false;
+        entry.retryAt = 0;
         entry.inflight = null;
         applyResolvedAvatarToImgs(avatarUrl, objUrl, nickname);
       })
       .catch(() => {
         if (state.avatarBlobMap.get(avatarUrl) !== entry) return;
         entry.failed = true;
+        entry.retryAt = Date.now() + AVATAR_RETRY_COOLDOWN_MS;
         entry.inflight = null;
         applyResolvedAvatarToImgs(avatarUrl, null, nickname);
       });
     return entry;
   }
 
-  function buildAvatarNode(nickname, avatarColor, avatarUrl) {
-    const box = el('div', 'avatar-box');
+  function syncAvatarBoxInPlace(box, nickname, avatarColor, avatarUrl) {
     const safeColor = APPROVED_COLORS.includes(avatarColor) ? avatarColor : '#FF4D9D';
-    box.style.background = safeColor;
-    if (safeColor === '#111115' || safeColor === '#1E5EFF') {
-      box.style.color = '#FFFFFF';
-    }
+    if (box.style.background !== safeColor) box.style.background = safeColor;
+    const fgColor = (safeColor === '#111115' || safeColor === '#1E5EFF') ? '#FFFFFF' : '';
+    if ((box.style.color || '') !== fgColor) box.style.color = fgColor;
     const initial = (nickname || '?').slice(0, 1).toUpperCase();
     box.dataset.avatarInitial = initial;
-    if (avatarUrl) {
-      const entry = ensureAvatarBlob(avatarUrl, nickname);
-      if (entry.failed) {
+
+    const first = box.firstChild;
+    const existingImg = (first && first.tagName === 'IMG') ? first : null;
+
+    if (!avatarUrl) {
+      if (existingImg || box.textContent !== initial) {
+        clearChildren(box);
         box.textContent = initial;
-      } else {
-        const img = document.createElement('img');
-        img.className = 'avatar-img';
-        img.dataset.avatarSrc = avatarUrl;
-        if (entry.blobUrl) {
-          img.src = entry.blobUrl;
-        }
-        img.alt = `${nickname} 头像`;
-        img.width = 48;
-        img.height = 48;
-        img.onerror = () => {
-          clearChildren(box);
-          box.textContent = initial;
-        };
-        box.appendChild(img);
       }
-    } else {
-      box.textContent = initial;
+      box.dataset.avatarUrl = '';
+      return;
     }
+
+    const entry = ensureAvatarBlob(avatarUrl, nickname);
+    const altText = `${nickname} 头像`;
+    if (existingImg && existingImg.dataset.avatarSrc === avatarUrl && !entry.failed) {
+      if (existingImg.alt !== altText) existingImg.alt = altText;
+      if (entry.blobUrl && existingImg.src !== entry.blobUrl) {
+        existingImg.src = entry.blobUrl;
+      }
+      return;
+    }
+
+    box.dataset.avatarUrl = avatarUrl;
+    if (entry.failed) {
+      if (existingImg || box.textContent !== initial) {
+        clearChildren(box);
+        box.textContent = initial;
+      }
+      return;
+    }
+
+    clearChildren(box);
+    const img = document.createElement('img');
+    img.className = 'avatar-img';
+    img.dataset.avatarSrc = avatarUrl;
+    if (entry.blobUrl) {
+      img.src = entry.blobUrl;
+    }
+    img.alt = altText;
+    img.width = 48;
+    img.height = 48;
+    img.onerror = () => {
+      clearChildren(box);
+      box.textContent = initial;
+    };
+    box.appendChild(img);
+  }
+
+  function buildAvatarNode(nickname, avatarColor, avatarUrl) {
+    const box = el('div', 'avatar-box');
+    syncAvatarBoxInPlace(box, nickname, avatarColor, avatarUrl);
     return box;
   }
 
@@ -790,6 +844,337 @@
     return wrap;
   }
 
+  const memberCardRefs = new WeakMap();
+
+  function createMemberCardShell(memberId) {
+    const card = el('article', 'zine-card member-card');
+    card.dataset.memberId = memberId;
+
+    const btn = el('button', 'member-row-btn');
+    btn.type = 'button';
+
+    const rank = el('span', 'rank-badge');
+    const avatar = el('div', 'avatar-box');
+
+    const ident = el('div', 'member-identity');
+    const nameLine = el('div', 'member-name-line');
+    const nameEl = el('span', 'member-name');
+    const onlineBadge = el('span', 'online-badge');
+    const onlineDot = el('span', 'status-dot is-offline');
+    const onlineLabel = el('span', '', '离线');
+    onlineBadge.append(onlineDot, onlineLabel);
+    nameLine.append(nameEl, onlineBadge);
+    const chips = el('div', 'model-chips');
+    ident.append(nameLine, chips);
+
+    const barWrap = el('div', 'bar-wrap');
+    const track = el('div', 'bar-track');
+    const barStack = el('div', 'bar-stack');
+    track.appendChild(barStack);
+    barWrap.appendChild(track);
+
+    const nums = el('div', 'member-numbers');
+    const numTokens = el('p', 'num-tokens');
+    const numCost = el('p', 'num-cost');
+    nums.append(numTokens, numCost);
+
+    btn.append(rank, avatar, ident, barWrap, nums);
+    btn.addEventListener('click', () => {
+      const curId = card.dataset.memberId;
+      if (!curId) return;
+      if (state.expandedMemberId === curId) {
+        state.expandedMemberId = null;
+        for (const k of Array.from(state.selectedChartDayByMember.keys())) {
+          if (k.startsWith(`${curId}:`)) state.selectedChartDayByMember.delete(k);
+        }
+        for (const k of Array.from(state.trendRangeByMember.keys())) {
+          if (k.startsWith(`${curId}:`)) state.trendRangeByMember.delete(k);
+        }
+        for (const k of Array.from(state.expandedMemberModels)) {
+          if (k === curId || k.startsWith(`${curId}:`)) state.expandedMemberModels.delete(k);
+        }
+      } else {
+        state.expandedMemberId = curId;
+      }
+      renderLeaderboard();
+    });
+    card.appendChild(btn);
+
+    const refs = {
+      btn,
+      rank,
+      avatar,
+      nameEl,
+      onlineDot,
+      onlineLabel,
+      chips,
+      chipsSig: '',
+      barStack,
+      numTokens,
+      numCost,
+      drawer: null,
+      drawerSig: ''
+    };
+    memberCardRefs.set(card, refs);
+    return { card, refs };
+  }
+
+  function buildMemberDrawerElement(m, pKey, snap) {
+    const mp = m.periods[pKey];
+    const expandKey = `${m.id}:${pKey}`;
+    if (pKey === 'allTime') {
+      const drawer = el('div', 'member-drawer member-drawer-alltime');
+      if (!mp.models || mp.models.length === 0) {
+        drawer.appendChild(el('p', 'muted-text', '暂无模型记录'));
+      } else {
+        const memberVendorGroups = aggregateModelsByVendor(mp.models, mp.totalTokens, mp.costMicroUsd);
+        if (memberVendorGroups.length > 0) {
+          const bigTrack = el('div', 'bar-track bar-track-lg');
+          bigTrack.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, 100));
+          drawer.appendChild(bigTrack);
+        }
+
+        const showAllMemberModels = state.expandedMemberModels.has(expandKey);
+        const visibleMemberModels = showAllMemberModels
+          ? mp.models
+          : mp.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
+        for (const item of visibleMemberModels) {
+          const vendor = resolveAiVendor(item.name);
+          const row = el('div', 'model-bar-row');
+          row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
+
+          const nameEl = el('span', 'model-bar-name');
+          nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+          row.appendChild(nameEl);
+
+          const mTrack = el('div', 'bar-track');
+          const mFill = el('div', 'bar-fill');
+          mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
+          mFill.style.background = vendor.color;
+          mTrack.appendChild(mFill);
+          row.appendChild(mTrack);
+
+          row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
+          drawer.appendChild(row);
+        }
+        if (mp.models.length > SITE_MODELS_COLLAPSED_COUNT) {
+          const toggleRow = el('div', 'models-toggle-row');
+          const toggleBtn = el(
+            'button',
+            'btn btn-outline btn-compact',
+            showAllMemberModels
+              ? `收起（仅看前 ${SITE_MODELS_COLLAPSED_COUNT}）`
+              : `展开全部（共 ${mp.models.length} 个模型）`
+          );
+          toggleBtn.type = 'button';
+          toggleBtn.dataset.drawerAction = 'toggle-models';
+          toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
+          toggleBtn.addEventListener('click', () => {
+            if (state.expandedMemberModels.has(expandKey)) {
+              state.expandedMemberModels.delete(expandKey);
+            } else {
+              state.expandedMemberModels.add(expandKey);
+            }
+            renderLeaderboard();
+          });
+          toggleRow.appendChild(toggleBtn);
+          drawer.appendChild(toggleRow);
+        }
+      }
+      return drawer;
+    }
+
+    const drawer = el('div', 'member-drawer');
+    const leftCol = el('div');
+    leftCol.appendChild(el('h3', 'drawer-block-title', '主力模型用量分布'));
+    if (!mp.models || mp.models.length === 0) {
+      leftCol.appendChild(el('p', 'muted-text', '本周期暂无模型记录'));
+    } else {
+      const mList = el('div', 'stack-form');
+      const showAllMemberModels = state.expandedMemberModels.has(expandKey);
+      const visibleMemberModels = showAllMemberModels
+        ? mp.models
+        : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
+      for (const item of visibleMemberModels) {
+        const vendor = resolveAiVendor(item.name);
+        const row = el('div', 'model-bar-row');
+        row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
+
+        const nameEl = el('span', 'model-bar-name');
+        nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
+        row.appendChild(nameEl);
+
+        const mTrack = el('div', 'bar-track');
+        const mFill = el('div', 'bar-fill');
+        mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
+        mFill.style.background = vendor.color;
+        mTrack.appendChild(mFill);
+        row.appendChild(mTrack);
+
+        row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
+        mList.appendChild(row);
+      }
+      leftCol.appendChild(mList);
+      if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
+        const toggleRow = el('div', 'models-toggle-row');
+        const toggleBtn = el(
+          'button',
+          'btn btn-outline btn-compact',
+          showAllMemberModels ? '收起' : `展开全部（共 ${mp.models.length} 个）`
+        );
+        toggleBtn.type = 'button';
+        toggleBtn.dataset.drawerAction = 'toggle-models';
+        toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
+        toggleBtn.addEventListener('click', () => {
+          if (state.expandedMemberModels.has(expandKey)) {
+            state.expandedMemberModels.delete(expandKey);
+          } else {
+            state.expandedMemberModels.add(expandKey);
+          }
+          renderLeaderboard();
+        });
+        toggleRow.appendChild(toggleBtn);
+        leftCol.appendChild(toggleRow);
+      }
+    }
+
+    const rightCol = el('div');
+    const trendSpec = getTrendChartSpec(m, pKey, snap);
+    const chartHead = el('div', 'drawer-chart-head');
+    chartHead.appendChild(el('h3', 'drawer-block-title', trendSpec.title));
+    const rangeTabs = el('div', 'trend-range-tabs');
+    rangeTabs.setAttribute('role', 'group');
+    rangeTabs.setAttribute('aria-label', '趋势时间范围');
+    for (const opt of getTrendRangeOptions(pKey)) {
+      const isActiveRange = opt.id === trendSpec.rangeId;
+      const rBtn = el('button', isActiveRange ? 'trend-range-btn is-active' : 'trend-range-btn', opt.label);
+      rBtn.type = 'button';
+      rBtn.setAttribute('data-range', opt.id);
+      rBtn.setAttribute('aria-pressed', isActiveRange ? 'true' : 'false');
+      rBtn.addEventListener('click', () => {
+        const rangeKey = `${m.id}:${pKey}`;
+        state.trendRangeByMember.set(rangeKey, opt.id);
+        for (const k of Array.from(state.selectedChartDayByMember.keys())) {
+          if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
+        }
+        renderLeaderboard();
+      });
+      rangeTabs.appendChild(rBtn);
+    }
+    chartHead.appendChild(rangeTabs);
+    rightCol.appendChild(chartHead);
+    rightCol.appendChild(buildTrendSvgChart(m, pKey, snap));
+
+    drawer.append(leftCol, rightCol);
+    return drawer;
+  }
+
+  function computeMemberDrawerSignature(m, pKey, snap) {
+    const mp = m.periods[pKey];
+    const expandKey = `${m.id}:${pKey}`;
+    const showAll = state.expandedMemberModels.has(expandKey) ? '1' : '0';
+    if (pKey === 'allTime') {
+      return `allTime|${showAll}|${JSON.stringify(mp)}`;
+    }
+    const spec = getTrendChartSpec(m, pKey, snap);
+    const selKey = state.selectedChartDayByMember.get(`${m.id}:${pKey}:${spec.rangeId}`) || '';
+    return `${pKey}|${showAll}|${spec.rangeId}|${selKey}|${m.historyState || ''}|${JSON.stringify(mp)}|${JSON.stringify(spec.items)}`;
+  }
+
+  function captureDrawerFocusDescriptor(drawer) {
+    if (!drawer || typeof document === 'undefined' || !document.activeElement) return null;
+    const active = document.activeElement;
+    if (typeof drawer.contains !== 'function' || !drawer.contains(active)) return null;
+    const range = active.getAttribute ? active.getAttribute('data-range') : null;
+    if (range) return { kind: 'range', value: range };
+    const barKey = active.getAttribute ? active.getAttribute('data-key') : null;
+    if (barKey) return { kind: 'bar', value: barKey };
+    if (active.dataset && active.dataset.drawerAction === 'toggle-models') return { kind: 'toggle-models' };
+    if (active.classList && active.classList.contains('trend-range-summary')) return { kind: 'summary' };
+    return null;
+  }
+
+  function restoreDrawerFocusDescriptor(drawer, desc) {
+    if (!drawer || !desc || typeof drawer.querySelector !== 'function') return;
+    let target = null;
+    if (desc.kind === 'range') target = drawer.querySelector(`[data-range="${desc.value}"]`);
+    else if (desc.kind === 'bar') target = drawer.querySelector(`[data-key="${desc.value}"]`);
+    else if (desc.kind === 'toggle-models') target = drawer.querySelector('[data-drawer-action="toggle-models"]');
+    else if (desc.kind === 'summary') target = drawer.querySelector('.trend-range-summary');
+    if (target && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+    }
+  }
+
+  function patchMemberCardInPlace(card, refs, m, idx, pKey, topTokens, snap) {
+    const isExpanded = state.expandedMemberId === m.id;
+    refs.btn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
+
+    const rankCls = idx < 3 ? `rank-badge rank-${idx + 1}` : 'rank-badge';
+    if (refs.rank.className !== rankCls) refs.rank.className = rankCls;
+    const rankTxt = String(idx + 1);
+    if (refs.rank.textContent !== rankTxt) refs.rank.textContent = rankTxt;
+
+    syncAvatarBoxInPlace(refs.avatar, m.nickname, m.avatarColor, m.avatarUrl);
+
+    if (refs.nameEl.textContent !== m.nickname) refs.nameEl.textContent = m.nickname;
+    const dotCls = `status-dot ${m.online ? 'is-online' : 'is-offline'}`;
+    if (refs.onlineDot.className !== dotCls) refs.onlineDot.className = dotCls;
+    const onTxt = m.online ? '在线' : '离线';
+    if (refs.onlineLabel.textContent !== onTxt) refs.onlineLabel.textContent = onTxt;
+
+    const mp = m.periods[pKey];
+    const topModels = (mp.models || []).slice(0, 2);
+    const chipsSig = topModels.length === 0 ? '__empty__' : topModels.map((mod) => mod.name).join('\0');
+    if (refs.chipsSig !== chipsSig) {
+      refs.chipsSig = chipsSig;
+      clearChildren(refs.chips);
+      if (topModels.length === 0) {
+        refs.chips.appendChild(el('span', 'model-chip', '暂无用量'));
+      } else {
+        for (const mod of topModels) {
+          const chip = el('span', 'model-chip');
+          chip.append(makeVendorDot(resolveAiVendor(mod.name).color), el('span', 'truncate-text', mod.name));
+          refs.chips.appendChild(chip);
+        }
+      }
+    }
+
+    const rawPct = bigPercent(mp.totalTokens, topTokens);
+    const outerPct = BigInt(mp.totalTokens || '0') > 0n ? Math.max(1.5, rawPct) : 0;
+    updateProportionalBarStackInPlace(refs.barStack, mp.models, mp.totalTokens, mp.costMicroUsd, outerPct);
+
+    const tokTxt = `${formatTokensDisplay(mp.totalTokens)}`;
+    if (refs.numTokens.textContent !== tokTxt) refs.numTokens.textContent = tokTxt;
+    const costTxt = `估算 ${formatMicroUsdDisplay(mp.costMicroUsd)}`;
+    if (refs.numCost.textContent !== costTxt) refs.numCost.textContent = costTxt;
+    const costTitle = `精确微美元估算：${formatMicroUsdDisplay(mp.costMicroUsd, true)}`;
+    if (refs.numCost.title !== costTitle) refs.numCost.title = costTitle;
+
+    if (!isExpanded) {
+      if (refs.drawer) {
+        card.removeChild(refs.drawer);
+        refs.drawer = null;
+        refs.drawerSig = '';
+      }
+    } else {
+      const nextSig = computeMemberDrawerSignature(m, pKey, snap);
+      if (!refs.drawer || refs.drawerSig !== nextSig) {
+        const focusDesc = captureDrawerFocusDescriptor(refs.drawer);
+        const nextDrawer = buildMemberDrawerElement(m, pKey, snap);
+        if (refs.drawer) {
+          card.removeChild(refs.drawer);
+        }
+        card.appendChild(nextDrawer);
+        refs.drawer = nextDrawer;
+        refs.drawerSig = nextSig;
+        if (focusDesc) {
+          restoreDrawerFocusDescriptor(nextDrawer, focusDesc);
+        }
+      }
+    }
+  }
+
   function renderLeaderboard() {
     const snap = state.snapshot;
     if (!snap || !snap.summary) return;
@@ -813,8 +1198,6 @@
     document.getElementById('snapshotMeta').textContent = `更新于 ${updatedTime}${ownerWarn}`;
 
     const listEl = document.getElementById('leaderboardList');
-    clearChildren(listEl);
-
     const sorted = [...snap.members].sort((a, b) => {
       const diff = BigInt(b.periods[pKey].totalTokens || '0') - BigInt(a.periods[pKey].totalTokens || '0');
       if (diff !== 0n) return diff > 0n ? 1 : -1;
@@ -822,228 +1205,60 @@
     });
 
     if (sorted.length === 0) {
-      listEl.appendChild(el('div', 'zine-card empty-box', '暂无公开上榜成员，点击右上角「申请密钥」加入'));
+      const first = listEl.firstChild;
+      if (!first || listEl.children.length !== 1 || !(first.className || '').includes('empty-box')) {
+        clearChildren(listEl);
+        listEl.appendChild(el('div', 'zine-card empty-box', '暂无公开上榜成员，点击右上角「申请密钥」加入'));
+      }
     } else {
+      const targetIds = new Set(sorted.map((m) => m.id));
+      const existingById = new Map();
+      for (const child of Array.from(listEl.children)) {
+        const cid = child && child.dataset ? child.dataset.memberId : null;
+        if (cid && targetIds.has(cid) && memberCardRefs.has(child) && !existingById.has(cid)) {
+          existingById.set(cid, child);
+        } else {
+          listEl.removeChild(child);
+        }
+      }
+
       const topTokens = sorted[0].periods[pKey].totalTokens || '0';
       sorted.forEach((m, idx) => {
-        const card = el('article', 'zine-card member-card');
-        const btn = el('button', 'member-row-btn');
-        btn.type = 'button';
-        btn.setAttribute('aria-expanded', state.expandedMemberId === m.id ? 'true' : 'false');
+        let card = existingById.get(m.id);
+        let refs = card ? memberCardRefs.get(card) : null;
+        if (!card || !refs) {
+          const created = createMemberCardShell(m.id);
+          card = created.card;
+          refs = created.refs;
+        }
+        patchMemberCardInPlace(card, refs, m, idx, pKey, topTokens, snap);
 
-        const rank = el('span', `rank-badge ${idx < 3 ? `rank-${idx + 1}` : ''}`, String(idx + 1));
-        const avatar = buildAvatarNode(m.nickname, m.avatarColor, m.avatarUrl);
-
-        const ident = el('div', 'member-identity');
-        const nameLine = el('div', 'member-name-line');
-        nameLine.appendChild(el('span', 'member-name', m.nickname));
-        const onlineBadge = el('span', 'online-badge');
-        onlineBadge.appendChild(el('span', `status-dot ${m.online ? 'is-online' : 'is-offline'}`));
-        onlineBadge.appendChild(el('span', '', m.online ? '在线' : '离线'));
-        nameLine.appendChild(onlineBadge);
-        ident.appendChild(nameLine);
-
-        const chips = el('div', 'model-chips');
-        const mp = m.periods[pKey];
-        const topModels = (mp.models || []).slice(0, 2);
-        if (topModels.length === 0) {
-          chips.appendChild(el('span', 'model-chip', '暂无用量'));
-        } else {
-          for (const mod of topModels) {
-            const chip = el('span', 'model-chip');
-            chip.append(makeVendorDot(resolveAiVendor(mod.name).color), el('span', 'truncate-text', mod.name));
-            chips.appendChild(chip);
+        if (listEl.children[idx] !== card) {
+          const activeEl = (typeof document !== 'undefined') ? document.activeElement : null;
+          const focusNodeInCard = (activeEl && typeof card.contains === 'function' && card.contains(activeEl))
+            ? activeEl
+            : null;
+          const refNode = listEl.children[idx] || null;
+          if (refNode && typeof listEl.insertBefore === 'function') {
+            listEl.insertBefore(card, refNode);
+          } else {
+            listEl.appendChild(card);
+          }
+          if (focusNodeInCard && typeof focusNodeInCard.focus === 'function') {
+            try { focusNodeInCard.focus({ preventScroll: true }); } catch (_) { focusNodeInCard.focus(); }
           }
         }
-        ident.appendChild(chips);
-
-        const barWrap = el('div', 'bar-wrap');
-        const track = el('div', 'bar-track');
-        const rawPct = bigPercent(mp.totalTokens, topTokens);
-        const outerPct = BigInt(mp.totalTokens || '0') > 0n ? Math.max(1.5, rawPct) : 0;
-        track.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, outerPct));
-        barWrap.appendChild(track);
-
-        const nums = el('div', 'member-numbers');
-        nums.appendChild(el('p', 'num-tokens', `${formatTokensDisplay(mp.totalTokens)}`));
-        const costP = el('p', 'num-cost', `估算 ${formatMicroUsdDisplay(mp.costMicroUsd)}`);
-        costP.title = `精确微美元估算：${formatMicroUsdDisplay(mp.costMicroUsd, true)}`;
-        nums.appendChild(costP);
-
-        btn.append(rank, avatar, ident, barWrap, nums);
-        btn.addEventListener('click', () => {
-          if (state.expandedMemberId === m.id) {
-            state.expandedMemberId = null;
-            for (const k of Array.from(state.selectedChartDayByMember.keys())) {
-              if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
-            }
-            for (const k of Array.from(state.trendRangeByMember.keys())) {
-              if (k.startsWith(`${m.id}:`)) state.trendRangeByMember.delete(k);
-            }
-            for (const k of Array.from(state.expandedMemberModels)) {
-              if (k === m.id || k.startsWith(`${m.id}:`)) state.expandedMemberModels.delete(k);
-            }
-          } else {
-            state.expandedMemberId = m.id;
-          }
-          renderLeaderboard();
-        });
-        card.appendChild(btn);
-
-        if (state.expandedMemberId === m.id) {
-          const expandKey = `${m.id}:${pKey}`;
-          if (pKey === 'allTime') {
-            const drawer = el('div', 'member-drawer member-drawer-alltime');
-            if (!mp.models || mp.models.length === 0) {
-              drawer.appendChild(el('p', 'muted-text', '暂无模型记录'));
-            } else {
-              const memberVendorGroups = aggregateModelsByVendor(mp.models, mp.totalTokens, mp.costMicroUsd);
-              if (memberVendorGroups.length > 0) {
-                const bigTrack = el('div', 'bar-track bar-track-lg');
-                bigTrack.appendChild(buildProportionalBarStack(mp.models, mp.totalTokens, mp.costMicroUsd, 100));
-                drawer.appendChild(bigTrack);
-              }
-
-              const showAllMemberModels = state.expandedMemberModels.has(expandKey);
-              const visibleMemberModels = showAllMemberModels
-                ? mp.models
-                : mp.models.slice(0, SITE_MODELS_COLLAPSED_COUNT);
-              for (const item of visibleMemberModels) {
-                const vendor = resolveAiVendor(item.name);
-                const row = el('div', 'model-bar-row');
-                row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
-
-                const nameEl = el('span', 'model-bar-name');
-                nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
-                row.appendChild(nameEl);
-
-                const mTrack = el('div', 'bar-track');
-                const mFill = el('div', 'bar-fill');
-                mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
-                mFill.style.background = vendor.color;
-                mTrack.appendChild(mFill);
-                row.appendChild(mTrack);
-
-                row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)} · ${formatMicroUsdDisplay(item.costMicroUsd)}`));
-                drawer.appendChild(row);
-              }
-              if (mp.models.length > SITE_MODELS_COLLAPSED_COUNT) {
-                const toggleRow = el('div', 'models-toggle-row');
-                const toggleBtn = el(
-                  'button',
-                  'btn btn-outline btn-compact',
-                  showAllMemberModels
-                    ? `收起（仅看前 ${SITE_MODELS_COLLAPSED_COUNT}）`
-                    : `展开全部（共 ${mp.models.length} 个模型）`
-                );
-                toggleBtn.type = 'button';
-                toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
-                toggleBtn.addEventListener('click', () => {
-                  if (state.expandedMemberModels.has(expandKey)) {
-                    state.expandedMemberModels.delete(expandKey);
-                  } else {
-                    state.expandedMemberModels.add(expandKey);
-                  }
-                  renderLeaderboard();
-                });
-                toggleRow.appendChild(toggleBtn);
-                drawer.appendChild(toggleRow);
-              }
-            }
-            card.appendChild(drawer);
-          } else {
-            const drawer = el('div', 'member-drawer');
-
-            const leftCol = el('div');
-            leftCol.appendChild(el('h3', 'drawer-block-title', '主力模型用量分布'));
-            if (!mp.models || mp.models.length === 0) {
-              leftCol.appendChild(el('p', 'muted-text', '本周期暂无模型记录'));
-            } else {
-              const mList = el('div', 'stack-form');
-              const showAllMemberModels = state.expandedMemberModels.has(expandKey);
-              const visibleMemberModels = showAllMemberModels
-                ? mp.models
-                : mp.models.slice(0, MEMBER_MODELS_COLLAPSED_COUNT);
-              for (const item of visibleMemberModels) {
-                const vendor = resolveAiVendor(item.name);
-                const row = el('div', 'model-bar-row');
-                row.title = `${formatExactTokens(item.totalTokens)} Tokens · ${formatMicroUsdDisplay(item.costMicroUsd, true)}`;
-
-                const nameEl = el('span', 'model-bar-name');
-                nameEl.append(makeVendorDot(vendor.color), el('span', 'truncate-text', item.name));
-                row.appendChild(nameEl);
-
-                const mTrack = el('div', 'bar-track');
-                const mFill = el('div', 'bar-fill');
-                mFill.style.width = `${bigPercent(item.totalTokens, mp.totalTokens)}%`;
-                mFill.style.background = vendor.color;
-                mTrack.appendChild(mFill);
-                row.appendChild(mTrack);
-
-                row.appendChild(el('span', 'model-bar-val', `${formatTokensDisplay(item.totalTokens)}`));
-                mList.appendChild(row);
-              }
-              leftCol.appendChild(mList);
-              if (mp.models.length > MEMBER_MODELS_COLLAPSED_COUNT) {
-                const toggleRow = el('div', 'models-toggle-row');
-                const toggleBtn = el(
-                  'button',
-                  'btn btn-outline btn-compact',
-                  showAllMemberModels ? '收起' : `展开全部（共 ${mp.models.length} 个）`
-                );
-                toggleBtn.type = 'button';
-                toggleBtn.setAttribute('aria-expanded', showAllMemberModels ? 'true' : 'false');
-                toggleBtn.addEventListener('click', () => {
-                  if (state.expandedMemberModels.has(expandKey)) {
-                    state.expandedMemberModels.delete(expandKey);
-                  } else {
-                    state.expandedMemberModels.add(expandKey);
-                  }
-                  renderLeaderboard();
-                });
-                toggleRow.appendChild(toggleBtn);
-                leftCol.appendChild(toggleRow);
-              }
-            }
-
-            const rightCol = el('div');
-            const trendSpec = getTrendChartSpec(m, pKey, snap);
-            const chartHead = el('div', 'drawer-chart-head');
-            chartHead.appendChild(el('h3', 'drawer-block-title', trendSpec.title));
-            const rangeTabs = el('div', 'trend-range-tabs');
-            rangeTabs.setAttribute('role', 'group');
-            rangeTabs.setAttribute('aria-label', '趋势时间范围');
-            for (const opt of getTrendRangeOptions(pKey)) {
-              const isActiveRange = opt.id === trendSpec.rangeId;
-              const rBtn = el('button', isActiveRange ? 'trend-range-btn is-active' : 'trend-range-btn', opt.label);
-              rBtn.type = 'button';
-              rBtn.setAttribute('data-range', opt.id);
-              rBtn.setAttribute('aria-pressed', isActiveRange ? 'true' : 'false');
-              rBtn.addEventListener('click', () => {
-                const rangeKey = `${m.id}:${pKey}`;
-                state.trendRangeByMember.set(rangeKey, opt.id);
-                for (const k of Array.from(state.selectedChartDayByMember.keys())) {
-                  if (k.startsWith(`${m.id}:`)) state.selectedChartDayByMember.delete(k);
-                }
-                renderLeaderboard();
-              });
-              rangeTabs.appendChild(rBtn);
-            }
-            chartHead.appendChild(rangeTabs);
-            rightCol.appendChild(chartHead);
-            rightCol.appendChild(buildTrendSvgChart(m, pKey, snap));
-
-            drawer.append(leftCol, rightCol);
-            card.appendChild(drawer);
-          }
-        }
-
-        listEl.appendChild(card);
       });
     }
 
     // Section 3: Site-wide model breakdown
     const siteCard = document.getElementById('siteModelsCard');
+    const siteSig = `${state.showAllSiteModels ? '1' : '0'}|${siteP.totalTokens || '0'}|${siteP.costMicroUsd || '0'}|${JSON.stringify(siteP.models || [])}`;
+    if (siteCard.dataset && siteCard.dataset.siteSig === siteSig) {
+      return;
+    }
+    const hadSiteToggleFocus = (typeof document !== 'undefined' && document.activeElement && document.activeElement.id === 'toggleSiteModelsBtn');
+    if (siteCard.dataset) siteCard.dataset.siteSig = siteSig;
     clearChildren(siteCard);
     if (!siteP.models || siteP.models.length === 0) {
       siteCard.appendChild(el('p', 'muted-text', '本周期暂无全站模型统计'));
@@ -1095,6 +1310,9 @@
         });
         toggleRow.appendChild(toggleBtn);
         siteCard.appendChild(toggleRow);
+        if (hadSiteToggleFocus && typeof toggleBtn.focus === 'function') {
+          try { toggleBtn.focus({ preventScroll: true }); } catch (_) { toggleBtn.focus(); }
+        }
       }
     }
   }
@@ -1105,20 +1323,100 @@
     document.getElementById('liveLabel').textContent = text;
   }
 
+  function syncLiveHashAndEtag(rawHash, explicitEtag = null) {
+    if (typeof rawHash === 'string' && rawHash) {
+      state.lastLiveHash = rawHash;
+      state.lastLeaderboardEtag = explicitEtag || `"${rawHash}"`;
+    } else {
+      state.lastLiveHash = '';
+      state.lastLeaderboardEtag = explicitEtag || '';
+    }
+  }
+
   async function fetchLeaderboardInitial() {
     try {
-      const res = await fetch('/portal/api/leaderboard', { cache: 'no-store' });
+      const headers = {};
+      if (state.lastLeaderboardEtag && state.snapshot) {
+        headers['If-None-Match'] = state.lastLeaderboardEtag;
+      }
+      const res = await fetch('/portal/api/leaderboard', {
+        cache: 'no-cache',
+        headers
+      });
+      if (res.status === 304) {
+        return true;
+      }
       if (res.ok) {
-        state.snapshot = await res.json();
-        renderLeaderboard();
+        const data = await res.json();
+        if (data && data.summary && Array.isArray(data.members)) {
+          state.snapshot = data;
+          const etag = res.headers && typeof res.headers.get === 'function'
+            ? (res.headers.get('etag') || '')
+            : '';
+          syncLiveHashAndEtag(data.liveHash, etag || null);
+          if (!document.hidden) {
+            renderLeaderboard();
+          } else {
+            pendingVisibilityRender = true;
+          }
+          return true;
+        }
       }
     } catch (_) {}
+    return false;
   }
 
   let isPointerDown = false;
   let pointerSafetyTimer = null;
   let pendingSseRender = false;
   let pendingVisibilityRender = false;
+
+  function clearSseReconnectTimer() {
+    if (state.sseReconnectTimer !== null) {
+      clearTimeout(state.sseReconnectTimer);
+      state.sseReconnectTimer = null;
+    }
+  }
+
+  function clearHiddenCloseTimer() {
+    if (state.hiddenCloseTimer !== null) {
+      clearTimeout(state.hiddenCloseTimer);
+      state.hiddenCloseTimer = null;
+    }
+  }
+
+  function closeSseForHidden() {
+    clearHiddenCloseTimer();
+    clearSseReconnectTimer();
+    state.deferredRawSnapshot = null;
+    state.deferredRawLive = null;
+    if (state.sse) {
+      const old = state.sse;
+      state.sse = null;
+      try { old.close(); } catch (_) {}
+    }
+  }
+
+  function scheduleHiddenSseClose() {
+    if (state.hiddenCloseTimer !== null) return;
+    state.hiddenCloseTimer = setTimeout(() => {
+      state.hiddenCloseTimer = null;
+      if (document.hidden) {
+        closeSseForHidden();
+      }
+    }, HIDDEN_SSE_CLOSE_MS);
+  }
+
+  function scheduleSseReconnect() {
+    if (state.sseReconnectTimer !== null || document.hidden) return;
+    const delay = SSE_CLOSED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_CLOSED_RETRY_JITTER_MS);
+    state.sseReconnectTimer = setTimeout(() => {
+      state.sseReconnectTimer = null;
+      if (!document.hidden && !state.sse) {
+        connectSse();
+      }
+    }, delay);
+  }
 
   function flushDeferredSseRender() {
     isPointerDown = false;
@@ -1138,13 +1436,48 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) {
-      fetchQuotaCarnival();
-      if ((pendingVisibilityRender || pendingSseRender) && !isPointerDown) {
-        pendingVisibilityRender = false;
-        pendingSseRender = false;
-        renderLeaderboard();
+    if (document.hidden) {
+      clearSseReconnectTimer();
+      if (state.sse) {
+        scheduleHiddenSseClose();
       }
+      return;
+    }
+    clearHiddenCloseTimer();
+    fetchQuotaCarnival();
+    let parsedDeferred = false;
+    if (state.sse) {
+      if (state.deferredRawSnapshot !== null) {
+        const rawSnap = state.deferredRawSnapshot;
+        state.deferredRawSnapshot = null;
+        try {
+          const snapData = JSON.parse(rawSnap);
+          state.snapshot = snapData;
+          syncLiveHashAndEtag(snapData.liveHash);
+          parsedDeferred = true;
+        } catch (_) {}
+      }
+      if (state.deferredRawLive !== null) {
+        const rawLive = state.deferredRawLive;
+        state.deferredRawLive = null;
+        try {
+          const liveData = JSON.parse(rawLive);
+          if (applyLiveSsePatch(liveData)) {
+            parsedDeferred = true;
+          }
+        } catch (_) {}
+      }
+    } else {
+      state.deferredRawSnapshot = null;
+      state.deferredRawLive = null;
+      connectSse();
+    }
+    if (parsedDeferred) {
+      handleIncomingSseSnapshotState();
+    } else if ((pendingVisibilityRender || pendingSseRender) && !isPointerDown) {
+      pendingVisibilityRender = false;
+      pendingSseRender = false;
+      renderLeaderboard();
     }
   });
 
@@ -1194,8 +1527,10 @@
         monthly24: replaceLastBucket(prev.monthly24, lm.latestMonthly, 'month')
       });
     }
+    syncLiveHashAndEtag(liveData.liveHash);
     state.snapshot = {
       ...cur,
+      ...(typeof liveData.liveHash === 'string' ? { liveHash: liveData.liveHash } : {}),
       snapshotAt: liveData.snapshotAt,
       ownerStatus: liveData.ownerStatus,
       summary: liveData.summary,
@@ -1205,6 +1540,7 @@
   }
 
   function handleIncomingSseSnapshotState() {
+    if (!state.snapshot) return;
     setLiveIndicator(state.snapshot.ownerStatus === 'degraded' ? 'degraded' : 'online',
       state.snapshot.ownerStatus === 'degraded' ? '实时连接（站长源降级）' : '实时推送已连接');
     if (document.hidden) {
@@ -1221,19 +1557,50 @@
   }
 
   function connectSse() {
+    clearSseReconnectTimer();
     if (state.sse) {
       try { state.sse.close(); } catch (_) {}
+      state.sse = null;
     }
-    const es = new EventSource('/portal/api/leaderboard/stream');
+    const streamUrl = state.lastLiveHash
+      ? `/portal/api/leaderboard/stream?since=${encodeURIComponent(state.lastLiveHash)}`
+      : '/portal/api/leaderboard/stream';
+    const es = new EventSource(streamUrl);
     state.sse = es;
-    es.addEventListener('open', () => setLiveIndicator('online', '实时推送已连接'));
+    if (document.hidden) {
+      scheduleHiddenSseClose();
+    }
+    es.addEventListener('open', () => {
+      if (state.sse !== es) return;
+      clearSseReconnectTimer();
+      const degraded = state.snapshot && state.snapshot.ownerStatus === 'degraded';
+      setLiveIndicator(degraded ? 'degraded' : 'online',
+        degraded ? '实时连接（站长源降级）' : '实时推送已连接');
+    });
     es.addEventListener('snapshot', (ev) => {
+      if (state.sse !== es) return;
+      if (document.hidden) {
+        state.deferredRawSnapshot = ev.data;
+        state.deferredRawLive = null;
+        pendingVisibilityRender = true;
+        scheduleHiddenSseClose();
+        return;
+      }
       try {
-        state.snapshot = JSON.parse(ev.data);
+        const snapData = JSON.parse(ev.data);
+        state.snapshot = snapData;
+        syncLiveHashAndEtag(snapData.liveHash);
         handleIncomingSseSnapshotState();
       } catch (_) {}
     });
     es.addEventListener('live', (ev) => {
+      if (state.sse !== es) return;
+      if (document.hidden) {
+        state.deferredRawLive = ev.data;
+        pendingVisibilityRender = true;
+        scheduleHiddenSseClose();
+        return;
+      }
       try {
         const liveData = JSON.parse(ev.data);
         if (applyLiveSsePatch(liveData)) {
@@ -1242,6 +1609,19 @@
       } catch (_) {}
     });
     es.addEventListener('error', () => {
+      if (state.sse !== es) return;
+      if (document.hidden) {
+        closeSseForHidden();
+        return;
+      }
+      const closedCode = typeof EventSource.CLOSED === 'number' ? EventSource.CLOSED : 2;
+      if (es.readyState === closedCode) {
+        try { es.close(); } catch (_) {}
+        state.sse = null;
+        setLiveIndicator('connecting', '连接重连中...');
+        scheduleSseReconnect();
+        return;
+      }
       setLiveIndicator('connecting', '连接重连中...');
     });
   }
@@ -1251,21 +1631,60 @@
     document.getElementById(id).classList.remove('is-hidden');
   }
 
+  function syncSavedMeAvatarPreview() {
+    const prev = document.getElementById('meAvatarPreview');
+    if (!prev) return;
+    const savedUrl = state.activePreviewUrls.get('meSaved');
+    if (savedUrl) {
+      prev.src = savedUrl;
+      prev.classList.remove('is-hidden');
+    } else {
+      if (typeof prev.removeAttribute === 'function') prev.removeAttribute('src');
+      else prev.src = '';
+      prev.classList.add('is-hidden');
+    }
+  }
+
+  function resetRegAvatarPreview() {
+    state.regPendingBlob = null;
+    revokePreview('reg');
+    const regPrev = document.getElementById('regAvatarPreview');
+    if (regPrev) {
+      if (typeof regPrev.removeAttribute === 'function') regPrev.removeAttribute('src');
+      else regPrev.src = '';
+      regPrev.classList.add('is-hidden');
+    }
+    const regInp = document.getElementById('regAvatarInput');
+    if (regInp) regInp.value = '';
+    const regBtn = document.getElementById('regUploadAvatarBtn');
+    if (regBtn) regBtn.disabled = true;
+    const regSt = document.getElementById('regAvatarStatus');
+    if (regSt) regSt.classList.add('is-hidden');
+  }
+
   function closeModal(id) {
     document.getElementById(id).classList.add('is-hidden');
     if (id === 'registerModal') {
       state.issuedKeyInMemory = null;
-      state.regPendingBlob = null;
-      revokePreview('reg');
+      resetRegAvatarPreview();
       document.getElementById('issuedKeyText').textContent = '';
     }
     if (id === 'meModal') {
       state.mePendingBlob = null;
-      revokePreview('me');
+      revokePreview('mePending');
+      const inp = document.getElementById('meAvatarInput');
+      if (inp) inp.value = '';
+      const upBtn = document.getElementById('meUploadAvatarBtn');
+      if (upBtn) upBtn.disabled = true;
+      syncSavedMeAvatarPreview();
     }
     if (id === 'adminModal') {
       state.ownerPendingBlob = null;
       revokePreview('owner');
+      const owInp = document.getElementById('ownerAvatarInput');
+      if (owInp) owInp.value = '';
+      const owBtn = document.getElementById('ownerUploadAvatarBtn');
+      if (owBtn) owBtn.disabled = true;
     }
   }
 
@@ -1363,12 +1782,10 @@
         return;
       }
       state.issuedKeyInMemory = data.key;
+      resetRegAvatarPreview();
       document.getElementById('issuedKeyText').textContent = data.key;
       document.getElementById('registerForm').classList.add('is-hidden');
       document.getElementById('registerSuccess').classList.remove('is-hidden');
-      document.getElementById('regAvatarStatus').classList.add('is-hidden');
-      document.getElementById('regUploadAvatarBtn').disabled = true;
-      document.getElementById('regAvatarInput').value = '';
     } catch (_) {
       errEl.textContent = '网络请求失败，请重试';
       errEl.classList.remove('is-hidden');
@@ -1448,20 +1865,20 @@
     document.getElementById('meFullSyncCheck').checked = data.user.syncMode === 'full';
     document.getElementById('meUpgradeWarning').classList.add('is-hidden');
     renderPalette('meColorPalette', state.meSelectedColor, (c) => { state.meSelectedColor = c; });
-    const prev = document.getElementById('meAvatarPreview');
+    state.mePendingBlob = null;
+    revokePreview('mePending');
+    document.getElementById('meAvatarInput').value = '';
+    document.getElementById('meUploadAvatarBtn').disabled = true;
+    revokePreview('meSaved');
     if (data.user.avatarId) {
       const avRes = await fetch('/portal/api/me/avatar', { headers: { authorization: `Bearer ${key}` }, cache: 'no-store' });
       if (avRes.ok) {
         const blob = await avRes.blob();
-        revokePreview('me');
         const url = URL.createObjectURL(blob);
-        state.activePreviewUrls.set('me', url);
-        prev.src = url;
-        prev.classList.remove('is-hidden');
+        state.activePreviewUrls.set('meSaved', url);
       }
-    } else {
-      prev.classList.add('is-hidden');
     }
+    syncSavedMeAvatarPreview();
     document.getElementById('meAuthForm').classList.add('is-hidden');
     document.getElementById('mePanel').classList.remove('is-hidden');
   }
@@ -1531,11 +1948,13 @@
     const msg = document.getElementById('meAvatarMsg');
     msg.classList.add('is-hidden');
     try {
-      state.mePendingBlob = await cropImageFileTo160Png(ev.target.files[0], document.getElementById('meAvatarPreview'), 'me');
+      state.mePendingBlob = await cropImageFileTo160Png(ev.target.files[0], document.getElementById('meAvatarPreview'), 'mePending');
       document.getElementById('meUploadAvatarBtn').disabled = false;
     } catch (err) {
       state.mePendingBlob = null;
+      revokePreview('mePending');
       document.getElementById('meUploadAvatarBtn').disabled = true;
+      syncSavedMeAvatarPreview();
       msg.textContent = err.message;
       msg.classList.remove('is-hidden');
     }
@@ -1553,7 +1972,21 @@
       body: state.mePendingBlob
     });
     const data = await res.json();
-    msg.textContent = res.ok ? '头像已更新' : `上传失败：${data.error || res.status}`;
+    if (res.ok) {
+      const pendingUrl = state.activePreviewUrls.get('mePending');
+      if (pendingUrl) {
+        revokePreview('meSaved');
+        state.activePreviewUrls.set('meSaved', pendingUrl);
+        state.activePreviewUrls.delete('mePending');
+      }
+      state.mePendingBlob = null;
+      document.getElementById('meAvatarInput').value = '';
+      document.getElementById('meUploadAvatarBtn').disabled = true;
+      syncSavedMeAvatarPreview();
+      msg.textContent = '头像已更新';
+    } else {
+      msg.textContent = `上传失败：${data.error || res.status}`;
+    }
     msg.classList.remove('is-hidden');
   });
 
@@ -1565,8 +1998,12 @@
       headers: { authorization: `Bearer ${state.meKeyInMemory}` }
     });
     if (res.ok) {
-      document.getElementById('meAvatarPreview').classList.add('is-hidden');
-      revokePreview('me');
+      state.mePendingBlob = null;
+      revokePreview('mePending');
+      revokePreview('meSaved');
+      document.getElementById('meAvatarInput').value = '';
+      document.getElementById('meUploadAvatarBtn').disabled = true;
+      syncSavedMeAvatarPreview();
       msg.textContent = '已恢复默认色块头像';
       msg.classList.remove('is-hidden');
     }
@@ -2511,12 +2948,15 @@
     }
   });
 
-  fetchLeaderboardInitial();
   fetchQuotaIntel();
   fetchQuotaCarnival();
-  setInterval(fetchQuotaIntel, 60 * 60 * 1000);
+  setInterval(() => {
+    if (!document.hidden) fetchQuotaIntel();
+  }, 60 * 60 * 1000);
   setInterval(() => {
     if (!document.hidden) fetchQuotaCarnival();
   }, 30 * 1000);
-  connectSse();
+  fetchLeaderboardInitial().finally(() => {
+    connectSse();
+  });
 })();

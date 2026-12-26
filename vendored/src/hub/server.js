@@ -1,6 +1,6 @@
 'use strict';
 
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const http = require('node:http');
 const {
@@ -9,13 +9,14 @@ const {
 } = require('../shared/fixedRangeUploads');
 const { createProjectUploads, projectSnapshotMatches, projectPageResponse, expandProjectPage } = require('../shared/projectPages');
 const { dailyRangeKeys, decodeFixedRangePeriod, legacyFixedRangeView, rangesMatchDeviceDay, redactDailyRangeSnapshot, removedPagedClients, restorePagedClientSessions, FIXED_RANGE_HEADER, FIXED_RANGE_VERSION } = require('../shared/fixedRangeSync');
-const { UPLOAD_HEADER, UPLOAD_VERSION, createUploadBaselines } = require('../shared/uploadDelta');
+const { UPLOAD_HEADER, UPLOAD_VERSION, MAX_UPLOAD_BYTES, markImmutableWireRecord, createUploadBaselines } = require('../shared/uploadDelta');
 const path = require('node:path');
 const { URL } = require('node:url');
 const {
   mergePeriods, aggregateDevices,
   mergeSyncDeviceRecord, restoreDeviceHistory,
   aggregateHistory,
+  getCanonicalSessionSerializedMeta,
   stripSessionTextFromDeviceRecord
 } = require('../shared/usage');
 const {
@@ -44,7 +45,7 @@ const {
   wantsDeltaEvents,
   wantsMinimalResponse
 } = require('../shared/hubProtocol');
-const { isAuthorized, readJsonBody, sendJson, sendText } = require('../shared/http');
+const { corsHeaders, isAuthorized, readJsonBody, sendJson, sendText } = require('../shared/http');
 const { loadDotEnv, parseArgs, projectRoot, readJson, writeJsonAtomic } = require('../shared/config');
 const { openHubDatabase } = require('./sqliteStore');
 
@@ -62,6 +63,20 @@ function resolveBindHost(host, secret) {
   return LOOPBACK_HOSTS.has(requested.toLowerCase()) ? requested : '127.0.0.1';
 }
 
+function ifNoneMatchMatches(headerVal, etag) {
+  const raw = String(headerVal || '').trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  return raw.split(',').some((token) => token.trim() === etag);
+}
+
+function isPlainJsonObject(val) {
+  if (val === null || typeof val !== 'object') return false;
+  const proto = Object.getPrototypeOf(val);
+  if (proto !== Object.prototype && proto !== null) return false;
+  return typeof val.toJSON !== 'function';
+}
+
 function createHub({
   port = 17321,
   deployment,
@@ -74,6 +89,7 @@ function createHub({
   dataFile = DEFAULT_DATABASE,
   legacyFile = dataFile === DEFAULT_DATABASE ? path.join(projectRoot(), 'data', 'devices.json') : undefined,
   logger = console,
+  maxUploadBytes = MAX_UPLOAD_BYTES,
   maxSerializedBytes = 0,
   validateCandidate = null,
   onPersistResult = null
@@ -81,6 +97,10 @@ function createHub({
   if (!Number.isFinite(persistIntervalMs) || persistIntervalMs < 0 || persistIntervalMs > 2147483647) {
     throw new RangeError('persistIntervalMs must be a finite number between 0 and 2147483647 milliseconds');
   }
+  const uploadLimitBytes = Number.isFinite(maxUploadBytes) && maxUploadBytes > 0
+    ? Math.floor(maxUploadBytes)
+    : MAX_UPLOAD_BYTES;
+  const bootId = randomUUID();
   const serverTitlesEnabled = syncSessionTitlesEnabled(syncSessionTitles);
   const sqlite = dataFile.endsWith('.sqlite');
   let database;
@@ -153,11 +173,115 @@ function createHub({
     if (val !== null && typeof val === 'object') {
       let cached = entryJsonBytesCache.get(val);
       if (cached !== undefined) return cached;
+      const meta = getCanonicalSessionSerializedMeta(val);
+      if (meta !== undefined) {
+        entryJsonBytesCache.set(val, meta.utf8Bytes);
+        return meta.utf8Bytes;
+      }
       cached = Buffer.byteLength(JSON.stringify(val), 'utf8');
       entryJsonBytesCache.set(val, cached);
       return cached;
     }
     return Buffer.byteLength(JSON.stringify(val), 'utf8');
+  }
+
+  function plainRecordMapBytes(mapObj) {
+    let cached = entryJsonBytesCache.get(mapObj);
+    if (cached !== undefined) return cached;
+    let total = 2;
+    let count = 0;
+    for (const [k, v] of Object.entries(mapObj)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
+      total += jsonStringBytes(k) + 1 + jsonValueBytes(v);
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    entryJsonBytesCache.set(mapObj, total);
+    return total;
+  }
+
+  function periodRecordBytes(period) {
+    let cached = entryJsonBytesCache.get(period);
+    if (cached !== undefined) return cached;
+    let total = 2;
+    let count = 0;
+    for (const [k, v] of Object.entries(period)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
+      const vBytes = ((k === 'sessions' || k === 'projects') && isPlainJsonObject(v))
+        ? plainRecordMapBytes(v)
+        : jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + vBytes;
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    entryJsonBytesCache.set(period, total);
+    return total;
+  }
+
+  function devicePeriodsBytes(periods) {
+    let cached = entryJsonBytesCache.get(periods);
+    if (cached !== undefined) return cached;
+    let total = 2;
+    let count = 0;
+    for (const [k, v] of Object.entries(periods)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
+      const vBytes = ((k === 'today' || k === 'month' || k === 'allTime') && isPlainJsonObject(v))
+        ? periodRecordBytes(v)
+        : jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + vBytes;
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    entryJsonBytesCache.set(periods, total);
+    return total;
+  }
+
+  function deviceRecordBytes(record) {
+    if (!isPlainJsonObject(record)) return jsonValueBytes(record);
+    let cached = entryJsonBytesCache.get(record);
+    if (cached !== undefined) return cached;
+    let total = 2;
+    let count = 0;
+    for (const [k, v] of Object.entries(record)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
+      let vBytes;
+      if (k === 'periods' && isPlainJsonObject(v)) vBytes = devicePeriodsBytes(v);
+      else if ((k === 'today' || k === 'month' || k === 'allTime') && isPlainJsonObject(v)) vBytes = periodRecordBytes(v);
+      else vBytes = jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + vBytes;
+      count += 1;
+    }
+    if (count > 1) total += count - 1;
+    entryJsonBytesCache.set(record, total);
+    return total;
   }
 
   function arrayContainerBytes(arr) {
@@ -184,6 +308,13 @@ function createHub({
       let count = 0;
       for (const [k, v] of Object.entries(val)) {
         if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+        if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+          const propJson = JSON.stringify({ [k]: v });
+          if (propJson === '{}') continue;
+          total += Buffer.byteLength(propJson, 'utf8') - 2;
+          count += 1;
+          continue;
+        }
         const vBytes = k === 'pages' ? arrayContainerBytes(v) : jsonValueBytes(v);
         total += jsonStringBytes(k) + 1 + vBytes;
         count += 1;
@@ -195,12 +326,23 @@ function createHub({
     return jsonValueBytes(val);
   }
 
-  function mapContainerBytes(mapObj, pagedEntries = false) {
+  function mapContainerBytes(mapObj, mode = 'plain') {
     let total = 2; // {}
     let count = 0;
     for (const [k, v] of Object.entries(mapObj)) {
       if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
-      total += jsonStringBytes(k) + 1 + (pagedEntries ? pagedSnapshotBytes(v) : jsonValueBytes(v));
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
+      let entryBytes;
+      if (mode === 'paged') entryBytes = pagedSnapshotBytes(v);
+      else if (mode === 'devices') entryBytes = deviceRecordBytes(v);
+      else entryBytes = jsonValueBytes(v);
+      total += jsonStringBytes(k) + 1 + entryBytes;
       count += 1;
     }
     if (count > 1) total += count - 1;
@@ -217,8 +359,15 @@ function createHub({
     let count = 0;
     for (const [k, v] of Object.entries(stamped)) {
       if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      if (v !== null && typeof v === 'object' && typeof v.toJSON === 'function') {
+        const propJson = JSON.stringify({ [k]: v });
+        if (propJson === '{}') continue;
+        total += Buffer.byteLength(propJson, 'utf8') - 2;
+        count += 1;
+        continue;
+      }
       const valBytes = (MAP_CONTAINER_KEYS.has(k) && v && typeof v === 'object' && !Array.isArray(v))
-        ? mapContainerBytes(v, PAGED_MAP_CONTAINER_KEYS.has(k))
+        ? mapContainerBytes(v, k === 'devices' ? 'devices' : (PAGED_MAP_CONTAINER_KEYS.has(k) ? 'paged' : 'plain'))
         : jsonValueBytes(v);
       total += jsonStringBytes(k) + 1 + valBytes;
       count += 1;
@@ -332,7 +481,7 @@ function createHub({
     queueStatsBroadcast();
   }
   const bindHost = resolveBindHost(host, secret);
-  const uploadBaselines = createUploadBaselines();
+  const uploadBaselines = createUploadBaselines({ maxUploadBytes: uploadLimitBytes });
   let persistTimer = null;
   let persistPending = false;
   let stopping = false;
@@ -418,6 +567,7 @@ function createHub({
   let broadcastTimer = null;
   let lastSseContentKey = '';
   let lastSseStats = null;
+  let lastSseStatsFrameLength = 0;
   let streamRevision = 0;
 
   // Once write() reports backpressure, later frames still queue in order behind
@@ -463,18 +613,21 @@ function createHub({
     const stats = getStats();
     const at = new Date().toISOString();
     if (sseClients.size > 0) {
+      const baseRevision = streamRevision;
       const frames = prepareSseFanout({
         reason,
         stats,
         at,
         lastContentKey: lastSseContentKey,
         previousStats: lastSseStats,
+        lastStatsFrameLength: lastSseStatsFrameLength,
         revision: ++streamRevision,
-        ...sseClientKinds(sseClients),
+        ...sseClientKinds(sseClients, baseRevision),
         allowFreshness: false
       });
       lastSseContentKey = frames.contentKey;
       lastSseStats = stats;
+      if (frames.stats) lastSseStatsFrameLength = frames.stats.length;
       fanoutSseFrames(frames);
     }
     // Embedded widgets add local presentation metadata to their snapshot. Do
@@ -487,17 +640,24 @@ function createHub({
     if (sseClients.size === 0) return;
     const stats = getStats();
     const at = new Date().toISOString();
+    const baseRevision = streamRevision;
+    const clientKinds = sseClientKinds(sseClients, baseRevision);
+    if (!clientKinds.allClientsSyncedDelta && !lastSseContentKey && lastSseStats) {
+      lastSseContentKey = hubStatsContentKey(lastSseStats);
+    }
     const frames = prepareSseFanout({
       reason: 'ingest',
       stats,
       at,
       lastContentKey: lastSseContentKey,
       previousStats: lastSseStats,
+      lastStatsFrameLength: lastSseStatsFrameLength,
       revision: ++streamRevision,
-      ...sseClientKinds(sseClients)
+      ...clientKinds
     });
     lastSseContentKey = frames.contentKey;
     lastSseStats = stats;
+    if (frames.stats) lastSseStatsFrameLength = frames.stats.length;
     fanoutSseFrames(frames);
   }
 
@@ -771,7 +931,7 @@ function createHub({
       if (req.method === 'PUT') {
         let payload;
         try {
-          payload = await readJsonBody(req);
+          payload = await readJsonBody(req, uploadLimitBytes);
         } catch (error) {
           if (error.code === 'payload_too_large') return sendJson(res, 413, { error: 'payload_too_large' });
           return sendJson(res, 400, { error: 'invalid_json' });
@@ -797,7 +957,7 @@ function createHub({
       if (!deviceId) return sendJson(res, 400, { error: 'deviceId_required' });
       if (req.method === 'PUT') {
         try {
-          const payload = await readJsonBody(req);
+          const payload = await readJsonBody(req, uploadLimitBytes);
           const { status, complete } = acceptFixedRange(deviceId, payload);
           return sendJson(res, status, status === 200 ? { complete } : {
             error: status === 409 ? 'fixed_range_revision_mismatch' : 'bad_fixed_range_page'
@@ -843,7 +1003,7 @@ function createHub({
     const titlesMatch = url.pathname.match(/^\/api\/sync\/titles\/([^/]+)$/);
     if (req.method === 'PUT' && (settingsMatch || titlesMatch)) {
       try {
-        const payload = await readJsonBody(req);
+        const payload = await readJsonBody(req, uploadLimitBytes);
         if (settingsMatch) return sendJson(res, 200, { ok: true, ...setSyncSettings(settingsMatch[1], payload) });
         const { enabled, owner, claim } = parseTitlePolicyRequest(payload);
         const policy = setSyncTitlePolicy(decodeURIComponent(titlesMatch[1]), enabled, owner, claim);
@@ -866,7 +1026,21 @@ function createHub({
 
     if (req.method === 'GET' && url.pathname === '/api/stats') return sendJson(res, 200, getStats());
     if (req.method === 'GET' && url.pathname === '/api/devices') {
-      return sendJson(res, 200, projectLimitPlanLabels({ devices: getDevices() }, getSyncSettings('limitAccountPresentation').value));
+      const etag = `"${bootId}-${mutationGen}"`;
+      if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, corsHeaders({
+          etag,
+          'cache-control': 'no-store'
+        }));
+        res.end();
+        return;
+      }
+      return sendJson(
+        res,
+        200,
+        projectLimitPlanLabels({ devices: getDevices() }, getSyncSettings('limitAccountPresentation').value),
+        { etag }
+      );
     }
     if (req.method === 'GET' && url.pathname === '/api/history') return sendJson(res, 200, getHistory());
 
@@ -887,6 +1061,7 @@ function createHub({
         if (sseClients.size === 0) {
           lastSseContentKey = '';
           lastSseStats = null;
+          lastSseStatsFrameLength = 0;
           if (broadcastTimer) clearTimeout(broadcastTimer);
           broadcastTimer = null;
         }
@@ -899,16 +1074,19 @@ function createHub({
         // update resumes with freshness or delta frames, not another snapshot.
         client.streamRevision = null;
         try {
-          if (writeSseFrame(client, encodeSseEvent('stats', {
+          const resyncFrame = encodeSseEvent('stats', {
             type: 'stats', reason: 'snapshot', stats: lastSseStats, at: new Date().toISOString(),
             ...(client.deltaEvents ? { revision: streamRevision } : {})
-          })) && client.deltaEvents) client.streamRevision = streamRevision;
+          });
+          lastSseStatsFrameLength = resyncFrame.length;
+          if (writeSseFrame(client, resyncFrame) && client.deltaEvents) client.streamRevision = streamRevision;
         } catch (_) { client.cleanup(); }
       };
       res.on('close', client.cleanup);
       res.on('error', client.cleanup);
-      if (sseClients.size === 0) {
-        lastSseContentKey = hubStatsContentKey(stats);
+      const isFirstClient = sseClients.size === 0;
+      if (isFirstClient) {
+        lastSseContentKey = client.deltaEvents ? '' : hubStatsContentKey(stats);
         lastSseStats = stats;
         if (client.deltaEvents) client.streamRevision = streamRevision;
       }
@@ -916,14 +1094,16 @@ function createHub({
       heartbeat = setInterval(() => {
         if (!client.blocked) writeSseFrame(client, ': hb\n\n');
       }, 30000);
-      writeSseFrame(client, encodeSseEvent('snapshot', { type: 'stats', reason: 'snapshot', stats, at: new Date().toISOString(),
-        ...(Number.isSafeInteger(client.streamRevision) ? { revision: client.streamRevision } : {}) }));
+      const snapshotFrame = encodeSseEvent('snapshot', { type: 'stats', reason: 'snapshot', stats, at: new Date().toISOString(),
+        ...(Number.isSafeInteger(client.streamRevision) ? { revision: client.streamRevision } : {}) });
+      if (isFirstClient) lastSseStatsFrameLength = snapshotFrame.length;
+      writeSseFrame(client, snapshotFrame);
       return;
     }
 
     if (req.method === 'POST' && ['/api/ingest', '/api/ingest/delta', '/api/ingest/compact'].includes(url.pathname)) {
       try {
-        const incoming = await readJsonBody(req);
+        const incoming = await readJsonBody(req, uploadLimitBytes);
         const compact = url.pathname === '/api/ingest/compact';
         const delta = compact || url.pathname === '/api/ingest/delta';
         const payload = delta ? uploadBaselines.prepare(incoming) : incoming;
@@ -934,11 +1114,19 @@ function createHub({
             return sendJson(res, 409, { error: 'fixed_range_revision_mismatch' });
           }
         }
-        const record = ingestRecord(payload, { historyOnly: compact });
+        const targetDeviceId = String(payload.deviceId || payload.id || '');
+        const preserveSessionTitles = acceptsSessionTitles(
+          serverTitlesEnabled,
+          store.syncTitlePolicies[targetDeviceId],
+          payload.sessionTitleSyncGeneration
+        );
+        const sanitizedPayload = compact
+          ? payload
+          : markImmutableWireRecord(stripSessionTextFromDeviceRecord(payload, { preserveSessionTitles }));
+        const record = ingestRecord(sanitizedPayload, { historyOnly: compact });
         const upload = !compact && (delta || req.headers[UPLOAD_HEADER] === UPLOAD_VERSION)
-          ? uploadBaselines.commit(record.deviceId, stripSessionTextFromDeviceRecord(payload, {
-              preserveSessionTitles: acceptsSessionTitles(serverTitlesEnabled, store.syncTitlePolicies[record.deviceId], payload.sessionTitleSyncGeneration)
-            })) : undefined;
+          ? uploadBaselines.commit(record.deviceId, sanitizedPayload)
+          : undefined;
         const response = {
           ok: true, deviceId: record.deviceId,
           ...(req.headers[FIXED_RANGE_HEADER] === FIXED_RANGE_VERSION ? {
@@ -985,7 +1173,7 @@ function createHub({
 
     if (req.method === 'PUT' && url.pathname === '/api/v2/subscriptions') {
       try {
-        const payload = await readJsonBody(req);
+        const payload = await readJsonBody(req, uploadLimitBytes);
         const stored = setSubscriptions(payload?.subscriptions, payload?.baseUpdatedAt);
         return sendJson(res, 200, { ok: true, ...stored });
       } catch (error) {
@@ -1080,6 +1268,7 @@ function createHub({
           reject(error);
         }
       });
+      server.closeIdleConnections?.();
     });
     stopPromise = operation.finally(() => { stopPromise = null; });
     return stopPromise;

@@ -98,7 +98,7 @@
           catch{mark(state);}
         }else mark(state);
       };
-      if(img.complete)loaded();
+      if(img.complete&&img.naturalWidth>0)loaded();
       else img.addEventListener("load",loaded,{once:true});
     }
     function attachFrame(state,img){
@@ -165,6 +165,33 @@
   const tally=document.getElementById("tk-hit-tally");
   const counterAnnouncement=document.getElementById("tk-counter-announcement");
   if(!speaker||!line||!bubble)return;
+
+  let reactionHydrated=false;
+  function hydrateReactionSprites(){
+    if(reactionHydrated)return;
+    reactionHydrated=true;
+    for(const img of cast.querySelectorAll("img[data-cast-src]")){
+      const url=img.dataset.castSrc;
+      if(url&&!img.getAttribute("src"))img.src=url;
+    }
+  }
+  for(const evType of ["pointerdown","focusin","touchstart","click"]){
+    cast.addEventListener(evType,hydrateReactionSprites,{once:true,passive:true});
+  }
+  if(typeof window!=="undefined"){
+    const scheduleIdleSprites=()=>{
+      setTimeout(()=>{
+        if(reactionHydrated||document.hidden)return;
+        if(typeof window.requestIdleCallback==="function"){
+          window.requestIdleCallback(()=>{if(!document.hidden)hydrateReactionSprites();},{timeout:2500});
+        }else{
+          hydrateReactionSprites();
+        }
+      },1200);
+    };
+    if(document.readyState==="complete")scheduleIdleSprites();
+    else window.addEventListener("load",scheduleIdleSprites,{once:true});
+  }
 
   const ORDER=["claude","chatgpt","gemini"];
   const initialStates=pickInitialStates();
@@ -399,7 +426,7 @@
       }
       setTimeout(idleBeat,6400+index*900);
     }
-    setTimeout(idleBeat,3600+index*950);
+    if(key==="gemini")setTimeout(idleBeat,3600+index*950);
 
     btn.addEventListener("click",(event)=>{
       const now=Date.now();

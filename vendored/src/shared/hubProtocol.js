@@ -181,17 +181,97 @@ function encodeSseEvent(event, data) {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-function sseClientKinds(clients) {
+function sseClientKinds(clients, expectedBaseRevision = null) {
   let hasFreshnessClients = false;
   let hasLegacyClients = false;
   let hasDeltaClients = false;
+  let clientCount = 0;
+  let allClientsSyncedDelta = expectedBaseRevision !== null;
   for (const client of clients || []) {
-    if (client?.deltaEvents) hasDeltaClients = true;
-    else if (client?.freshnessEvents) hasFreshnessClients = true;
-    else hasLegacyClients = true;
-
+    clientCount += 1;
+    if (client?.deltaEvents) {
+      hasDeltaClients = true;
+      if (client.blocked || client.needsSnapshot || client.streamRevision !== expectedBaseRevision) {
+        allClientsSyncedDelta = false;
+      }
+    } else {
+      allClientsSyncedDelta = false;
+      if (client?.freshnessEvents) hasFreshnessClients = true;
+      else hasLegacyClients = true;
+    }
   }
-  return { hasFreshnessClients, hasLegacyClients, ...(hasDeltaClients ? { hasDeltaClients } : {}) };
+  if (clientCount === 0) allClientsSyncedDelta = false;
+  return {
+    hasFreshnessClients,
+    hasLegacyClients,
+    ...(hasDeltaClients ? { hasDeltaClients } : {}),
+    ...(allClientsSyncedDelta ? { allClientsSyncedDelta: true } : {})
+  };
+}
+
+function unescapeJsonPointerToken(token) {
+  return token.replace(/~1/g, '/').replace(/~0/g, '~');
+}
+
+function isFreshnessOnlyPatch(patch, previousStats, nextStats) {
+  if (!Array.isArray(patch) || !previousStats || !nextStats) return false;
+  for (const entry of patch) {
+    if (!entry || typeof entry.path !== 'string') return false;
+    if (entry.path === '/updatedAt') continue;
+    if (entry.path === '/limits/updatedAt' && previousStats.limits && nextStats.limits) continue;
+    const devTsMatch = entry.path.match(/^\/devices\/(\d+)\/(updatedAt|receivedAt|ageMs)$/);
+    if (devTsMatch) {
+      const idx = Number(devTsMatch[1]);
+      if (previousStats.devices?.[idx] && nextStats.devices?.[idx]) continue;
+      return false;
+    }
+    const healthMatch = entry.path.match(/^\/devices\/(\d+)\/clientHealth\/observedAt$/);
+    if (healthMatch) {
+      const idx = Number(healthMatch[1]);
+      const prevObs = Boolean(previousStats.devices?.[idx]?.clientHealth?.observedAt);
+      const nextObs = Boolean(nextStats.devices?.[idx]?.clientHealth?.observedAt);
+      if (prevObs === nextObs) continue;
+      return false;
+    }
+    if (entry.op === 'replace') {
+      const sessMatch = entry.path.match(/^(?:\/devices\/(\d+))?\/periods\/([^/]+)\/sessions\/([^/]+)$/);
+      if (sessMatch) {
+        const periodName = unescapeJsonPointerToken(sessMatch[2]);
+        const sessKey = unescapeJsonPointerToken(sessMatch[3]);
+        const prevContainer = sessMatch[1] !== undefined
+          ? previousStats.devices?.[Number(sessMatch[1])]?.periods?.[periodName]?.sessions
+          : previousStats.periods?.[periodName]?.sessions;
+        const prevSess = prevContainer?.[sessKey];
+        const nextSess = entry.value;
+        if (prevSess?.liveActivity && nextSess?.liveActivity
+          && Boolean(prevSess.liveActivity.observedAt) === Boolean(nextSess.liveActivity.observedAt)) {
+          const prevNormalized = { ...prevSess, liveActivity: { ...prevSess.liveActivity, observedAt: Boolean(prevSess.liveActivity.observedAt) } };
+          const nextNormalized = { ...nextSess, liveActivity: { ...nextSess.liveActivity, observedAt: Boolean(nextSess.liveActivity.observedAt) } };
+          if (JSON.stringify(prevNormalized) === JSON.stringify(nextNormalized)) continue;
+        }
+      }
+    }
+    return false;
+  }
+  return true;
+}
+
+function patchHasContainerShrinkRisk(patch) {
+  for (const entry of patch) {
+    if (!entry || entry.op === 'remove') return true;
+    if (entry.op === 'replace') {
+      if (
+        entry.path === ''
+        || entry.path === '/devices'
+        || entry.path === '/periods'
+        || /^\/devices\/\d+(?:\/periods(?:\/[^/]+(?:\/(?:sessions|projects))?)?)?$/.test(entry.path)
+        || /^\/periods\/[^/]+(?:\/(?:sessions|projects))?$/.test(entry.path)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 // One stringify per distinct frame. The content-key still chooses freshness vs
@@ -205,9 +285,59 @@ function prepareSseFanout({
   hasLegacyClients = false,
   allowFreshness = true,
   hasDeltaClients = false,
+  allClientsSyncedDelta = false,
+  lastStatsFrameLength = 0,
   previousStats = null,
   revision = 0
 } = {}) {
+  // Fast path: when 100% of connected SSE subscribers are synced v4 delta
+  // clients (!blocked, !needsSnapshot, streamRevision === revision - 1),
+  // compute statsPatch directly and skip the ~2 MB hubStatsContentKey +
+  // full stats JSON.stringify whenever the delta/freshness frame fits safely.
+  if (
+    allClientsSyncedDelta
+    && hasDeltaClients
+    && !hasLegacyClients
+    && !hasFreshnessClients
+    && allowFreshness
+    && previousStats
+  ) {
+    const patch = statsPatch(previousStats, stats);
+    if (isFreshnessOnlyPatch(patch, previousStats, stats)) {
+      return {
+        contentKey: lastContentKey,
+        unchanged: true,
+        stats: '',
+        freshness: '',
+        baseRevision: revision - 1,
+        revision,
+        delta: encodeSseEvent('freshness', { ...freshnessEvent(stats, reason, at), baseRevision: revision - 1, revision })
+      };
+    }
+    const delta = encodeSseEvent('delta', {
+      type: 'delta',
+      reason,
+      baseRevision: revision - 1,
+      revision,
+      patch,
+      at
+    });
+    const safeFrameThreshold = lastStatsFrameLength > 0
+      ? Math.min(262144, Math.floor(lastStatsFrameLength / 6))
+      : 0;
+    if (safeFrameThreshold > 0 && delta.length < safeFrameThreshold && !patchHasContainerShrinkRisk(patch)) {
+      return {
+        contentKey: '',
+        unchanged: false,
+        stats: '',
+        freshness: '',
+        baseRevision: revision - 1,
+        revision,
+        delta
+      };
+    }
+  }
+
   const nextContentKey = hubStatsContentKey(stats);
   const unchanged = Boolean(lastContentKey) && nextContentKey === lastContentKey;
   const useFreshness = allowFreshness && unchanged;

@@ -116,6 +116,19 @@ function extractBearerToken(req) {
   return v.slice(7).trim();
 }
 
+function ifNoneMatchMatches(rawHeader, currentEtag) {
+  if (!rawHeader || !currentEtag) return false;
+  const trimmed = String(rawHeader).trim();
+  if (!trimmed) return false;
+  if (trimmed === '*') return true;
+  const stripWeak = (t) => t.trim().replace(/^W\//i, '');
+  const target = stripWeak(currentEtag);
+  for (const part of trimmed.split(',')) {
+    if (stripWeak(part) === target) return true;
+  }
+  return false;
+}
+
 async function readJsonPayload(req, maxBytes = 64 * 1024) {
   const ct = String(req.headers['content-type'] || '').toLowerCase();
   if (!ct.includes('application/json')) {
@@ -166,6 +179,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     db,
     dataDir: config.dataDir,
     maxActiveHubs: config.maxActiveFullHubs,
+    maxUploadBytes: config.maxFullUploadBytes,
     idleEvictMs: config.tenantIdleEvictMs,
     persistIntervalMs: config.persistIntervalMs,
     maxPrivateSse: config.maxPrivateSse,
@@ -377,17 +391,45 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     }
 
     if (method === 'GET' && pathname === '/portal/api/leaderboard') {
-      const { snapshot, json, gzip } = await snapshotEngine.getLatestSnapshotResponse();
+      const snap0 = await snapshotEngine.getLatestSnapshot();
+      if (!snap0 || !snapshotEngine.publishedJson) {
+        return sendJson(res, 200, { error: 'snapshot_unavailable' });
+      }
+      const etag0 = `"${snap0.liveHash}"`;
+      if (ifNoneMatchMatches(req.headers['if-none-match'], etag0)) {
+        res.writeHead(304, {
+          etag: etag0,
+          vary: 'Accept-Encoding',
+          'cache-control': 'private, no-cache, must-revalidate',
+          'x-content-type-options': 'nosniff'
+        });
+        res.end();
+        return;
+      }
+      const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
+      const wantGzip = ae.includes('gzip');
+      const { snapshot, json, gzip } = await snapshotEngine.getLatestSnapshotResponse({ needGzip: wantGzip });
       if (!snapshot || !json) {
         return sendJson(res, 200, { error: 'snapshot_unavailable' });
       }
-      const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
-      if (ae.includes('gzip') && gzip) {
+      const etag = `"${snapshot.liveHash}"`;
+      if (ifNoneMatchMatches(req.headers['if-none-match'], etag)) {
+        res.writeHead(304, {
+          etag,
+          vary: 'Accept-Encoding',
+          'cache-control': 'private, no-cache, must-revalidate',
+          'x-content-type-options': 'nosniff'
+        });
+        res.end();
+        return;
+      }
+      if (wantGzip && gzip) {
         res.writeHead(200, {
           'content-type': 'application/json; charset=utf-8',
           'content-encoding': 'gzip',
+          etag,
           vary: 'Accept-Encoding',
-          'cache-control': 'no-store',
+          'cache-control': 'private, no-cache, must-revalidate',
           'x-content-type-options': 'nosniff',
           'content-length': String(gzip.byteLength)
         });
@@ -397,8 +439,9 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
       const bodyBuf = Buffer.from(json, 'utf8');
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
+        etag,
         vary: 'Accept-Encoding',
-        'cache-control': 'no-store',
+        'cache-control': 'private, no-cache, must-revalidate',
         'x-content-type-options': 'nosniff',
         'content-length': String(bodyBuf.byteLength)
       });
@@ -407,7 +450,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     }
 
     if (method === 'GET' && pathname === '/portal/api/leaderboard/stream') {
-      await snapshotEngine.attachPublicSse(req, res);
+      await snapshotEngine.attachPublicSse(req, res, urlObj);
       return;
     }
 
@@ -1130,20 +1173,23 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
           serveStaticAsset(req, res, 'index.html', 'text/html; charset=utf-8');
           return;
         }
+        const versionedAssetCache = urlObj.searchParams.get('v')
+          ? 'public, max-age=604800, immutable'
+          : null;
         if (pathname === '/style.css') {
-          serveStaticAsset(req, res, 'style.css', 'text/css; charset=utf-8');
+          serveStaticAsset(req, res, 'style.css', 'text/css; charset=utf-8', versionedAssetCache);
           return;
         }
         if (pathname === '/app.js') {
-          serveStaticAsset(req, res, 'app.js', 'application/javascript; charset=utf-8');
+          serveStaticAsset(req, res, 'app.js', 'application/javascript; charset=utf-8', versionedAssetCache);
           return;
         }
         if (pathname === '/cast.js') {
-          serveStaticAsset(req, res, 'cast.js', 'application/javascript; charset=utf-8');
+          serveStaticAsset(req, res, 'cast.js', 'application/javascript; charset=utf-8', versionedAssetCache);
           return;
         }
         if (pathname === '/hits.js') {
-          serveStaticAsset(req, res, 'hits.js', 'application/javascript; charset=utf-8');
+          serveStaticAsset(req, res, 'hits.js', 'application/javascript; charset=utf-8', versionedAssetCache);
           return;
         }
         const castMatch = pathname.match(CAST_ASSET_RE);
@@ -1237,7 +1283,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
 
     snapshotEngine.close();
     quotaIntelService.close();
-    gateway.destroyAllMinimalSse();
+    gateway.close();
 
     const closeHttp = (srv) => new Promise((resolve) => {
       const deadline = setTimeout(() => {
@@ -1249,6 +1295,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
         clearTimeout(deadline);
         resolve();
       });
+      try { srv.closeIdleConnections?.(); } catch (_) {}
     });
 
     await Promise.all([

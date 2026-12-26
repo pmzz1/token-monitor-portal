@@ -17,15 +17,17 @@ class FullTenantManager {
   constructor({
     db,
     dataDir,
-    maxActiveHubs = 16,
+    maxActiveHubs = 64,
+    maxUploadBytes = 8 * 1024 * 1024,
     idleEvictMs = 30 * 60 * 1000,
     persistIntervalMs = 30000,
-    maxPrivateSse = 64,
+    maxPrivateSse = 48,
     onTenantUpdated = null
   }) {
     this.db = db;
     this.dataDir = path.resolve(dataDir);
     this.maxActiveHubs = maxActiveHubs;
+    this.maxUploadBytes = maxUploadBytes;
     this.idleEvictMs = idleEvictMs;
     this.persistIntervalMs = persistIntervalMs;
     this.maxPrivateSse = maxPrivateSse;
@@ -38,6 +40,9 @@ class FullTenantManager {
     this.reservedSlots = new Set();
     this.activePrivateSseCount = 0;
     this.shuttingDown = false;
+    this.nextPublicDataGen = 1;
+    // Cold public cache: userId -> { dbToken, dataGen, devices }
+    this.coldPublicCache = new Map();
 
     this.metrics = {
       flushSuccessCount: 0,
@@ -61,16 +66,20 @@ class FullTenantManager {
         startPromise: null,
         stopPromise: null,
         activeLeases: 0,
+        activeHttpLeases: 0,
+        activeSseLeases: 0,
         lastUsedAt: Date.now(),
+        lastWriteAt: 0,
         writeTail: Promise.resolve(),
         writeWaiters: 0,
-        sseSockets: new Set(), // { socket, keyHash, policyGeneration }
+        sseSockets: new Set(), // { socket, upstreamReq, keyHash, policyGeneration }
         flushRetryTimer: null,
         flushRetryAttempt: 0,
         lastMutationGen: 0,
         lastFlushedGen: 0,
         lastPersistError: null,
         cachedSanitizedDevices: null,
+        publicDataGen: 0,
         cachePendingPersist: false,
         lastCachePersistAt: 0,
         lastCachePersistJson: null,
@@ -86,18 +95,41 @@ class FullTenantManager {
   }
 
   _pickLruEvictableTenant(excludeUserId) {
-    let candidate = null;
+    // Tier 1: Prefer completely idle running Hubs (0 HTTP leases, 0 SSE leases, 0 SSE sockets, 0 write waiters)
+    let idleCandidate = null;
     for (const uid of this.reservedSlots) {
       if (uid === excludeUserId) continue;
       const t = this.tenants.get(uid);
-      if (!t || t.state !== 'running' || t.activeLeases > 0 || t.sseSockets.size > 0 || t.writeWaiters > 0) {
+      if (!t || t.state !== 'running' || t.activeHttpLeases > 0 || t.activeSseLeases > 0 || t.sseSockets.size > 0 || t.writeWaiters > 0) {
         continue;
       }
-      if (!candidate || t.lastUsedAt < candidate.lastUsedAt) {
-        candidate = t;
+      if (!idleCandidate || t.lastUsedAt < idleCandidate.lastUsedAt) {
+        idleCandidate = t;
       }
     }
-    return candidate;
+    if (idleCandidate) return idleCandidate;
+
+    // Tier 2 fallback: When all slots are pinned by idle private SSE connections, evict the
+    // SSE-only running Hub (`activeHttpLeases === 0 && writeWaiters === 0`) with oldest `lastWriteAt`
+    // (tie-breaking on oldest `lastUsedAt`). `_stopTenantInternal` flushes cache, closes SSE sockets, and stops Hub cleanly.
+    let ssePinnedCandidate = null;
+    for (const uid of this.reservedSlots) {
+      if (uid === excludeUserId) continue;
+      const t = this.tenants.get(uid);
+      if (!t || t.state !== 'running' || t.activeHttpLeases > 0 || t.writeWaiters > 0) {
+        continue;
+      }
+      if (t.activeSseLeases > 0 && t.sseSockets.size < t.activeSseLeases) {
+        // An SSE request is mid-handshake before socket registration; skip until registered.
+        continue;
+      }
+      if (!ssePinnedCandidate
+        || t.lastWriteAt < ssePinnedCandidate.lastWriteAt
+        || (t.lastWriteAt === ssePinnedCandidate.lastWriteAt && t.lastUsedAt < ssePinnedCandidate.lastUsedAt)) {
+        ssePinnedCandidate = t;
+      }
+    }
+    return ssePinnedCandidate;
   }
 
   _scheduleFlushRetry(t) {
@@ -124,9 +156,10 @@ class FullTenantManager {
   }
 
   _ensureSanitizedDevices(t) {
-    if (!t || t.state !== 'running' || !t.hub) return null;
+    if (!t || (t.state !== 'running' && t.state !== 'draining') || !t.hub) return null;
     if (!t.cachedSanitizedDevices) {
       t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices());
+      t.publicDataGen = this.nextPublicDataGen++;
     }
     return t.cachedSanitizedDevices;
   }
@@ -144,6 +177,16 @@ class FullTenantManager {
         if (serialized !== t.lastCachePersistJson) {
           this.db.setTenantPublicCacheJson(t.userId, serialized);
           t.lastCachePersistJson = serialized;
+        }
+        const dbToken = typeof this.db.getPublicCacheToken === 'function'
+          ? this.db.getPublicCacheToken(t.userId)
+          : null;
+        if (dbToken !== null) {
+          this.coldPublicCache.set(t.userId, {
+            dbToken,
+            dataGen: t.publicDataGen || (this.nextPublicDataGen++),
+            devices
+          });
         }
         t.cachePendingPersist = false;
         t.lastCachePersistAt = Date.now();
@@ -197,10 +240,10 @@ class FullTenantManager {
   }
 
   /**
-   * Acquires a lease on a running `full` tenant Hub, enforcing atomic 16-slot capacity
-   * and LRU eviction ONLY of idle (`activeLeases === 0`) `running` tenants.
+   * Acquires a lease on a running `full` tenant Hub, enforcing atomic slot capacity
+   * and two-tier eviction (idle Hubs first; oldest-write SSE-only Hubs second; active HTTP/write leases never evicted).
    */
-  async acquireLease(user) {
+  async acquireLease(user, { isSse = false, isWrite = false } = {}) {
     if (this.shuttingDown) {
       throw Object.assign(new Error('portal_shutting_down'), { status: 503, code: 'portal_shutting_down' });
     }
@@ -214,11 +257,24 @@ class FullTenantManager {
       throw Object.assign(new Error('tenant_draining'), { status: 503, code: 'tenant_draining', retryAfter: 5 });
     }
 
+    const grantLease = () => {
+      const now = Date.now();
+      if (isSse) {
+        t.activeSseLeases += 1;
+      } else {
+        t.activeHttpLeases += 1;
+      }
+      t.activeLeases = t.activeHttpLeases + t.activeSseLeases;
+      t.lastUsedAt = now;
+      if (isWrite) {
+        t.lastWriteAt = now;
+      }
+      return this._makeLeaseHandle(t, { isSse, isWrite });
+    };
+
     // Fast path: already running
     if (t.state === 'running' && t.hub) {
-      t.activeLeases += 1;
-      t.lastUsedAt = Date.now();
-      return this._makeLeaseHandle(t);
+      return grantLease();
     }
 
     // Shared startPromise if already starting or reserved
@@ -227,9 +283,7 @@ class FullTenantManager {
       if (this.shuttingDown || t.state !== 'running' || !t.hub) {
         throw Object.assign(new Error('tenant_unavailable'), { status: 503, code: 'tenant_unavailable', retryAfter: 5 });
       }
-      t.activeLeases += 1;
-      t.lastUsedAt = Date.now();
-      return this._makeLeaseHandle(t);
+      return grantLease();
     }
 
     // Atomic synchronous slot reservation before any await!
@@ -276,6 +330,7 @@ class FullTenantManager {
           persistIntervalMs: this.persistIntervalMs,
           dataFile,
           maxSerializedBytes: FULL_TENANT_MAX_BYTES,
+          maxUploadBytes: this.maxUploadBytes,
           validateCandidate: validateFullStoreDowngradeInvariants,
           onPersistResult: (info) => {
             t.lastMutationGen = info.mutationGen;
@@ -319,12 +374,10 @@ class FullTenantManager {
     if (this.shuttingDown || t.state !== 'running' || !t.hub) {
       throw Object.assign(new Error('tenant_unavailable'), { status: 503, code: 'tenant_unavailable', retryAfter: 5 });
     }
-    t.activeLeases += 1;
-    t.lastUsedAt = Date.now();
-    return this._makeLeaseHandle(t);
+    return grantLease();
   }
 
-  _makeLeaseHandle(t) {
+  _makeLeaseHandle(t, { isSse = false, isWrite = false } = {}) {
     let released = false;
     return {
       userId: t.userId,
@@ -334,8 +387,17 @@ class FullTenantManager {
       release: () => {
         if (released) return;
         released = true;
-        t.activeLeases = Math.max(0, t.activeLeases - 1);
-        t.lastUsedAt = Date.now();
+        if (isSse) {
+          t.activeSseLeases = Math.max(0, t.activeSseLeases - 1);
+        } else {
+          t.activeHttpLeases = Math.max(0, t.activeHttpLeases - 1);
+        }
+        t.activeLeases = t.activeHttpLeases + t.activeSseLeases;
+        const now = Date.now();
+        t.lastUsedAt = now;
+        if (isWrite) {
+          t.lastWriteAt = now;
+        }
       }
     };
   }
@@ -371,6 +433,7 @@ class FullTenantManager {
     if (!hub) return;
     const t = this._getOrCreateSlot(userId);
     t.cachedSanitizedDevices = null;
+    this.coldPublicCache.delete(userId);
     t.cachePendingPersist = true;
     const minInterval = Math.min(60000, Math.max(0, this.persistIntervalMs));
     const now = Date.now();
@@ -388,12 +451,12 @@ class FullTenantManager {
     }
   }
 
-  registerPrivateSse(userId, socket, keyHash, policyGeneration) {
+  registerPrivateSse(userId, socket, keyHash, policyGeneration, upstreamReq = null) {
     if (this.shuttingDown || this.activePrivateSseCount >= this.maxPrivateSse) {
       return null;
     }
     const t = this._getOrCreateSlot(userId);
-    const entry = { socket, keyHash, policyGeneration };
+    const entry = { socket, upstreamReq, keyHash, policyGeneration };
     t.sseSockets.add(entry);
     this.activePrivateSseCount += 1;
     let cleaned = false;
@@ -414,13 +477,15 @@ class FullTenantManager {
       if (onlyKeyHash && entry.keyHash !== onlyKeyHash) continue;
       t.sseSockets.delete(entry);
       this.activePrivateSseCount = Math.max(0, this.activePrivateSseCount - 1);
-      try { entry.socket.destroy(); } catch (_) {}
+      try { if (entry.upstreamReq) entry.upstreamReq.destroy(); } catch (_) {}
+      try { if (entry.socket) entry.socket.destroy(); } catch (_) {}
       count += 1;
     }
     return count;
   }
 
   async stopTenant(userId) {
+    this.coldPublicCache.delete(userId);
     const t = this.tenants.get(userId);
     if (!t) return;
     this.destroyPrivateSseForUser(userId);
@@ -429,14 +494,43 @@ class FullTenantManager {
 
   getRunningSanitizedDevices(userId) {
     const t = this.tenants.get(userId);
+    if (!t || t.state !== 'running') return null;
     return this._ensureSanitizedDevices(t);
+  }
+
+  getPublicDevicesWithGen(userId) {
+    const t = this.tenants.get(userId);
+    if (t && t.state === 'running' && t.hub) {
+      const devices = this._ensureSanitizedDevices(t);
+      if (devices) {
+        return { dataGen: t.publicDataGen, devices };
+      }
+    }
+    const dbToken = typeof this.db.getPublicCacheToken === 'function'
+      ? this.db.getPublicCacheToken(userId)
+      : null;
+    const cached = this.coldPublicCache.get(userId);
+    if (cached && dbToken !== null && cached.dbToken === dbToken) {
+      return { dataGen: cached.dataGen, devices: cached.devices };
+    }
+    const row = this.db.getTenantPublicCache(userId);
+    const devices = row && Array.isArray(row.devices) ? row.devices : [];
+    const entry = {
+      dbToken,
+      dataGen: this.nextPublicDataGen++,
+      devices
+    };
+    if (dbToken !== null) {
+      this.coldPublicCache.set(userId, entry);
+    }
+    return { dataGen: entry.dataGen, devices };
   }
 
   _sweepIdleTenants() {
     if (this.shuttingDown) return;
     const cutoff = Date.now() - this.idleEvictMs;
     for (const t of this.tenants.values()) {
-      if (t.state === 'running' && t.activeLeases === 0 && t.sseSockets.size === 0 && t.writeWaiters === 0 && t.lastUsedAt < cutoff) {
+      if (t.state === 'running' && t.activeHttpLeases === 0 && t.activeSseLeases === 0 && t.sseSockets.size === 0 && t.writeWaiters === 0 && t.lastUsedAt < cutoff) {
         this._stopTenantInternal(t).catch(() => {});
       }
     }
@@ -487,7 +581,7 @@ class FullTenantManager {
     while (Date.now() < drainDeadline) {
       let anyLease = false;
       for (const t of this.tenants.values()) {
-        if (t.activeLeases > 0) { anyLease = true; break; }
+        if (t.activeHttpLeases > 0) { anyLease = true; break; }
       }
       if (!anyLease) break;
       await new Promise((r) => setTimeout(r, 50));

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ OUT_UID = 1000
 OUT_GID = 1000
 OUT_MODE = 0o644
 MAX_GROUPS = 100
+MAX_UNCHANGED_AGE_SEC = 300
 
 # Both totals use the same account windows and PostgreSQL snapshot. Raw network
 # and session values stay inside the query. The local join handles are never
@@ -76,7 +78,7 @@ WITH eligible AS (
     AND a.schedulable = true
     AND (a.extra ? 'codex_7d_used_percent' OR a.extra ? 'codex_primary_used_percent')
 ),
-windows AS (
+windows AS NOT MATERIALIZED (
   SELECT
     e.id,
     e.priority,
@@ -100,7 +102,9 @@ scoped AS (
          + COALESCE(u.cache_creation_tokens, 0)::bigint
          + COALESCE(u.cache_read_tokens, 0)::bigint AS tokens
   FROM windows w
-  JOIN usage_logs u ON u.account_id = w.id AND u.created_at >= w.window_start
+  JOIN usage_logs u ON u.account_id = w.id
+    AND u.created_at >= w.window_start
+    AND u.created_at >= now() - interval '15 days'
 ),
 usage_groups AS (
   SELECT account_id, ranked,
@@ -238,6 +242,42 @@ def fetch_quota(rank_id: int) -> dict:
     return payload
 
 
+def canonical_effective_json(payload: dict[str, object]) -> str:
+    effective = {k: v for k, v in payload.items() if k != "updatedAt"}
+    return json.dumps(effective, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def should_write_output(
+    payload: dict[str, object],
+    out_path: str = OUT_PATH,
+    *,
+    now_ts: float | None = None,
+    max_unchanged_age_sec: float = MAX_UNCHANGED_AGE_SEC,
+) -> bool:
+    if now_ts is None:
+        now_ts = datetime.now(timezone.utc).timestamp()
+    try:
+        st = os.stat(out_path)
+    except OSError:
+        return True
+    if not stat.S_ISREG(st.st_mode) or st.st_size <= 0:
+        return True
+    age_sec = now_ts - st.st_mtime
+    if age_sec >= max_unchanged_age_sec or age_sec < -5.0:
+        return True
+    try:
+        with open(out_path, "r", encoding="utf-8") as fh:
+            existing = json.load(fh)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return True
+    if not isinstance(existing, dict):
+        return True
+    updated_at = existing.get("updatedAt")
+    if not isinstance(updated_at, str) or not updated_at.strip():
+        return True
+    return canonical_effective_json(existing) != canonical_effective_json(payload)
+
+
 def write_atomic(payload: dict[str, object]) -> None:
     encoded = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd = os.open(TMP_PATH, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, OUT_MODE)
@@ -254,12 +294,14 @@ def write_atomic(payload: dict[str, object]) -> None:
 def main() -> int:
     rank_id = int(os.environ.get("SUB2API_RANK_KEY_ID", "0"))
     quota = fetch_quota(rank_id)
+    now = datetime.now(timezone.utc)
     payload = {
         "schemaVersion": 2,
-        "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        "updatedAt": now.isoformat(timespec="seconds").replace("+00:00", "Z"),
         **quota,
     }
-    write_atomic(payload)
+    if should_write_output(payload, OUT_PATH, now_ts=now.timestamp()):
+        write_atomic(payload)
     return 0
 
 

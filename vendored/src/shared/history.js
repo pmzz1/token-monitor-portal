@@ -665,7 +665,41 @@ function stableRevision(value) {
   return `${(first >>> 0).toString(16).padStart(8, '0')}${(second >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+const HISTORY_REVISION_CACHE = new WeakMap();
+
 function historyRevision(history) {
+  if (history && typeof history === 'object') {
+    const dailyLen = Array.isArray(history.daily) ? history.daily.length : -1;
+    const monthlyLen = Array.isArray(history.monthly) ? history.monthly.length : -1;
+    const dailyTotalsLen = Array.isArray(history.dailyTotals) ? history.dailyTotals.length : -1;
+    const cached = HISTORY_REVISION_CACHE.get(history);
+    if (
+      cached
+      && cached.dailyLen === dailyLen
+      && cached.monthlyLen === monthlyLen
+      && cached.dailyTotalsLen === dailyTotalsLen
+      && cached.dailyTotalsRevision === history.dailyTotalsRevision
+      && cached.dailyTotalsOmitted === history.dailyTotalsOmitted
+      && cached.totalTokens === history.summary?.totalTokens
+      && cached.activeDays === history.summary?.activeDays
+      && cached.activeDaysComplete === history.summary?.activeDaysComplete
+    ) {
+      return cached.rev;
+    }
+    const rev = stableRevision(coerceHistory(history));
+    HISTORY_REVISION_CACHE.set(history, {
+      rev,
+      dailyLen,
+      monthlyLen,
+      dailyTotalsLen,
+      dailyTotalsRevision: history.dailyTotalsRevision,
+      dailyTotalsOmitted: history.dailyTotalsOmitted,
+      totalTokens: history.summary?.totalTokens,
+      activeDays: history.summary?.activeDays,
+      activeDaysComplete: history.summary?.activeDaysComplete
+    });
+    return rev;
+  }
   return stableRevision(coerceHistory(history));
 }
 

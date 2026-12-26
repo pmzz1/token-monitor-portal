@@ -531,6 +531,19 @@ function foldModelsToCap(modelsBigInt, modelCostsBigInt, maxKeys = 32) {
   return { models: outModels, modelCosts: outCosts };
 }
 
+function countOnlineSanitizedDevices(devices, nowMs = Date.now(), staleAfterMs = 180000) {
+  let onlineDevices = 0;
+  const list = Array.isArray(devices) ? devices : [];
+  for (const dev of list) {
+    if (!dev || typeof dev !== 'object') continue;
+    const recMs = dev.lastReceivedAt ? Date.parse(dev.lastReceivedAt) : NaN;
+    if (Number.isFinite(recMs) && (nowMs - recMs <= staleAfterMs)) {
+      onlineDevices += 1;
+    }
+  }
+  return onlineDevices;
+}
+
 /**
  * Projects a list of sanitized device records (from Owner, MinimalTenantStore, Full Hub,
  * or cold SQLite `tenant_public_cache`) into one unified public member view using
@@ -879,8 +892,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       .map(([name, tok]) => ({
         name,
         totalTokens: tok.toString(),
-        costMicroUsd: (folded.modelCosts[name] || 0n).toString(),
-        costUsdExact: formatMicroUsdExact(folded.modelCosts[name] || 0n)
+        costMicroUsd: (folded.modelCosts[name] || 0n).toString()
       }))
       .sort((a, b) => {
         const diff = BigInt(b.totalTokens) - BigInt(a.totalTokens);
@@ -898,17 +910,13 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     const entry = {
       date,
       totalTokens: t.toString(),
-      costMicroUsd: c.toString(),
-      costUsdExact: formatMicroUsdExact(c)
+      costMicroUsd: c.toString()
     };
     if (bucket && Object.keys(bucket.models).length > 0) {
       entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
     }
     daily30.push(entry);
   }
-
-  // 14 consecutive calendar days ending at shanghaiToday
-  const daily14 = daily30.slice(-14);
 
   // 32 consecutive ISO weeks (Mon..Sun) ending at shanghaiWeekStart
   const weekly32 = targetWeeks32.map((weekStart) => {
@@ -927,8 +935,7 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       weekStart,
       weekEnd,
       totalTokens: t.toString(),
-      costMicroUsd: c.toString(),
-      costUsdExact: formatMicroUsdExact(c)
+      costMicroUsd: c.toString()
     };
     const wmBucket = weekModelAgg[weekStart];
     if (wmBucket && Object.keys(wmBucket.models).length > 0) {
@@ -936,7 +943,6 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     }
     return entry;
   });
-  const weekly12 = weekly32.slice(-12);
 
   // 24 consecutive calendar months ending at shanghaiMonth
   const monthly24 = targetMonths24.map((month) => {
@@ -946,15 +952,13 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
     const entry = {
       month,
       totalTokens: t.toString(),
-      costMicroUsd: c.toString(),
-      costUsdExact: formatMicroUsdExact(c)
+      costMicroUsd: c.toString()
     };
     if (bucket && Object.keys(bucket.models).length > 0) {
       entry.models = serializeModelsFromBuckets(bucket.models, bucket.modelCosts);
     }
     return entry;
   });
-  const monthly12 = monthly24.slice(-12);
 
   function serializePeriod(p) {
     const modelsList = serializeModelsFromBuckets(p.models, p.modelCosts);
@@ -982,11 +986,8 @@ function projectSanitizedDevicesToPublic(devices, { nowMs = Date.now(), staleAft
       allTime: serializePeriod(agg.allTime)
     },
     daily30,
-    daily14,
     weekly32,
-    weekly12,
-    monthly24,
-    monthly12
+    monthly24
   };
 }
 
@@ -1006,6 +1007,7 @@ module.exports = {
   validateFullStoreDowngradeInvariants,
   extractSanitizedDevicesFromHub,
   foldModelsToCap,
+  countOnlineSanitizedDevices,
   projectSanitizedDevicesToPublic,
   mapBigIntToStringObj
 };

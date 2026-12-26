@@ -8,7 +8,8 @@ const { sha256Hex } = require('./db');
 const { WireNumberError } = require('./wireNumbers');
 const { currentHubBuild } = require('../vendored/src/shared/hubBuildIdentity');
 
-const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // Exact 2 MiB
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024; // Exact 2 MiB (minimal tenants)
+const MAX_FULL_UPLOAD_BYTES = 8 * 1024 * 1024; // Exact 8 MiB (authenticated Owner & full tenants)
 const KNOWN_SHARED_SYNC_KINDS = new Set(['modelAliases', 'customPricing', 'limitAccountPresentation']);
 const FORBIDDEN_QUERY_CRED_KEYS = new Set(['secret', 'token', 'key', 'auth', 'authorization', 'x-token-monitor-secret', 'api_key', 'apikey']);
 const HOP_BY_HOP_HEADERS = new Set([
@@ -30,12 +31,16 @@ function timingSafeEqualText(actual, expected) {
 
 function sendJson(res, statusCode, payload, extraHeaders = {}) {
   if (res.writableEnded || res.destroyed) return;
+  if (statusCode === 413) {
+    res.shouldKeepAlive = false;
+  }
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(statusCode, {
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'x-content-type-options': 'nosniff',
     'content-length': String(body.byteLength),
+    ...(statusCode === 413 ? { connection: 'close' } : {}),
     ...extraHeaders
   });
   res.end(body);
@@ -268,6 +273,13 @@ class HubGateway {
     this.activeTenantUploads = 0;
     this.minimalSseSockets = new Map(); // userId -> Set<{ socket, res, timer, keyHash }>
     this.ownerTarget = new URL(config.ownerHubUrl);
+    this.maxFullUploadBytes = Number(config.maxFullUploadBytes ?? MAX_FULL_UPLOAD_BYTES);
+    this.loopbackAgent = new http.Agent({
+      keepAlive: true,
+      maxSockets: 128,
+      maxFreeSockets: 32,
+      timeout: 60000
+    });
   }
 
   destroyMinimalSseForUser(userId, { onlyKeyHash = null } = {}) {
@@ -292,8 +304,15 @@ class HubGateway {
     }
   }
 
-  _proxyHttpRequest({ hostname, port, upstreamSecret, method, pathWithQuery, req, res, bodyBuf = null, isSse = false, onSseSocket = null }) {
+  close() {
+    this.destroyAllMinimalSse();
+    this.loopbackAgent.destroy();
+  }
+
+  _proxyHttpRequest({ hostname, port, upstreamSecret, method, pathWithQuery, req, res, bodyBuf = null, isSse = false, onSseSocket = null, _retried = false }) {
     return new Promise((resolve) => {
+      let gotResponse = false;
+      let settled = false;
       const headers = buildSanitizedForwardHeaders(req, upstreamSecret, bodyBuf);
       const upstreamReq = http.request({
         hostname,
@@ -301,8 +320,10 @@ class HubGateway {
         path: pathWithQuery,
         method,
         headers,
+        agent: (isSse || _retried) ? false : this.loopbackAgent,
         timeout: isSse ? 0 : 25000
       }, (upstreamRes) => {
+        gotResponse = true;
         const status = upstreamRes.statusCode || 502;
         const respHeaders = sanitizeUpstreamResponseHeaders(upstreamRes.headers);
         if (isSse) {
@@ -320,6 +341,7 @@ class HubGateway {
         const finish = (ok) => {
           if (finished) return;
           finished = true;
+          settled = true;
           resolve({ status, ok });
         };
 
@@ -348,7 +370,28 @@ class HubGateway {
       upstreamReq.on('timeout', () => {
         upstreamReq.destroy(new Error('upstream_timeout'));
       });
-      upstreamReq.on('error', () => {
+      upstreamReq.on('error', (err) => {
+        if (settled) return;
+        if (!isSse && !_retried && !gotResponse && upstreamReq.reusedSocket
+          && (!err || err.message !== 'upstream_timeout')
+          && !res.headersSent && !res.writableEnded && !res.destroyed) {
+          settled = true;
+          this._proxyHttpRequest({
+            hostname,
+            port,
+            upstreamSecret,
+            method,
+            pathWithQuery,
+            req,
+            res,
+            bodyBuf,
+            isSse,
+            onSseSocket,
+            _retried: true
+          }).then(resolve);
+          return;
+        }
+        settled = true;
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           sendJson(res, 502, { error: 'upstream_unavailable' });
         }
@@ -435,8 +478,10 @@ class HubGateway {
     return sendJson(res, 403, { error: 'forbidden' });
   }
 
-  _proxyOwnerDevicesNormalized(req, res, pathWithQuery) {
+  _proxyOwnerDevicesNormalized(req, res, pathWithQuery, _retried = false) {
     return new Promise((resolve) => {
+      let gotResponse = false;
+      let settled = false;
       const headers = buildSanitizedForwardHeaders(req, this.config.ownerSecret, null);
       const upstreamReq = http.request({
         hostname: this.ownerTarget.hostname,
@@ -444,8 +489,10 @@ class HubGateway {
         path: pathWithQuery,
         method: 'GET',
         headers,
+        agent: _retried ? false : this.loopbackAgent,
         timeout: 25000
       }, (upstreamRes) => {
+        gotResponse = true;
         const status = upstreamRes.statusCode || 502;
         const respHeaders = sanitizeUpstreamResponseHeaders(upstreamRes.headers);
         const chunks = [];
@@ -489,10 +536,12 @@ class HubGateway {
             res.writeHead(status, respHeaders);
             res.end(outBuf);
           }
+          settled = true;
           resolve({ status, ok: true });
         });
         upstreamRes.on('error', () => {
           if (!res.writableEnded && !res.destroyed) res.destroy();
+          settled = true;
           resolve({ status, ok: false });
         });
       });
@@ -500,7 +549,16 @@ class HubGateway {
       upstreamReq.on('timeout', () => {
         upstreamReq.destroy(new Error('upstream_timeout'));
       });
-      upstreamReq.on('error', () => {
+      upstreamReq.on('error', (err) => {
+        if (settled) return;
+        if (!_retried && !gotResponse && upstreamReq.reusedSocket
+          && (!err || err.message !== 'upstream_timeout')
+          && !res.headersSent && !res.writableEnded && !res.destroyed) {
+          settled = true;
+          this._proxyOwnerDevicesNormalized(req, res, pathWithQuery, true).then(resolve);
+          return;
+        }
+        settled = true;
         if (!res.headersSent && !res.writableEnded && !res.destroyed) {
           sendJson(res, 502, { error: 'upstream_unavailable' });
         }
@@ -524,7 +582,7 @@ class HubGateway {
     if (isMut && method !== 'DELETE') {
       try {
         checkIdentityContentEncoding(req);
-        bodyBuf = await readBoundedBody(req, MAX_UPLOAD_BYTES);
+        bodyBuf = await readBoundedBody(req, this.maxFullUploadBytes);
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
       }
@@ -691,7 +749,7 @@ class HubGateway {
       uploadPermitAcquired = true;
       try {
         checkIdentityContentEncoding(req);
-        bodyBuf = await readBoundedBody(req, MAX_UPLOAD_BYTES);
+        bodyBuf = await readBoundedBody(req, this.maxFullUploadBytes);
       } catch (err) {
         this.activeTenantUploads = Math.max(0, this.activeTenantUploads - 1);
         return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
@@ -703,7 +761,7 @@ class HubGateway {
         // Read or SSE path
         let lease;
         try {
-          lease = await this.fullTenantManager.acquireLease(user);
+          lease = await this.fullTenantManager.acquireLease(user, { isSse, isWrite: false });
         } catch (err) {
           const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
           return sendJson(res, err.status || 503, { error: err.code || 'tenant_unavailable' }, extra);
@@ -729,7 +787,7 @@ class HubGateway {
             res,
             isSse,
             onSseSocket: (socket, upstreamReq) => {
-              unregisterSse = this.fullTenantManager.registerPrivateSse(user.userId, socket, user.keyHash, user.policyGeneration);
+              unregisterSse = this.fullTenantManager.registerPrivateSse(user.userId, socket, user.keyHash, user.policyGeneration, upstreamReq);
               if (!unregisterSse) {
                 try { upstreamReq.destroy(); } catch (_) {}
                 try { socket.destroy(); } catch (_) {}
@@ -747,7 +805,7 @@ class HubGateway {
       await this.fullTenantManager.withTenantWriteLock(user, async (liveUser) => {
         let lease;
         try {
-          lease = await this.fullTenantManager.acquireLease(liveUser);
+          lease = await this.fullTenantManager.acquireLease(liveUser, { isSse: false, isWrite: true });
         } catch (err) {
           const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
           sendJson(res, err.status || 503, { error: err.code || 'tenant_unavailable' }, extra);
@@ -841,6 +899,7 @@ class HubGateway {
 
 module.exports = {
   MAX_UPLOAD_BYTES,
+  MAX_FULL_UPLOAD_BYTES,
   timingSafeEqualText,
   sendJson,
   extractAndValidateHubAuth,

@@ -15,6 +15,8 @@ const { REASONIX_CLIENT } = require('./providers/reasonix/paths');
 const { filterReasonixSyntheticSessions, isReasonixSyntheticSession } = require('./providers/reasonix/sessionGuard');
 const { canonicalProjectKey, deterministicProjectLabel } = require('./projectKey');
 const { normalizeSyncUploadIntervalMs, staleAfterMsForSyncUpload } = require('./syncUploadInterval');
+const { IMMUTABLE_WIRE_SESSIONS } = require('./uploadDelta');
+const { primeSerializedRowJson, clearSerializedRowJson } = require('./hubDelta');
 const TOKEN_KEYS = ['totalTokens', 'total_tokens', 'totalTokenCount', 'total_token_count', 'tokens', 'tokenCount', 'token_count'];
 // Additive components for a token total. `reasoning` is deliberately excluded
 // from the generic fallback because most Tokscale clients either leave it at 0
@@ -801,10 +803,30 @@ function emptySession(client, id) {
 }
 
 const sessionsWithLiveSource = new WeakSet();
+const WIRE_SESSION_NORM_CACHE = new WeakMap();
+const CANONICAL_SESSION_SERIALIZED_META = new WeakMap();
+
+function invalidateCanonicalSessionMeta(session) {
+  if (session && typeof session === 'object') {
+    CANONICAL_SESSION_SERIALIZED_META.delete(session);
+    clearSerializedRowJson(session);
+  }
+}
+
+function getCanonicalSessionSerializedMeta(session) {
+  return session && typeof session === 'object' ? CANONICAL_SESSION_SERIALIZED_META.get(session) : undefined;
+}
+
+function cloneCanonicalSession(template) {
+  const copy = cloneSessionForMerge(template);
+  if (template.promptCache && typeof template.promptCache === 'object') copy.promptCache = { ...template.promptCache };
+  return copy;
+}
 
 // `now` judges live-activity observations, which a future peer clock must not
 // set; it defaults to the wall clock.
 function mergeSession(target, source, now) {
+  invalidateCanonicalSessionMeta(target);
   mergeSessionModelComponents(target, source);
   const sourceTokens = Math.max(0, Math.round(asNumber(source.totalTokens)));
   target.totalTokens += sourceTokens;
@@ -1302,7 +1324,62 @@ function normalizePeriod(input, options = {}) {
   }
   reconcileRenamedGlobalModels(period, input);
   if (input.sessions && typeof input.sessions === 'object') {
+    const hasPeriodActivityOverlay = Boolean(input.sessionActivity && typeof input.sessionActivity === 'object');
     for (const [key, value] of Object.entries(input.sessions)) {
+      if (
+        value
+        && typeof value === 'object'
+        && IMMUTABLE_WIRE_SESSIONS.has(value)
+        && (!hasPeriodActivityOverlay || !input.sessionActivity[key])
+        && !value.liveActivity
+      ) {
+        let byKey = WIRE_SESSION_NORM_CACHE.get(value);
+        if (!byKey) {
+          byKey = new Map();
+          WIRE_SESSION_NORM_CACHE.set(value, byKey);
+        }
+        const cacheKey = `${projectsEnabled ? 1 : 0}\0${key}`;
+        let entry = byKey.get(cacheKey);
+        if (!entry) {
+          const parsed = normalizeSession(value, key);
+          if (!parsed) {
+            entry = { rejected: true };
+          } else {
+            if (!projectsEnabled) {
+              parsed.projectId = '';
+              parsed.projectLabel = '';
+            }
+            const outKey = (parsed.client && parsed.sessionId && !isReasonixSyntheticSession(parsed))
+              ? sessionKey(parsed.client, parsed.sessionId)
+              : '';
+            if (!outKey || isReasonixSyntheticSession(parsed, outKey)) {
+              entry = { rejected: true };
+            } else {
+              const template = emptySession(parsed.client, parsed.sessionId);
+              mergeSession(template, parsed, undefined);
+              const json = JSON.stringify(template);
+              entry = {
+                rejected: false,
+                outKey,
+                template,
+                json,
+                utf8Bytes: Buffer.byteLength(json, 'utf8')
+              };
+            }
+          }
+          byKey.set(cacheKey, entry);
+        }
+        if (entry.rejected) continue;
+        if (!period.sessions[entry.outKey]) {
+          const cloned = cloneCanonicalSession(entry.template);
+          CANONICAL_SESSION_SERIALIZED_META.set(cloned, entry);
+          primeSerializedRowJson(cloned, entry.json);
+          period.sessions[entry.outKey] = cloned;
+        } else {
+          mergeSession(period.sessions[entry.outKey], entry.template, now);
+        }
+        continue;
+      }
       const session = normalizeSession(sessionWithActivity(input, key, value, now), key);
       if (!session) continue;
       if (!projectsEnabled) {
@@ -1919,7 +1996,10 @@ function mergeSyncDeviceRecord(existing, incoming, { preserveSessionTitles = fal
         const session = normalizeSession(value, key);
         if (!session) continue;
         const retained = record.periods[periodName]?.sessions?.[sessionKey(session.client, session.sessionId)];
-        if (retained) retained.title = session.title;
+        if (retained) {
+          retained.title = session.title;
+          invalidateCanonicalSessionMeta(retained);
+        }
       }
     }
   }
@@ -2139,6 +2219,8 @@ function addPeriodInto(target, source, copyNormalizedSessions = false) {
       } else {
         const copy = cloneSessionForMerge(session);
         if (session.promptCache) copy.promptCache = { ...session.promptCache };
+        const meta = CANONICAL_SESSION_SERIALIZED_META.get(session);
+        if (meta) CANONICAL_SESSION_SERIALIZED_META.set(copy, meta);
         target.sessions[key] = copy;
       }
     }
@@ -2191,7 +2273,7 @@ function aggregateDevices(devices, staleAfterMs, nowMs = Date.now(), options = {
   for (const periodName of PERIODS) aggregate.periods[periodName] = emptyPeriod();
   const now = nowMs;
   for (const record of devices) {
-    const normalized = normalizeRecord(record);
+    const normalized = (canonicalSessions && NORMALIZED_DEVICE_REFS.has(record)) ? record : normalizeRecord(record);
     const ageMs = now - Date.parse(normalized.receivedAt || normalized.updatedAt || 0);
     const deviceStaleAfterMs = staleAfterMsForSyncUpload(normalized.syncUploadIntervalMs, staleAfterMs);
     const stale = Number.isFinite(ageMs) && deviceStaleAfterMs > 0 ? ageMs > deviceStaleAfterMs : false;
@@ -2270,9 +2352,24 @@ function aggregateDevices(devices, staleAfterMs, nowMs = Date.now(), options = {
       project.costUsd = Number(project.costUsd.toFixed(6));
     }
     for (const session of Object.values(aggregate.periods[periodName].sessions)) {
-      session.costUsd = Number(session.costUsd.toFixed(6));
+      let roundedChanged = false;
+      const nextCost = Number(session.costUsd.toFixed(6));
+      if (nextCost !== session.costUsd) {
+        session.costUsd = nextCost;
+        roundedChanged = true;
+      }
       for (const [model, cost] of Object.entries(session.modelCosts)) {
-        session.modelCosts[model] = Number(cost.toFixed(6));
+        const nextModelCost = Number(cost.toFixed(6));
+        if (nextModelCost !== cost) {
+          session.modelCosts[model] = nextModelCost;
+          roundedChanged = true;
+        }
+      }
+      if (roundedChanged) {
+        invalidateCanonicalSessionMeta(session);
+      } else {
+        const meta = CANONICAL_SESSION_SERIALIZED_META.get(session);
+        if (meta) primeSerializedRowJson(session, meta.json);
       }
     }
   }
@@ -2665,6 +2762,7 @@ module.exports = {
   normalizeLatestModel,
   normalizeDeviceRecord,
   normalizePeriod,
+  getCanonicalSessionSerializedMeta,
   projectRollupFromSessions,
   stripSessionTextFromDeviceRecord,
   stripSessionTextFromPeriod

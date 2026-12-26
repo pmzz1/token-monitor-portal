@@ -56,6 +56,8 @@ class PortalDatabase {
     this.db = new DatabaseSync(this.dbPath);
     this.runWithBackupGate = createAsyncMutex();
     this.closed = false;
+    this._publicCacheGlobalRev = 1;
+    this._publicCacheUserRev = new Map();
 
     this._initSchema(ownerDefaultNickname, bootstrapOwnerVisible);
 
@@ -540,6 +542,7 @@ class PortalDatabase {
         WHERE user_id = ?
       `).run(tombstoneNick, tombstoneNick, sha256Hex(`deleted:${userId}:${randomHex(16)}`), now, userId);
       this.db.prepare('DELETE FROM tenant_public_cache WHERE user_id = ?').run(userId);
+      this._bumpPublicCacheUserRev(userId);
       return { userId, oldAvatarId, oldKeyHash };
     });
     return result;
@@ -783,6 +786,19 @@ class PortalDatabase {
   }
 
   // --- Tenant public cache ---
+  _bumpPublicCacheUserRev(userId) {
+    this._publicCacheUserRev.set(userId, (this._publicCacheUserRev.get(userId) || 0) + 1);
+  }
+
+  bumpAllPublicCacheRevs() {
+    this._publicCacheGlobalRev += 1;
+    this._publicCacheUserRev.clear();
+  }
+
+  getPublicCacheToken(userId) {
+    return `${this._publicCacheGlobalRev}:${this._publicCacheUserRev.get(userId) || 0}`;
+  }
+
   setTenantPublicCacheJson(userId, serializedJson) {
     const now = new Date().toISOString();
     this.db.prepare(`
@@ -790,6 +806,7 @@ class PortalDatabase {
       VALUES (?, ?, ?)
       ON CONFLICT(user_id) DO UPDATE SET sanitized_json = excluded.sanitized_json, updated_at = excluded.updated_at
     `).run(userId, serializedJson, now);
+    this._bumpPublicCacheUserRev(userId);
   }
 
   setTenantPublicCache(userId, sanitizedObj) {
@@ -798,6 +815,7 @@ class PortalDatabase {
 
   deleteTenantPublicCache(userId) {
     this.db.prepare('DELETE FROM tenant_public_cache WHERE user_id = ?').run(userId);
+    this._bumpPublicCacheUserRev(userId);
   }
 
   getTenantPublicCache(userId) {

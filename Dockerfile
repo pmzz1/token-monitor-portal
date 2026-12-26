@@ -19,6 +19,6 @@ ENV NODE_ENV=production
 EXPOSE 17321
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD node -e "fetch('http://127.0.0.1:17322/portal/api/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+  CMD wget -q -O /dev/null http://127.0.0.1:17322/portal/api/ready || exit 1
 
 CMD ["sh", "-c", "PORTAL_FLOCK_HELD=1 exec flock -n /app/portal-data/.portal-instance.lock node src/server.js"]

@@ -4,6 +4,28 @@ const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const object = value => value !== null && typeof value === 'object';
 const escape = key => key.replace(/~/g, '~0').replace(/\//g, '~1');
 
+const ROW_JSON_CACHE = new WeakMap();
+
+function serializedRowJson(row) {
+  if (object(row)) {
+    let cached = ROW_JSON_CACHE.get(row);
+    if (cached === undefined) {
+      cached = JSON.stringify(row);
+      ROW_JSON_CACHE.set(row, cached);
+    }
+    return cached;
+  }
+  return JSON.stringify(row);
+}
+
+function primeSerializedRowJson(row, json) {
+  if (object(row) && typeof json === 'string') ROW_JSON_CACHE.set(row, json);
+}
+
+function clearSerializedRowJson(row) {
+  if (object(row)) ROW_JSON_CACHE.delete(row);
+}
+
 // RFC 6902 add/remove/replace only. Arrays of unchanged length are compared by
 // index; structural array edits replace the array, avoiding index-shift scripts.
 // Compare the JSON representation: undefined object members are not on the wire.
@@ -27,7 +49,7 @@ function statsPatch(previous, next) {
           const child = `${path}/${escape(key)}`;
           if (!own(before, key) || before[key] === undefined) patch.push({ op: 'add', path: child, value: after[key] });
           else if (rows) {
-            if (JSON.stringify(before[key]) !== JSON.stringify(after[key])) patch.push({ op: 'replace', path: child, value: after[key] });
+            if (serializedRowJson(before[key]) !== serializedRowJson(after[key])) patch.push({ op: 'replace', path: child, value: after[key] });
           } else visit(before[key], after[key], child);
         }
       }
@@ -116,4 +138,10 @@ function createStatsStreamReceiver(applyFreshness) {
   };
 }
 
-module.exports = { statsPatch, applyStatsPatch, createStatsStreamReceiver };
+module.exports = {
+  statsPatch,
+  applyStatsPatch,
+  createStatsStreamReceiver,
+  primeSerializedRowJson,
+  clearSerializedRowJson
+};
