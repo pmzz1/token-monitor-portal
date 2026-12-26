@@ -39,6 +39,7 @@ class FullTenantManager {
     // Atomic slot table counting starting / running / draining / reserved / fenced_error
     this.reservedSlots = new Set();
     this.activePrivateSseCount = 0;
+    this.pendingPrivateSsePermits = 0;
     this.shuttingDown = false;
     this.nextPublicDataGen = 1;
     // Cold public cache: userId -> { dbToken, dataGen, devices }
@@ -253,7 +254,7 @@ class FullTenantManager {
     if (t.state === 'fenced_error') {
       throw Object.assign(new Error('tenant_fenced_error'), { status: 503, code: 'tenant_fenced_error' });
     }
-    if (t.state === 'draining') {
+    if (t.state === 'draining' || t.stopPromise) {
       throw Object.assign(new Error('tenant_draining'), { status: 503, code: 'tenant_draining', retryAfter: 5 });
     }
 
@@ -273,15 +274,19 @@ class FullTenantManager {
     };
 
     // Fast path: already running
-    if (t.state === 'running' && t.hub) {
+    if (t.state === 'running' && !t.stopPromise && t.hub) {
       return grantLease();
     }
 
     // Shared startPromise if already starting or reserved
     if (t.startPromise) {
       await t.startPromise;
-      if (this.shuttingDown || t.state !== 'running' || !t.hub) {
-        throw Object.assign(new Error('tenant_unavailable'), { status: 503, code: 'tenant_unavailable', retryAfter: 5 });
+      if (this.shuttingDown || t.state !== 'running' || t.stopPromise || !t.hub) {
+        const draining = t.state === 'draining' || Boolean(t.stopPromise);
+        throw Object.assign(
+          new Error(draining ? 'tenant_draining' : 'tenant_unavailable'),
+          { status: 503, code: draining ? 'tenant_draining' : 'tenant_unavailable', retryAfter: 5 }
+        );
       }
       return grantLease();
     }
@@ -310,9 +315,14 @@ class FullTenantManager {
         // Re-check DB user mode/status after eviction wait!
         const live = this.db.getUserById(userId);
         if (!live || live.status !== 'active' || live.syncMode !== 'full' || this.shuttingDown) {
-          t.state = 'stopped';
-          this.reservedSlots.delete(userId);
+          if (t.state !== 'draining' && !t.stopPromise) {
+            t.state = 'stopped';
+            this.reservedSlots.delete(userId);
+          }
           throw Object.assign(new Error('tenant_mode_changed'), { status: 409, code: 'tenant_mode_changed' });
+        }
+        if (t.state === 'draining' || t.stopPromise) {
+          throw Object.assign(new Error('tenant_draining'), { status: 503, code: 'tenant_draining', retryAfter: 5 });
         }
 
         t.state = 'starting';
@@ -357,10 +367,12 @@ class FullTenantManager {
         t.hub = hub;
         t.port = hub.server.address().port;
         t.internalSecret = internalSecret;
-        t.state = 'running';
-        t.lastUsedAt = Date.now();
+        if (!this.shuttingDown && t.state !== 'draining' && !t.stopPromise) {
+          t.state = 'running';
+          t.lastUsedAt = Date.now();
+        }
       } catch (err) {
-        if (t.state !== 'fenced_error') {
+        if (t.state !== 'fenced_error' && t.state !== 'draining' && !t.stopPromise) {
           t.state = 'stopped';
           this.reservedSlots.delete(userId);
         }
@@ -371,8 +383,12 @@ class FullTenantManager {
     })();
 
     await t.startPromise;
-    if (this.shuttingDown || t.state !== 'running' || !t.hub) {
-      throw Object.assign(new Error('tenant_unavailable'), { status: 503, code: 'tenant_unavailable', retryAfter: 5 });
+    if (this.shuttingDown || t.state !== 'running' || t.stopPromise || !t.hub) {
+      const draining = t.state === 'draining' || Boolean(t.stopPromise);
+      throw Object.assign(
+        new Error(draining ? 'tenant_draining' : 'tenant_unavailable'),
+        { status: 503, code: draining ? 'tenant_draining' : 'tenant_unavailable', retryAfter: 5 }
+      );
     }
     return grantLease();
   }
@@ -451,22 +467,44 @@ class FullTenantManager {
     }
   }
 
-  registerPrivateSse(userId, socket, keyHash, policyGeneration, upstreamReq = null) {
-    if (this.shuttingDown || this.activePrivateSseCount >= this.maxPrivateSse) {
+  reservePrivateSsePermit() {
+    if (this.shuttingDown || (this.activePrivateSseCount + this.pendingPrivateSsePermits) >= this.maxPrivateSse) {
       return null;
     }
-    const t = this._getOrCreateSlot(userId);
-    const entry = { socket, upstreamReq, keyHash, policyGeneration };
-    t.sseSockets.add(entry);
-    this.activePrivateSseCount += 1;
-    let cleaned = false;
-    return () => {
-      if (cleaned) return;
-      cleaned = true;
-      if (t.sseSockets.delete(entry)) {
-        this.activePrivateSseCount = Math.max(0, this.activePrivateSseCount - 1);
+    this.pendingPrivateSsePermits += 1;
+    let settled = false;
+    return {
+      activate: (userId, socket, keyHash, policyGeneration, upstreamReq = null) => {
+        if (settled) return null;
+        settled = true;
+        this.pendingPrivateSsePermits = Math.max(0, this.pendingPrivateSsePermits - 1);
+        if (this.shuttingDown) return null;
+        const t = this._getOrCreateSlot(userId);
+        if (t.state === 'draining' || t.state === 'stopped' || t.stopPromise) return null;
+        const entry = { socket, upstreamReq, keyHash, policyGeneration };
+        t.sseSockets.add(entry);
+        this.activePrivateSseCount += 1;
+        let cleaned = false;
+        return () => {
+          if (cleaned) return;
+          cleaned = true;
+          if (t.sseSockets.delete(entry)) {
+            this.activePrivateSseCount = Math.max(0, this.activePrivateSseCount - 1);
+          }
+        };
+      },
+      cancel: () => {
+        if (settled) return;
+        settled = true;
+        this.pendingPrivateSsePermits = Math.max(0, this.pendingPrivateSsePermits - 1);
       }
     };
+  }
+
+  registerPrivateSse(userId, socket, keyHash, policyGeneration, upstreamReq = null) {
+    const permit = this.reservePrivateSsePermit();
+    if (!permit) return null;
+    return permit.activate(userId, socket, keyHash, policyGeneration, upstreamReq);
   }
 
   destroyPrivateSseForUser(userId, { onlyKeyHash = null } = {}) {
@@ -554,6 +592,7 @@ class FullTenantManager {
       runningHubs: running,
       drainingHubs: draining,
       activePrivateSse: this.activePrivateSseCount,
+      pendingPrivateSsePermits: this.pendingPrivateSsePermits,
       pendingFlushTenants,
       flushSuccessCount: this.metrics.flushSuccessCount,
       flushFailureCount: this.metrics.flushFailureCount,

@@ -526,6 +526,17 @@ button, input, select, textarea, a, p, span, li, label, code {
   gap: 18px;
 }
 
+.member-drawer:not(.member-drawer-alltime) .model-bar-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  row-gap: 8px;
+}
+
+.member-drawer:not(.member-drawer-alltime) .model-bar-row .bar-track {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
 .member-drawer .bar-track {
   background: var(--surface);
 }
@@ -632,7 +643,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 
 .model-bar-row {
   display: grid;
-  grid-template-columns: minmax(175px, 300px) 1fr minmax(150px, auto);
+  grid-template-columns: minmax(175px, 280px) minmax(120px, 1fr) minmax(220px, auto);
   align-items: center;
   gap: 18px;
 }

@@ -18,7 +18,8 @@ function cleanLabel(raw, maxLen = 32) {
 function sanitizeTokenBigIntStr(raw) {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw < 0) return '0';
-    return BigInt(Math.trunc(raw)).toString();
+    const s = BigInt(Math.trunc(raw)).toString();
+    return TOKEN_DECIMAL_RE.test(s) ? s : null;
   }
   const s = String(raw ?? '').trim();
   if (!TOKEN_DECIMAL_RE.test(s)) return null;

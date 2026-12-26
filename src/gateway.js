@@ -320,6 +320,7 @@ class HubGateway {
       let settled = false;
       let responseStatus = isSse ? 499 : 502;
       let onDownstreamClose = null;
+      let onDownstreamDrain = null;
 
       const finish = (ok, statusOverride) => {
         if (settled) return;
@@ -327,6 +328,10 @@ class HubGateway {
         if (onDownstreamClose) {
           res.off('close', onDownstreamClose);
           onDownstreamClose = null;
+        }
+        if (onDownstreamDrain) {
+          res.off('drain', onDownstreamDrain);
+          onDownstreamDrain = null;
         }
         resolve({ status: statusOverride !== undefined ? statusOverride : responseStatus, ok });
       };
@@ -350,15 +355,16 @@ class HubGateway {
 
         const status = upstreamRes.statusCode || 502;
         responseStatus = status;
+        const isSseStream = isSse && status === 200;
         const respHeaders = sanitizeUpstreamResponseHeaders(upstreamRes.headers);
-        if (isSse) {
+        if (isSseStream) {
           respHeaders['x-accel-buffering'] = 'no';
           respHeaders['connection'] = 'keep-alive';
         }
         if (!res.writableEnded && !res.destroyed && !res.closed) {
           res.writeHead(status, respHeaders);
         }
-        if (isSse && typeof onSseSocket === 'function') {
+        if (isSseStream && typeof onSseSocket === 'function') {
           if (req.destroyed || res.destroyed || res.closed || !res.socket || res.socket.destroyed) {
             try { upstreamRes.destroy(); } catch (_) {}
             try { upstreamReq.destroy(); } catch (_) {}
@@ -367,15 +373,28 @@ class HubGateway {
           onSseSocket(res.socket, upstreamReq);
         }
 
+        let drainPaused = false;
+        onDownstreamDrain = () => {
+          drainPaused = false;
+          if (!settled && !upstreamRes.destroyed) {
+            upstreamRes.resume();
+          }
+        };
+
         upstreamRes.on('data', (chunk) => {
-          if (isSse && (res.writableEnded || res.destroyed || res.closed)) {
+          if (isSseStream && (res.writableEnded || res.destroyed || res.closed)) {
             try { upstreamRes.destroy(); } catch (_) {}
             try { upstreamReq.destroy(); } catch (_) {}
             finish(true);
             return;
           }
           if (!res.writableEnded && !res.destroyed) {
-            res.write(chunk);
+            const canContinue = res.write(chunk);
+            if (!canContinue && isSseStream && !drainPaused) {
+              drainPaused = true;
+              upstreamRes.pause();
+              res.once('drain', onDownstreamDrain);
+            }
           }
         });
         upstreamRes.on('end', () => {
@@ -414,6 +433,8 @@ class HubGateway {
         }
         if (!res.headersSent && !res.writableEnded && !res.destroyed && !res.closed) {
           sendJson(res, 502, { error: 'upstream_unavailable' });
+        } else if (res.headersSent && !res.writableEnded && !res.destroyed) {
+          try { res.destroy(); } catch (_) {}
         }
         finish(false, 502);
       });
@@ -792,29 +813,39 @@ class HubGateway {
     try {
       if (!isMut) {
         // Read or SSE path
-        let lease;
-        try {
-          lease = await this.fullTenantManager.acquireLease(user, { isSse, isWrite: false });
-        } catch (err) {
-          const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
-          return sendJson(res, err.status || 503, { error: err.code || 'tenant_unavailable' }, extra);
-        }
-
-        if (req.destroyed || res.destroyed || res.closed) {
-          lease.release();
+        if (isSse && (req.destroyed || res.destroyed || res.closed)) {
           return;
         }
 
-        // Post-start recheck of user status / key_hash / policy_generation!
-        const live = this.db.getUserById(user.userId);
-        if (!live || live.status !== 'active' || live.keyHash !== user.keyHash
-          || live.syncMode !== 'full' || live.policyGeneration !== user.policyGeneration) {
-          lease.release();
-          return sendJson(res, 401, { error: 'unauthorized' });
+        let ssePermit = null;
+        if (isSse) {
+          ssePermit = this.fullTenantManager.reservePrivateSsePermit();
+          if (!ssePermit) {
+            return sendJson(res, 503, { error: 'sse_capacity_reached' }, { 'retry-after': '15' });
+          }
         }
 
+        let lease = null;
         let unregisterSse = null;
         try {
+          try {
+            lease = await this.fullTenantManager.acquireLease(user, { isSse, isWrite: false });
+          } catch (err) {
+            const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
+            return sendJson(res, err.status || 503, { error: err.code || 'tenant_unavailable' }, extra);
+          }
+
+          if (req.destroyed || res.destroyed || res.closed) {
+            return;
+          }
+
+          // Post-start recheck of user status / key_hash / policy_generation!
+          const live = this.db.getUserById(user.userId);
+          if (!live || live.status !== 'active' || live.keyHash !== user.keyHash
+            || live.syncMode !== 'full' || live.policyGeneration !== user.policyGeneration) {
+            return sendJson(res, 401, { error: 'unauthorized' });
+          }
+
           await this._proxyHttpRequest({
             hostname: '127.0.0.1',
             port: lease.port,
@@ -824,17 +855,18 @@ class HubGateway {
             req,
             res,
             isSse,
-            onSseSocket: (socket, upstreamReq) => {
-              unregisterSse = this.fullTenantManager.registerPrivateSse(user.userId, socket, user.keyHash, user.policyGeneration, upstreamReq);
+            onSseSocket: isSse ? (socket, upstreamReq) => {
+              unregisterSse = ssePermit.activate(user.userId, socket, user.keyHash, user.policyGeneration, upstreamReq);
               if (!unregisterSse) {
                 try { upstreamReq.destroy(); } catch (_) {}
                 try { socket.destroy(); } catch (_) {}
               }
-            }
+            } : null
           });
         } finally {
+          if (ssePermit) ssePermit.cancel();
           if (unregisterSse) unregisterSse();
-          lease.release();
+          if (lease) lease.release();
         }
         return;
       }

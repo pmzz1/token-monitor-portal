@@ -61,6 +61,7 @@
     lastLeaderboardEtag: '',
     sse: null,
     sseReconnectTimer: null,
+    sseRetryNotBeforeMs: 0,
     hiddenCloseTimer: null,
     deferredRawSnapshot: null,
     deferredRawLive: null,
@@ -69,6 +70,7 @@
     meKeyInMemory: null,
     meUser: null,
     meSelectedColor: '#FF4D9D',
+    meLoadSeq: 0,
     adminCsrf: null,
     ownerSelectedColor: '#FF4D9D',
     regPendingBlob: null,
@@ -346,7 +348,7 @@
         const box = img.parentElement;
         if (box) {
           clearChildren(box);
-          box.textContent = (nickname || box.dataset.avatarInitial || '?');
+          box.textContent = (box.dataset.avatarInitial || (nickname || '?').slice(0, 1).toUpperCase());
         }
       }
     }
@@ -1214,6 +1216,10 @@
     });
 
     if (sorted.length === 0) {
+      state.expandedMemberId = null;
+      state.selectedChartDayByMember.clear();
+      state.trendRangeByMember.clear();
+      state.expandedMemberModels.clear();
       const childNodes = listEl.childNodes || listEl.children;
       const firstEl = listEl.firstElementChild !== undefined
         ? listEl.firstElementChild
@@ -1226,6 +1232,18 @@
       }
     } else {
       const targetIds = new Set(sorted.map((m) => m.id));
+      if (state.expandedMemberId && !targetIds.has(state.expandedMemberId)) {
+        state.expandedMemberId = null;
+      }
+      for (const k of Array.from(state.selectedChartDayByMember.keys())) {
+        if (!targetIds.has(k.split(':')[0])) state.selectedChartDayByMember.delete(k);
+      }
+      for (const k of Array.from(state.trendRangeByMember.keys())) {
+        if (!targetIds.has(k.split(':')[0])) state.trendRangeByMember.delete(k);
+      }
+      for (const k of Array.from(state.expandedMemberModels)) {
+        if (!targetIds.has(k.split(':')[0])) state.expandedMemberModels.delete(k);
+      }
       const existingById = new Map();
       for (const child of Array.from(listEl.children)) {
         const cid = child && child.dataset ? child.dataset.memberId : null;
@@ -1363,6 +1381,20 @@
       if (res.ok) {
         const data = await res.json();
         if (data && data.summary && Array.isArray(data.members)) {
+          if (state.snapshot
+            && typeof data.visibilityRevision === 'number'
+            && typeof state.snapshot.visibilityRevision === 'number') {
+            if (data.visibilityRevision < state.snapshot.visibilityRevision) {
+              return false;
+            }
+            if (data.visibilityRevision === state.snapshot.visibilityRevision) {
+              const incomingMs = Date.parse(data.snapshotAt || '');
+              const currentMs = Date.parse(state.snapshot.snapshotAt || '');
+              if (Number.isFinite(incomingMs) && Number.isFinite(currentMs) && incomingMs < currentMs) {
+                return false;
+              }
+            }
+          }
           state.snapshot = data;
           const etag = res.headers && typeof res.headers.get === 'function'
             ? (res.headers.get('etag') || '')
@@ -1421,9 +1453,15 @@
     }, HIDDEN_SSE_CLOSE_MS);
   }
 
-  function scheduleSseReconnect() {
+  function scheduleSseReconnect(overrideDelayMs) {
     if (state.sseReconnectTimer !== null || document.hidden) return;
-    const delay = SSE_CLOSED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_CLOSED_RETRY_JITTER_MS);
+    let delay;
+    if (overrideDelayMs === undefined) {
+      delay = SSE_CLOSED_RETRY_MIN_MS + Math.floor(Math.random() * SSE_CLOSED_RETRY_JITTER_MS);
+      state.sseRetryNotBeforeMs = Math.max(state.sseRetryNotBeforeMs || 0, Date.now() + delay);
+    } else {
+      delay = Math.max(0, overrideDelayMs);
+    }
     state.sseReconnectTimer = setTimeout(() => {
       state.sseReconnectTimer = null;
       if (!document.hidden && !state.sse) {
@@ -1484,7 +1522,11 @@
     } else {
       state.deferredRawSnapshot = null;
       state.deferredRawLive = null;
-      connectSse();
+      if ((state.sseRetryNotBeforeMs || 0) > Date.now()) {
+        scheduleSseReconnect(state.sseRetryNotBeforeMs - Date.now());
+      } else {
+        connectSse();
+      }
     }
     if (parsedDeferred) {
       handleIncomingSseSnapshotState();
@@ -1587,6 +1629,7 @@
     es.addEventListener('open', () => {
       if (state.sse !== es) return;
       clearSseReconnectTimer();
+      state.sseRetryNotBeforeMs = 0;
       const degraded = state.snapshot && state.snapshot.ownerStatus === 'degraded';
       setLiveIndicator(degraded ? 'degraded' : 'online',
         degraded ? '实时连接（站长源降级）' : '实时推送已连接');
@@ -1823,6 +1866,13 @@
       document.getElementById('regUploadAvatarBtn').disabled = false;
     } catch (err) {
       state.regPendingBlob = null;
+      revokePreview('reg');
+      const regPrev = document.getElementById('regAvatarPreview');
+      if (regPrev) {
+        if (typeof regPrev.removeAttribute === 'function') regPrev.removeAttribute('src');
+        else regPrev.src = '';
+        regPrev.classList.add('is-hidden');
+      }
       document.getElementById('regUploadAvatarBtn').disabled = true;
       statusEl.textContent = err.message;
       statusEl.classList.remove('is-hidden');
@@ -1865,11 +1915,13 @@
   });
 
   async function loadMeSettings(key) {
+    const seq = ++state.meLoadSeq;
     const res = await fetch('/portal/api/me', {
       headers: { authorization: `Bearer ${key}` },
       cache: 'no-store'
     });
     const data = await res.json();
+    if (seq !== state.meLoadSeq) return;
     if (!res.ok) throw new Error(data.error || '密钥无效');
     state.meKeyInMemory = key;
     state.meUser = data.user;
@@ -1886,9 +1938,12 @@
     revokePreview('meSaved');
     if (data.user.avatarId) {
       const avRes = await fetch('/portal/api/me/avatar', { headers: { authorization: `Bearer ${key}` }, cache: 'no-store' });
+      if (seq !== state.meLoadSeq) return;
       if (avRes.ok) {
         const blob = await avRes.blob();
+        if (seq !== state.meLoadSeq) return;
         const url = URL.createObjectURL(blob);
+        revokePreview('meSaved');
         state.activePreviewUrls.set('meSaved', url);
       }
     }
@@ -1977,29 +2032,33 @@
   document.getElementById('meUploadAvatarBtn').addEventListener('click', async () => {
     const msg = document.getElementById('meAvatarMsg');
     if (!state.meKeyInMemory || !state.mePendingBlob) return;
-    const res = await fetch('/portal/api/me/avatar', {
-      method: 'PUT',
-      headers: {
-        authorization: `Bearer ${state.meKeyInMemory}`,
-        'content-type': 'image/png'
-      },
-      body: state.mePendingBlob
-    });
-    const data = await res.json();
-    if (res.ok) {
-      const pendingUrl = state.activePreviewUrls.get('mePending');
-      if (pendingUrl) {
-        revokePreview('meSaved');
-        state.activePreviewUrls.set('meSaved', pendingUrl);
-        state.activePreviewUrls.delete('mePending');
+    try {
+      const res = await fetch('/portal/api/me/avatar', {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${state.meKeyInMemory}`,
+          'content-type': 'image/png'
+        },
+        body: state.mePendingBlob
+      });
+      const data = await res.json();
+      if (res.ok) {
+        const pendingUrl = state.activePreviewUrls.get('mePending');
+        if (pendingUrl) {
+          revokePreview('meSaved');
+          state.activePreviewUrls.set('meSaved', pendingUrl);
+          state.activePreviewUrls.delete('mePending');
+        }
+        state.mePendingBlob = null;
+        document.getElementById('meAvatarInput').value = '';
+        document.getElementById('meUploadAvatarBtn').disabled = true;
+        syncSavedMeAvatarPreview();
+        msg.textContent = '头像已更新';
+      } else {
+        msg.textContent = `上传失败：${data.error || res.status}`;
       }
-      state.mePendingBlob = null;
-      document.getElementById('meAvatarInput').value = '';
-      document.getElementById('meUploadAvatarBtn').disabled = true;
-      syncSavedMeAvatarPreview();
-      msg.textContent = '头像已更新';
-    } else {
-      msg.textContent = `上传失败：${data.error || res.status}`;
+    } catch (_) {
+      msg.textContent = '头像上传网络异常，请重试';
     }
     msg.classList.remove('is-hidden');
   });
@@ -2007,33 +2066,49 @@
   document.getElementById('meDeleteAvatarBtn').addEventListener('click', async () => {
     if (!state.meKeyInMemory) return;
     const msg = document.getElementById('meAvatarMsg');
-    const res = await fetch('/portal/api/me/avatar', {
-      method: 'DELETE',
-      headers: { authorization: `Bearer ${state.meKeyInMemory}` }
-    });
-    if (res.ok) {
-      state.mePendingBlob = null;
-      revokePreview('mePending');
-      revokePreview('meSaved');
-      document.getElementById('meAvatarInput').value = '';
-      document.getElementById('meUploadAvatarBtn').disabled = true;
-      syncSavedMeAvatarPreview();
-      msg.textContent = '已恢复默认色块头像';
-      msg.classList.remove('is-hidden');
+    try {
+      const res = await fetch('/portal/api/me/avatar', {
+        method: 'DELETE',
+        headers: { authorization: `Bearer ${state.meKeyInMemory}` }
+      });
+      if (res.ok) {
+        state.mePendingBlob = null;
+        revokePreview('mePending');
+        revokePreview('meSaved');
+        document.getElementById('meAvatarInput').value = '';
+        document.getElementById('meUploadAvatarBtn').disabled = true;
+        syncSavedMeAvatarPreview();
+        msg.textContent = '已恢复默认色块头像';
+      } else {
+        msg.textContent = `恢复默认失败（${res.status}）`;
+      }
+    } catch (_) {
+      msg.textContent = '网络请求失败，请重试';
     }
+    msg.classList.remove('is-hidden');
   });
 
   document.getElementById('meRotateKeyBtn').addEventListener('click', async () => {
     if (!state.meKeyInMemory) return;
-    const res = await fetch('/portal/api/me/rotate-key', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${state.meKeyInMemory}` }
-    });
-    const data = await res.json();
-    if (res.ok) {
-      state.meKeyInMemory = data.key;
-      document.getElementById('meRotatedKeyText').textContent = data.key;
-      document.getElementById('meRotatedKeyBox').classList.remove('is-hidden');
+    const errEl = document.getElementById('meSaveError');
+    errEl.classList.add('is-hidden');
+    try {
+      const res = await fetch('/portal/api/me/rotate-key', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${state.meKeyInMemory}` }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        state.meKeyInMemory = data.key;
+        document.getElementById('meRotatedKeyText').textContent = data.key;
+        document.getElementById('meRotatedKeyBox').classList.remove('is-hidden');
+      } else {
+        errEl.textContent = `轮换失败：${data.error || res.status}`;
+        errEl.classList.remove('is-hidden');
+      }
+    } catch (_) {
+      errEl.textContent = '网络请求失败，请重试';
+      errEl.classList.remove('is-hidden');
     }
   });
 
@@ -2084,28 +2159,35 @@
     const errEl = document.getElementById('adminLoginError');
     errEl.classList.add('is-hidden');
     const password = document.getElementById('adminPasswordInput').value;
-    const res = await fetch('/portal/api/admin/login', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password })
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      errEl.textContent = `登录失败：${data.error || res.status}`;
+    try {
+      const res = await fetch('/portal/api/admin/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        errEl.textContent = `登录失败：${data.error || res.status}`;
+        errEl.classList.remove('is-hidden');
+        return;
+      }
+      document.getElementById('adminPasswordInput').value = '';
+      state.adminCsrf = data.csrfToken;
+      await checkAdminSession();
+    } catch (_) {
+      errEl.textContent = '网络请求失败，请重试';
       errEl.classList.remove('is-hidden');
-      return;
     }
-    document.getElementById('adminPasswordInput').value = '';
-    state.adminCsrf = data.csrfToken;
-    await checkAdminSession();
   });
 
   document.getElementById('adminLogoutBtn').addEventListener('click', async () => {
     if (!state.adminCsrf) return;
-    await fetch('/portal/api/admin/logout', {
-      method: 'POST',
-      headers: { 'x-csrf-token': state.adminCsrf }
-    });
+    try {
+      await fetch('/portal/api/admin/logout', {
+        method: 'POST',
+        headers: { 'x-csrf-token': state.adminCsrf }
+      });
+    } catch (_) {}
     state.adminCsrf = null;
     document.getElementById('adminLoginForm').classList.remove('is-hidden');
     document.getElementById('adminPanel').classList.add('is-hidden');
@@ -2301,16 +2383,20 @@
   document.getElementById('ownerUploadAvatarBtn').addEventListener('click', async () => {
     if (!state.ownerPendingBlob || !state.adminCsrf) return;
     const msg = document.getElementById('ownerAvatarMsg');
-    const res = await fetch('/portal/api/admin/owner/avatar', {
-      method: 'PUT',
-      headers: {
-        'x-csrf-token': state.adminCsrf,
-        'content-type': 'image/png'
-      },
-      body: state.ownerPendingBlob
-    });
-    const data = await res.json();
-    msg.textContent = res.ok ? '站长头像已更新' : `失败：${data.error || res.status}`;
+    try {
+      const res = await fetch('/portal/api/admin/owner/avatar', {
+        method: 'PUT',
+        headers: {
+          'x-csrf-token': state.adminCsrf,
+          'content-type': 'image/png'
+        },
+        body: state.ownerPendingBlob
+      });
+      const data = await res.json();
+      msg.textContent = res.ok ? '站长头像已更新' : `失败：${data.error || res.status}`;
+    } catch (_) {
+      msg.textContent = '头像上传网络异常，请重试';
+    }
     msg.classList.remove('is-hidden');
   });
 

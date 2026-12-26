@@ -187,10 +187,24 @@ class SnapshotEngine {
         const chunks = [];
         let total = 0;
         res.on('data', (chunk) => {
+          if (settled) return;
           total += chunk.length;
-          if (total <= 16 * 1024 * 1024) chunks.push(chunk);
+          if (total > 16 * 1024 * 1024) {
+            settled = true;
+            try { res.destroy(); } catch (_) {}
+            try { req.destroy(); } catch (_) {}
+            reject(new Error('owner_hub_payload_too_large'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('error', (err) => {
+          if (settled) return;
+          settled = true;
+          reject(err);
         });
         res.on('end', () => {
+          if (settled) return;
           settled = true;
           const nextEtag = typeof res.headers.etag === 'string' ? res.headers.etag.trim() : '';
           if (res.statusCode === 304 && sentEtag && this.cachedOwnerDevices !== null) {

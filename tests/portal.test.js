@@ -1416,9 +1416,21 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.42'), asset + ' cache-buster v2.42 present');
+    assert.ok(html.includes('/' + asset + '?v=2.43'), asset + ' cache-buster v2.43 present');
   }
+  assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.41'), false, 'No stale v2.41 cache-buster left in index.html');
+  assert.equal(
+    css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row')
+      && css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row .bar-track'),
+    true,
+    '2-column member drawer stacks model-bar-row onto 2 rows across all viewports to prevent 4px bar collapse'
+  );
+  assert.equal(
+    js.includes("(box.dataset.avatarInitial || (nickname || '?').slice(0, 1).toUpperCase())"),
+    true,
+    'Avatar fetch error fallback renders 1-char initial rather than full nickname'
+  );
   assert.equal(js.includes("emptyState = 'no-members'") || js.includes("emptyState === 'no-members'"), true, 'Explicit emptyState marker used for empty leaderboard');
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
@@ -3142,6 +3154,150 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     } finally {
       if (restartedOwnerHub) await restartedOwnerHub.stop();
     }
+  } finally {
+    await h.teardown();
+  }
+});
+
+// =========================================================================
+// SUITE 17: v2.43 pre-lease maxPrivateSse 503 gate, non-200 SSE guard, start/stop race & config clamping
+// =========================================================================
+test('Suite 17: v2.43 pre-lease maxPrivateSse 503 gate, non-200 SSE guard, start/stop race & config clamping', async () => {
+  const { loadConfig } = require('../src/config');
+
+  // 1. Numeric config clamping / fallback against malformed env or overrides
+  const cfgCheck = loadConfig({
+    ownerSecret: OWNER_SECRET,
+    adminPassword: ADMIN_PASSWORD,
+    port: 0,
+    internalPort: 0,
+    persistIntervalMs: 0,
+    maxActiveFullHubs: 'abc',
+    maxPrivateSse: -5,
+    maxPublicSse: 1.5,
+    maxFullUploadBytes: NaN,
+    maxTenantUploadConcurrency: 0,
+    adminSessionTtlMs: ''
+  });
+  assert.equal(cfgCheck.port, 0);
+  assert.equal(cfgCheck.internalPort, 0);
+  assert.equal(cfgCheck.persistIntervalMs, 0);
+  assert.equal(cfgCheck.maxActiveFullHubs, 64);
+  assert.equal(cfgCheck.maxPrivateSse, 48);
+  assert.equal(cfgCheck.maxPublicSse, 100);
+  assert.equal(cfgCheck.maxFullUploadBytes, 8 * 1024 * 1024);
+  assert.equal(cfgCheck.maxTenantUploadConcurrency, 10);
+  assert.equal(cfgCheck.adminSessionTtlMs, 8 * 60 * 60 * 1000);
+
+  // 2. Numeric >24-digit usedTokens rejected consistently with string usedTokens in Sub2apiQuotaService
+  assert.throws(
+    () => sanitizeSub2apiQuotaPayload({ items: [{ label: 'Pro 200', usedTokens: 1e25, weeklyUsedPercent: 5 }] }),
+    /sub2api_quota_empty_items/
+  );
+  const negNumSanitized = sanitizeSub2apiQuotaPayload({ items: [{ label: 'Pro 200', usedTokens: -10, weeklyUsedPercent: 5 }] });
+  assert.equal(negNumSanitized.data.usedTokens, '0');
+
+  // 3. Pre-lease maxPrivateSse=1 gate: 2nd private SSE returns 503 sse_capacity_reached BEFORE acquireLease (0 cold start, 0 eviction!)
+  const h = await setupHarness({
+    maxActiveFullHubs: 1,
+    configOverrides: { maxPrivateSse: 1 }
+  });
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 5 });
+
+    const u1 = (await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'SseCapU1', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+    const u2 = (await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'SseCapU2', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+
+    const sse1 = await new Promise((resolve, reject) => {
+      const req = http.get({
+        hostname: '127.0.0.1',
+        port: h.port,
+        path: '/api/stats/stream',
+        headers: { authorization: `Bearer ${u1.key}` }
+      }, (res) => {
+        res.once('data', () => resolve({ req, res }));
+      });
+      req.on('error', reject);
+    });
+    assert.equal(sse1.res.statusCode, 200);
+    assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 1);
+    assert.equal(h.portal.fullTenantManager.tenants.get(u1.userId)?.state, 'running');
+
+    // u2 connects while maxPrivateSse=1 AND maxActiveFullHubs=1 are both saturated:
+    // MUST get clean 503 sse_capacity_reached + Retry-After: 15, MUST NOT evict u1, and MUST NOT start u2!
+    const sse2Overflow = await httpReq({
+      port: h.port,
+      path: '/api/stats/stream',
+      headers: { authorization: `Bearer ${u2.key}` }
+    });
+    assert.equal(sse2Overflow.status, 503);
+    assert.equal(sse2Overflow.json?.error, 'sse_capacity_reached');
+    assert.equal(sse2Overflow.headers['retry-after'], '15');
+    assert.equal(h.portal.fullTenantManager.tenants.get(u1.userId)?.state, 'running', 'Active SSE tenant u1 was NOT evicted');
+    assert.equal(h.portal.fullTenantManager.tenants.get(u2.userId), undefined, 'Overflow tenant u2 was NOT cold-started');
+    assert.equal(h.portal.fullTenantManager.pendingPrivateSsePermits, 0);
+
+    sse1.req.destroy();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 0);
+
+    // 4. Non-200 upstream SSE response forwards JSON error cleanly without consuming SSE slot or hanging keep-alive
+    const u1Slot = h.portal.fullTenantManager.tenants.get(u1.userId);
+    const origListeners = u1Slot.hub.server.listeners('request');
+    u1Slot.hub.server.removeAllListeners('request');
+    u1Slot.hub.server.on('request', (uReq, uRes) => {
+      if (uReq.url && uReq.url.startsWith('/api/stats/stream')) {
+        uRes.writeHead(503, { 'content-type': 'application/json; charset=utf-8' });
+        uRes.end(JSON.stringify({ error: 'hub_stopping' }));
+        return;
+      }
+      origListeners[0](uReq, uRes);
+    });
+    try {
+      const non200Sse = await httpReq({
+        port: h.port,
+        path: '/api/stats/stream',
+        headers: { authorization: `Bearer ${u1.key}` }
+      });
+      assert.equal(non200Sse.status, 503);
+      assert.equal(non200Sse.json?.error, 'hub_stopping');
+      assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 0);
+      assert.equal(h.portal.fullTenantManager.pendingPrivateSsePermits, 0);
+    } finally {
+      u1Slot.hub.server.removeAllListeners('request');
+      for (const l of origListeners) u1Slot.hub.server.on('request', l);
+    }
+
+    // 5. Concurrent acquireLease + stopTenant during cold hub.start() grants 0 leases on draining Hub and leaks 0 slots
+    await h.portal.fullTenantManager.stopTenant(u1.userId);
+    const u2User = h.portal.db.getUserById(u2.userId);
+    const pLeaseA = h.portal.fullTenantManager.acquireLease(u2User, { isSse: false, isWrite: false });
+    const pLeaseB = h.portal.fullTenantManager.acquireLease(u2User, { isSse: false, isWrite: false });
+    const pStop = h.portal.fullTenantManager.stopTenant(u2.userId);
+    const [resA, resB, resStop] = await Promise.allSettled([pLeaseA, pLeaseB, pStop]);
+    assert.equal(resStop.status, 'fulfilled');
+    assert.equal(resA.status, 'rejected');
+    assert.equal(resB.status, 'rejected');
+    assert.equal(resA.reason?.status, 503);
+    assert.equal(resB.reason?.status, 503);
+    const u2SlotAfter = h.portal.fullTenantManager.tenants.get(u2.userId);
+    assert.equal(u2SlotAfter.state, 'stopped');
+    assert.equal(u2SlotAfter.hub, null);
+    assert.equal(u2SlotAfter.activeLeases, 0);
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 0);
   } finally {
     await h.teardown();
   }

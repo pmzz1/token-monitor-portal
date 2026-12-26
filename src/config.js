@@ -98,6 +98,14 @@ function ipMatchesCidr(rawIp, parsedCidrs) {
   return false;
 }
 
+function finiteIntOrFallback(raw, fallback, { min = 1 } = {}) {
+  if (raw === undefined || raw === null) return fallback;
+  if (typeof raw === 'string' && raw.trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || !Number.isInteger(n) || n < min) return fallback;
+  return n;
+}
+
 function loadConfig(overrides = {}) {
   const ownerSecret = overrides.ownerSecret !== undefined
     ? String(overrides.ownerSecret).trim()
@@ -134,28 +142,28 @@ function loadConfig(overrides = {}) {
       ? String(overrides.sub2apiQuotaFile || '').trim()
       : String(process.env.SUB2API_QUOTA_FILE !== undefined ? process.env.SUB2API_QUOTA_FILE : defaultSub2apiQuotaFile).trim(),
     host: String(overrides.host || process.env.PORTAL_HOST || '0.0.0.0'),
-    port: Number(overrides.port ?? process.env.PORTAL_PORT ?? 17321),
+    port: finiteIntOrFallback(overrides.port ?? process.env.PORTAL_PORT, 17321, { min: 0 }),
     internalHost: String(overrides.internalHost || process.env.PORTAL_INTERNAL_HOST || '127.0.0.1'),
-    internalPort: Number(overrides.internalPort ?? process.env.PORTAL_INTERNAL_PORT ?? 17322),
+    internalPort: finiteIntOrFallback(overrides.internalPort ?? process.env.PORTAL_INTERNAL_PORT, 17322, { min: 0 }),
     publicOrigin: String(overrides.publicOrigin || process.env.PUBLIC_ORIGIN || 'http://localhost:17321').replace(/\/+$/, ''),
     trustedIngressCidrs,
     ownerDefaultNickname: String(overrides.ownerDefaultNickname || process.env.OWNER_DEFAULT_NICKNAME || 'nosleep'),
     bootstrapOwnerVisible: overrides.bootstrapOwnerVisible !== undefined
       ? Boolean(overrides.bootstrapOwnerVisible)
       : process.env.BOOTSTRAP_OWNER_VISIBLE === '1',
-    maxActiveFullHubs: Number(overrides.maxActiveFullHubs ?? process.env.MAX_ACTIVE_FULL_HUBS ?? 64),
-    maxFullUploadBytes: Number(overrides.maxFullUploadBytes ?? process.env.MAX_FULL_UPLOAD_BYTES ?? 8 * 1024 * 1024),
-    maxTenantUploadConcurrency: Number(overrides.maxTenantUploadConcurrency ?? process.env.MAX_TENANT_UPLOAD_CONCURRENCY ?? 10),
-    maxPublicSse: Number(overrides.maxPublicSse ?? process.env.MAX_PUBLIC_SSE ?? 100),
-    maxPrivateSse: Number(overrides.maxPrivateSse ?? process.env.MAX_PRIVATE_SSE ?? 48),
-    tenantIdleEvictMs: Number(overrides.tenantIdleEvictMs ?? process.env.TENANT_IDLE_EVICT_MS ?? 30 * 60 * 1000),
-    persistIntervalMs: Number(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS ?? 120000),
-    ownerPollIntervalMs: Number(overrides.ownerPollIntervalMs ?? process.env.OWNER_POLL_INTERVAL_MS ?? 30000),
+    maxActiveFullHubs: finiteIntOrFallback(overrides.maxActiveFullHubs ?? process.env.MAX_ACTIVE_FULL_HUBS, 64, { min: 1 }),
+    maxFullUploadBytes: finiteIntOrFallback(overrides.maxFullUploadBytes ?? process.env.MAX_FULL_UPLOAD_BYTES, 8 * 1024 * 1024, { min: 1 }),
+    maxTenantUploadConcurrency: finiteIntOrFallback(overrides.maxTenantUploadConcurrency ?? process.env.MAX_TENANT_UPLOAD_CONCURRENCY, 10, { min: 1 }),
+    maxPublicSse: finiteIntOrFallback(overrides.maxPublicSse ?? process.env.MAX_PUBLIC_SSE, 100, { min: 1 }),
+    maxPrivateSse: finiteIntOrFallback(overrides.maxPrivateSse ?? process.env.MAX_PRIVATE_SSE, 48, { min: 1 }),
+    tenantIdleEvictMs: finiteIntOrFallback(overrides.tenantIdleEvictMs ?? process.env.TENANT_IDLE_EVICT_MS, 30 * 60 * 1000, { min: 0 }),
+    persistIntervalMs: finiteIntOrFallback(overrides.persistIntervalMs ?? process.env.TENANT_PERSIST_INTERVAL_MS, 120000, { min: 0 }),
+    ownerPollIntervalMs: finiteIntOrFallback(overrides.ownerPollIntervalMs ?? process.env.OWNER_POLL_INTERVAL_MS, 30000, { min: 0 }),
     quotaIntelUrl: overrides.quotaIntelUrl !== undefined
       ? String(overrides.quotaIntelUrl).trim()
       : String(process.env.QUOTA_INTEL_URL !== undefined ? process.env.QUOTA_INTEL_URL : 'https://dot.nosleeplu.com/tokens/latest.json').trim(),
-    quotaIntelPollMs: Number(overrides.quotaIntelPollMs ?? process.env.QUOTA_INTEL_POLL_MS ?? 60 * 60 * 1000),
-    adminSessionTtlMs: Number(overrides.adminSessionTtlMs ?? process.env.ADMIN_SESSION_TTL_MS ?? 8 * 60 * 60 * 1000),
+    quotaIntelPollMs: finiteIntOrFallback(overrides.quotaIntelPollMs ?? process.env.QUOTA_INTEL_POLL_MS, 60 * 60 * 1000, { min: 0 }),
+    adminSessionTtlMs: finiteIntOrFallback(overrides.adminSessionTtlMs ?? process.env.ADMIN_SESSION_TTL_MS, 8 * 60 * 60 * 1000, { min: 1 }),
     cookieSecure: overrides.cookieSecure !== undefined
       ? Boolean(overrides.cookieSecure)
       : process.env.PORTAL_COOKIE_SECURE !== '0',
