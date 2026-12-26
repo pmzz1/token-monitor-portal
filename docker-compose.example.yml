@@ -12,7 +12,7 @@ services:
       - /tmp:rw,noexec,nosuid,size=64m
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 768m
+    mem_limit: 2g
     cpus: 1.0
     pids_limit: 128
     expose:
@@ -31,7 +31,7 @@ services:
       - TRUSTED_INGRESS_CIDRS=172.20.0.0/16,127.0.0.1/32,::1/128
       - BOOTSTRAP_OWNER_VISIBLE=1
       - OWNER_DEFAULT_NICKNAME=owner
-      - MAX_ACTIVE_FULL_HUBS=16
+      - MAX_ACTIVE_FULL_HUBS=64
     volumes:
       - ./portal-data:/app/portal-data
       - ./owner-data:/app/owner-data:ro

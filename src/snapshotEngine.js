@@ -16,6 +16,7 @@ const { formatMicroUsdExact } = require('./wireNumbers');
 const PUBLIC_SSE_HEARTBEAT_MS = 25000;
 const PUBLIC_SSE_MAX_BUFFER_BYTES = 256 * 1024;
 const ONLINE_DECAY_INTERVAL_MS = 60000;
+const bundleGzipPromises = new WeakMap();
 
 class SnapshotEngine {
   constructor({
@@ -53,6 +54,7 @@ class SnapshotEngine {
     // Per-member public projection cache: memberId -> { key, proj, closedHistorySliceJson }
     this.memberProjectionCache = new Map();
 
+    this.publishedBundle = null;
     this.publishedSnapshot = null;
     this.publishedJson = null;
     this.publishedGzip = null;
@@ -61,8 +63,6 @@ class SnapshotEngine {
     this.lastClosedHistoryHash = null;
     this.lastBroadcastLiveHash = null;
     this.publishedAt = null;
-    this._gzipPromise = null;
-    this._gzipTargetJson = null;
     this.rebuilding = false;
     this.rebuildPending = false;
     this.closed = false;
@@ -103,13 +103,16 @@ class SnapshotEngine {
       clearTimeout(this.coalesceTimer);
       this.coalesceTimer = null;
     }
+    this.memberProjectionCache.clear();
     const owner = this.db.getOwnerSettings();
     if (!owner.showOnLeaderboard) {
       // Immediately purge cached/degraded Owner data on hide!
       this.cachedOwnerDevices = null;
       this.ownerEtag = '';
+      this.ownerPublicDataGen += 1;
     }
     this.lastOwnerFetchAt = 0;
+    this.publishedBundle = null;
     this.publishedSnapshot = null;
     this.publishedJson = null;
     this.publishedGzip = null;
@@ -117,8 +120,6 @@ class SnapshotEngine {
     this.publishedLiveHash = null;
     this.lastClosedHistoryHash = null;
     this.lastBroadcastLiveHash = null;
-    this._gzipPromise = null;
-    this._gzipTargetJson = null;
     this.scheduleRebuild(reason);
     return this.visibilityRevision;
   }
@@ -232,14 +233,15 @@ class SnapshotEngine {
     });
   }
 
-  _projectMemberCached(memberId, dataGen, devList, { nowMs, shanghaiToday, shanghaiWeekStart, shanghaiMonth }) {
-    const onlineDevices = countOnlineSanitizedDevices(devList, nowMs);
-    const cacheKey = `${memberId}|${dataGen}|${shanghaiToday}|${shanghaiWeekStart}|${shanghaiMonth}|${onlineDevices}`;
+  _projectMemberCached(sourceMode, memberId, dataGen, devList, { nowMs, shanghaiToday, shanghaiWeekStart, shanghaiMonth }) {
+    const safeList = Array.isArray(devList) ? devList : [];
+    const onlineDevices = countOnlineSanitizedDevices(safeList, nowMs);
+    const cacheKey = `${sourceMode}:${memberId}|${dataGen}|${safeList.length}|${shanghaiToday}|${shanghaiWeekStart}|${shanghaiMonth}|${onlineDevices}`;
     const hit = this.memberProjectionCache.get(memberId);
     if (hit && hit.key === cacheKey && dataGen > 0) {
       return hit;
     }
-    const proj = projectSanitizedDevicesToPublic(devList, { nowMs });
+    const proj = projectSanitizedDevicesToPublic(safeList, { nowMs });
     const closedHistorySliceJson = JSON.stringify({
       d: (proj.daily30 || []).slice(0, -1),
       w: (proj.weekly32 || []).slice(0, -1),
@@ -328,6 +330,9 @@ class SnapshotEngine {
         ownerDevices = this.cachedOwnerDevices;
       }
     } else {
+      if (this.cachedOwnerDevices !== null) {
+        this.ownerPublicDataGen += 1;
+      }
       this.cachedOwnerDevices = null;
       this.ownerEtag = '';
       this.ownerStatus = 'ok';
@@ -353,7 +358,7 @@ class SnapshotEngine {
     const liveOwner = this.db.getOwnerSettings();
     if (liveOwner.showOnLeaderboard) {
       seenMemberIds.add('owner');
-      const ownerCached = this._projectMemberCached('owner', this.ownerPublicDataGen, ownerDevices, calCtx);
+      const ownerCached = this._projectMemberCached('owner', 'owner', this.ownerPublicDataGen, ownerDevices, calCtx);
       closedHistorySlices.set('owner', ownerCached.closedHistorySliceJson);
       members.push({
         id: 'owner',
@@ -374,6 +379,7 @@ class SnapshotEngine {
 
       let devList = [];
       let dataGen = 0;
+      const sourceMode = u.syncMode;
       if (u.syncMode === 'minimal') {
         const res = typeof this.minimalStore.getPublicDevicesWithGen === 'function'
           ? this.minimalStore.getPublicDevicesWithGen(u.userId)
@@ -394,10 +400,12 @@ class SnapshotEngine {
             devList = cached && Array.isArray(cached.devices) ? cached.devices : [];
           }
         }
+      } else {
+        continue;
       }
 
       seenMemberIds.add(u.userId);
-      const memberCached = this._projectMemberCached(u.userId, dataGen, devList, calCtx);
+      const memberCached = this._projectMemberCached(sourceMode, u.userId, dataGen, devList, calCtx);
       closedHistorySlices.set(u.userId, memberCached.closedHistorySliceJson);
       members.push({
         id: u.userId,
@@ -528,12 +536,18 @@ class SnapshotEngine {
       members
     };
 
+    const publishedJson = JSON.stringify(snapshot);
+    const bundle = {
+      snapshot,
+      json: publishedJson,
+      gzip: null,
+      liveHash
+    };
+    this.publishedBundle = bundle;
     this.publishedSnapshot = snapshot;
-    this.publishedJson = JSON.stringify(snapshot);
+    this.publishedJson = publishedJson;
     this.publishedGzip = null;
-    this._gzipPromise = null;
-    this._gzipTargetJson = null;
-    this.publishedSseSnapshotJson = this.publishedJson;
+    this.publishedSseSnapshotJson = publishedJson;
     this.publishedLiveHash = liveHash;
     this.publishedAt = snapshotAt;
     this.lastRebuildAt = Date.now();
@@ -572,41 +586,80 @@ class SnapshotEngine {
   }
 
   async getLatestSnapshot() {
-    if (this.publishedSnapshot) return this.publishedSnapshot;
-    await this.scheduleRebuild('on_demand');
-    return this.publishedSnapshot;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (this.closed) return null;
+      const bundle = this.publishedBundle;
+      if (bundle && bundle.snapshot && bundle.snapshot.visibilityRevision === this.visibilityRevision) {
+        return bundle.snapshot;
+      }
+      await this.scheduleRebuild('on_demand');
+      if (this.closed) return null;
+      const after = this.publishedBundle;
+      if (after && after.snapshot && after.snapshot.visibilityRevision === this.visibilityRevision) {
+        return after.snapshot;
+      }
+      if (!this.rebuilding && !this.rebuildPending) break;
+    }
+    const cur = this.publishedBundle;
+    return (cur && cur.snapshot && cur.snapshot.visibilityRevision === this.visibilityRevision)
+      ? cur.snapshot
+      : null;
   }
 
   async getLatestSnapshotResponse({ needGzip = false } = {}) {
-    const snapshot = await this.getLatestSnapshot();
-    if (!snapshot || !this.publishedJson) return { snapshot: null, json: null, gzip: null };
-    const targetJson = this.publishedJson;
-    if (!needGzip) {
-      return { snapshot, json: targetJson, gzip: this.publishedGzip };
-    }
-    if (this.publishedGzip && this.publishedJson === targetJson) {
-      return { snapshot, json: targetJson, gzip: this.publishedGzip };
-    }
-    if (!this._gzipPromise || this._gzipTargetJson !== targetJson) {
-      this._gzipTargetJson = targetJson;
-      const p = new Promise((resolve, reject) => {
-        zlib.gzip(Buffer.from(targetJson, 'utf8'), (err, buf) => {
-          if (err) return reject(err);
-          if (this.publishedJson === targetJson) {
-            this.publishedGzip = buf;
-          }
-          resolve(buf);
-        });
-      }).finally(() => {
-        if (this._gzipPromise === p) {
-          this._gzipPromise = null;
-          this._gzipTargetJson = null;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      if (this.closed) {
+        return { snapshot: null, json: null, gzip: null };
+      }
+      let bundle = this.publishedBundle;
+      if (!bundle || !bundle.snapshot || bundle.snapshot.visibilityRevision !== this.visibilityRevision) {
+        await this.scheduleRebuild('on_demand');
+        if (this.closed) {
+          return { snapshot: null, json: null, gzip: null };
         }
-      });
-      this._gzipPromise = p;
+        bundle = this.publishedBundle;
+      }
+      if (!bundle || !bundle.snapshot || !bundle.json) {
+        if (this.rebuilding || this.rebuildPending) continue;
+        return { snapshot: null, json: null, gzip: null };
+      }
+      if (bundle.snapshot.visibilityRevision !== this.visibilityRevision) {
+        continue;
+      }
+      if (!needGzip) {
+        return { snapshot: bundle.snapshot, json: bundle.json, gzip: bundle.gzip };
+      }
+      if (bundle.gzip) {
+        return { snapshot: bundle.snapshot, json: bundle.json, gzip: bundle.gzip };
+      }
+
+      let p = bundleGzipPromises.get(bundle);
+      if (!p) {
+        p = new Promise((resolve, reject) => {
+          zlib.gzip(Buffer.from(bundle.json, 'utf8'), (err, buf) => {
+            if (err) return reject(err);
+            bundle.gzip = buf;
+            if (this.publishedBundle === bundle) {
+              this.publishedGzip = buf;
+            }
+            resolve(buf);
+          });
+        }).finally(() => {
+          bundleGzipPromises.delete(bundle);
+        });
+        bundleGzipPromises.set(bundle, p);
+      }
+
+      const gzipBuf = await p;
+      if (this.closed) {
+        return { snapshot: null, json: null, gzip: null };
+      }
+      if (bundle.snapshot.visibilityRevision !== this.visibilityRevision) {
+        continue;
+      }
+      return { snapshot: bundle.snapshot, json: bundle.json, gzip: gzipBuf };
     }
-    const gzipBuf = await this._gzipPromise;
-    return { snapshot, json: targetJson, gzip: gzipBuf };
+    return { snapshot: null, json: null, gzip: null };
   }
 
   _writeSseSafe(client, payloadStr) {
@@ -699,9 +752,10 @@ class SnapshotEngine {
 
     client.onDrain = () => {
       client.blocked = false;
-      if (client.needsResend && this.publishedSseSnapshotJson) {
+      const curBundle = this.publishedBundle;
+      if (client.needsResend && curBundle && curBundle.json) {
         client.needsResend = false;
-        this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedSseSnapshotJson}\n\n`);
+        this._writeSseSafe(client, `event: snapshot\ndata: ${curBundle.json}\n\n`);
       }
     };
     client.onClose = () => this._removeSseClient(client);
@@ -720,9 +774,10 @@ class SnapshotEngine {
     this.sseClients.add(client);
     // Flush headers immediately so EventSource.onopen triggers even when initial snapshot is skipped via ?since=
     this._writeSseSafe(client, 'retry: 15000\n: connected\n\n');
-    if (snapshot && this.publishedSseSnapshotJson) {
-      if (!since || !snapshot.liveHash || since !== snapshot.liveHash) {
-        this._writeSseSafe(client, `event: snapshot\ndata: ${this.publishedSseSnapshotJson}\n\n`);
+    const curBundle = this.publishedBundle;
+    if (snapshot && curBundle && curBundle.json) {
+      if (!since || !curBundle.liveHash || since !== curBundle.liveHash) {
+        this._writeSseSafe(client, `event: snapshot\ndata: ${curBundle.json}\n\n`);
       }
     }
   }

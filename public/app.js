@@ -258,7 +258,10 @@
       const seg = stack.children[i];
       const spec = desired[i];
       if (seg.style.width !== spec.width) seg.style.width = spec.width;
-      if (seg.style.background !== spec.color) seg.style.background = spec.color;
+      if (seg.dataset.bgColor !== spec.color) {
+        seg.dataset.bgColor = spec.color;
+        seg.style.background = spec.color;
+      }
       if ((seg.title || '') !== spec.title) seg.title = spec.title;
     }
   }
@@ -385,9 +388,15 @@
 
   function syncAvatarBoxInPlace(box, nickname, avatarColor, avatarUrl) {
     const safeColor = APPROVED_COLORS.includes(avatarColor) ? avatarColor : '#FF4D9D';
-    if (box.style.background !== safeColor) box.style.background = safeColor;
+    if (box.dataset.bgColor !== safeColor) {
+      box.dataset.bgColor = safeColor;
+      box.style.background = safeColor;
+    }
     const fgColor = (safeColor === '#111115' || safeColor === '#1E5EFF') ? '#FFFFFF' : '';
-    if ((box.style.color || '') !== fgColor) box.style.color = fgColor;
+    if ((box.dataset.fgColor || '') !== fgColor) {
+      box.dataset.fgColor = fgColor;
+      box.style.color = fgColor;
+    }
     const initial = (nickname || '?').slice(0, 1).toUpperCase();
     box.dataset.avatarInitial = initial;
 
@@ -1205,10 +1214,15 @@
     });
 
     if (sorted.length === 0) {
-      const first = listEl.firstChild;
-      if (!first || listEl.children.length !== 1 || !(first.className || '').includes('empty-box')) {
+      const childNodes = listEl.childNodes || listEl.children;
+      const firstEl = listEl.firstElementChild !== undefined
+        ? listEl.firstElementChild
+        : (listEl.children && listEl.children[0]);
+      if (!(childNodes && childNodes.length === 1 && firstEl && firstEl.dataset && firstEl.dataset.emptyState === 'no-members')) {
         clearChildren(listEl);
-        listEl.appendChild(el('div', 'zine-card empty-box', '暂无公开上榜成员，点击右上角「申请密钥」加入'));
+        const empty = el('div', 'zine-card empty-box', '暂无公开上榜成员，点击右上角「申请密钥」加入');
+        empty.dataset.emptyState = 'no-members';
+        listEl.appendChild(empty);
       }
     } else {
       const targetIds = new Set(sorted.map((m) => m.id));

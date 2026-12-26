@@ -1416,8 +1416,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.41'), asset + ' cache-buster v2.41 present');
+    assert.ok(html.includes('/' + asset + '?v=2.42'), asset + ' cache-buster v2.42 present');
   }
+  assert.equal(html.includes('?v=2.41'), false, 'No stale v2.41 cache-buster left in index.html');
+  assert.equal(js.includes("emptyState = 'no-members'") || js.includes("emptyState === 'no-members'"), true, 'Explicit emptyState marker used for empty leaderboard');
   assert.equal(html.includes('id="quotaCarnivalSection"'), true, 'Quota carnival section mounted');
   assert.ok(html.indexOf('id="quotaCarnivalSection"') < html.indexOf('class="board-section"'), '额度狂欢 section sits directly above 用量排行榜');
   assert.equal(js.includes('额度狂欢') && js.includes('周额度') && js.includes('感谢韩圣开源 🙏🙏🙏') && js.includes('预估 ~') && js.includes('fetchQuotaCarnival'), true, '额度狂欢 UI renderer, weekly estimate, credit line and poller present');
@@ -2377,12 +2379,24 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     assert.equal(devWeakMiss.status, 200, 'Hub strong ETag rejects weak W/ If-None-Match');
 
     // 4. [P0-1 & P0-2] Mixed v4 delta + legacy non-delta Hub SSE clients + exact serializedBytesOf across full + delta ingest
-    const hubSseDelta = await openSseStream(ownerPort, '/api/stats/stream?delta=1&freshness=1', {
-      authorization: `Bearer ${OWNER_SECRET}`
+    const hubSseDelta = await openSseStream(ownerPort, '/api/stats/stream', {
+      authorization: `Bearer ${OWNER_SECRET}`,
+      'x-token-monitor-stream': '4'
     });
     const hubSseLegacy = await openSseStream(ownerPort, '/api/stats/stream?freshness=1', {
       authorization: `Bearer ${OWNER_SECRET}`
     });
+
+    const bgSessions = {};
+    for (let i = 0; i < 32; i += 1) {
+      bgSessions[`s-bg-${String(i).padStart(2, '0')}`] = {
+        client: 'claude',
+        model: 'claude-sonnet-4',
+        project: 'steady-workspace-baseline',
+        totalTokens: 0,
+        costUsd: 0
+      };
+    }
 
     const basePayload = {
       deviceId: 'owner-rig',
@@ -2395,6 +2409,7 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
           models: { 'claude-sonnet-4': 1000 },
           modelCosts: { 'claude-sonnet-4': 0.5 },
           sessions: {
+            ...bgSessions,
             's-old': { client: 'claude', model: 'claude-sonnet-4', totalTokens: 600, costUsd: 0.3 },
             's-hot': { client: 'claude', model: 'claude-sonnet-4', totalTokens: 400, costUsd: 0.2 }
           }
@@ -2423,6 +2438,10 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     });
     assert.equal(ingOwner1.status, 200);
     assert.ok(ingOwner1.json?.upload?.revision, 'Owner /api/ingest returns upload baseline revision');
+    // Allow Hub's 100ms broadcastTimer to flush basePayload so the SSE delta baseline is established
+    await new Promise((r) => setTimeout(r, 140));
+    const deltaStatsCountAfterBase = (hubSseDelta.getText().match(/event: stats\b/g) || []).length;
+    assert.ok(deltaStatsCountAfterBase <= 1, 'v4 stream client receives at most 1 full stats frame on initial device seed');
 
     const nextPayload = JSON.parse(JSON.stringify(basePayload));
     nextPayload.updatedAt = new Date(fakeNowMs + 2000).toISOString();
@@ -2462,12 +2481,20 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     });
     assert.equal(ingOwnerDelta.status, 200);
 
-    await new Promise((r) => setTimeout(r, 120));
+    await new Promise((r) => setTimeout(r, 140));
+    const deltaSseOut = hubSseDelta.getText();
     const legacySseOut = hubSseLegacy.getText();
-    assert.ok(
-      (legacySseOut.match(/event: stats/g) || []).length >= 2 || (legacySseOut.includes('1600')),
-      'Mixed SSE pool falls back cleanly so non-delta client still receives full stats frame with updated 1600 tokens'
+    assert.equal(deltaSseOut.includes('event: delta'), true, 'v4 stream client with x-token-monitor-stream: 4 receives event: delta');
+    assert.equal(
+      (deltaSseOut.match(/event: stats\b/g) || []).length,
+      deltaStatsCountAfterBase,
+      'v4 stream client does NOT receive a second event: stats on delta update'
     );
+    assert.ok(
+      (legacySseOut.match(/event: stats\b/g) || []).length >= 2 && legacySseOut.includes('1600'),
+      'Legacy non-delta client receives event: stats with updated 1600 tokens'
+    );
+    assert.equal(legacySseOut.includes('event: delta'), false, 'Legacy client never receives event: delta');
     hubSseDelta.close();
     hubSseLegacy.close();
 
@@ -2488,13 +2515,13 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     await h.portal.snapshotEngine.scheduleRebuild('owner_poll');
     assert.equal(h.portal.snapshotEngine.ownerPublicDataGen, prevOwnerGen, 'Owner 304 hit skips re-sanitizing & projection invalidation');
 
-    // Static asset ?v=2.41 immutable cache vs unversioned vs index.html
-    const cssImmutable = await httpReq({ port: h.port, path: '/style.css?v=2.41' });
+    // Static asset ?v=2.42 immutable cache vs unversioned vs index.html
+    const cssImmutable = await httpReq({ port: h.port, path: '/style.css?v=2.42' });
     assert.equal(cssImmutable.status, 200);
     assert.equal(cssImmutable.headers['cache-control'], 'public, max-age=604800, immutable');
     const cssPlain = await httpReq({ port: h.port, path: '/style.css' });
     assert.equal(cssPlain.headers['cache-control'], 'public, max-age=300');
-    const idxNoCache = await httpReq({ port: h.port, path: '/?v=2.41' });
+    const idxNoCache = await httpReq({ port: h.port, path: '/?v=2.42' });
     assert.equal(idxNoCache.headers['cache-control'], 'no-cache');
 
     // Concurrent gzip leaderboard requests share single-flight async compression
@@ -2662,6 +2689,289 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     assert.equal(h.portal.fullTenantManager.tenants.get(fullUsers[1].userId).state, 'running');
     privSse0.close();
     privSse1.close();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // 6b. [v2.42 Negative Boundary] Full tenant 8 MiB + 1 B (8,388,609 bytes) -> 413 payload_too_large & permit released
+    const over8MPrefix = '{"deviceId":"over-8m-dev","hostname":"';
+    const over8MSuffix = '","today":{"totalTokens":1}}';
+    const over8MBody = over8MPrefix
+      + 'a'.repeat(8 * 1024 * 1024 + 1 - Buffer.byteLength(over8MPrefix + over8MSuffix, 'utf8'))
+      + over8MSuffix;
+    assert.equal(Buffer.byteLength(over8MBody, 'utf8'), 8 * 1024 * 1024 + 1);
+    const fullOver8MRes = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${fullUsers[1].key}`, 'content-type': 'application/json' },
+      body: over8MBody
+    });
+    assert.equal(fullOver8MRes.status, 413, 'Full tenant strictly rejects 8 MiB + 1 B upload with 413');
+    assert.equal(fullOver8MRes.json?.error, 'payload_too_large');
+    assert.equal(h.portal.gateway.activeTenantUploads, 0, 'Upload concurrency permit cleanly released on 413');
+
+    // 6c. [v2.42 Major-1 Regression] Mid-connect SSE client req.destroy() during acquireLease wait & pre-header upstream window
+    const sseAbortReg = (await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'SseAbortFull', inviteCode: inv.code, enableFullSync: true })
+    })).json;
+
+    const fireAndAbortMidConnect = (authSecret, delayAfterConnectMs = 0) => new Promise((resolve) => {
+      const req = http.get({
+        hostname: '127.0.0.1',
+        port: h.port,
+        path: '/api/stats/stream',
+        headers: { authorization: `Bearer ${authSecret}` }
+      }, (res) => {
+        res.destroy();
+        resolve();
+      });
+      req.on('socket', (sock) => {
+        sock.once('connect', () => {
+          if (delayAfterConnectMs <= 0) {
+            req.destroy();
+          } else {
+            setTimeout(() => req.destroy(), delayAfterConnectMs);
+          }
+        });
+      });
+      req.on('error', () => resolve());
+      req.on('close', () => resolve());
+    });
+
+    // Phase A: Abort 6 concurrent SSE connects while cold tenant Hub is in acquireLease startup/eviction wait
+    await Promise.all(Array.from({ length: 6 }, (_, idx) => fireAndAbortMidConnect(sseAbortReg.key, idx % 3)));
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Ensure sseAbortReg Hub is running so we can deterministically hold upstream /api/stats/stream before headers
+    assert.equal((await httpReq({
+      port: h.port,
+      path: '/api/stats',
+      headers: { authorization: `Bearer ${sseAbortReg.key}` }
+    })).status, 200);
+    const abortSlot = h.portal.fullTenantManager.tenants.get(sseAbortReg.userId);
+    assert.equal(abortSlot.state, 'running');
+    const getHubConns = (srv) => new Promise((res, rej) => srv.getConnections((e, c) => (e ? rej(e) : res(c))));
+    const connsBeforeAborts = await getHubConns(abortSlot.hub.server);
+
+    // Phase B: Deterministically hold upstream Hub /api/stats/stream response headers while client aborts mid-proxy
+    const wrapDelayedSseServer = (srv, holdMs) => {
+      const orig = srv.listeners('request')[0];
+      srv.removeAllListeners('request');
+      const wrapped = (uReq, uRes) => {
+        if (uReq.url && uReq.url.startsWith('/api/stats/stream') && !uReq.headers['x-token-monitor-stream']) {
+          setTimeout(() => {
+            if (uReq.destroyed || uRes.destroyed || uRes.closed) return;
+            orig(uReq, uRes);
+          }, holdMs);
+          return;
+        }
+        orig(uReq, uRes);
+      };
+      srv.on('request', wrapped);
+      return () => {
+        srv.removeAllListeners('request');
+        srv.on('request', orig);
+      };
+    };
+
+    const restoreTenantHubReq = wrapDelayedSseServer(abortSlot.hub.server, 45);
+    const restoreOwnerHubReq = wrapDelayedSseServer(h.ownerHub.server, 45);
+    try {
+      for (let round = 0; round < 5; round += 1) {
+        await Promise.all([
+          fireAndAbortMidConnect(sseAbortReg.key, 10),
+          fireAndAbortMidConnect(sseAbortReg.key, 44),
+          fireAndAbortMidConnect(OWNER_SECRET, 10)
+        ]);
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    } finally {
+      restoreTenantHubReq();
+      restoreOwnerHubReq();
+    }
+
+    assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 0, 'Zero leaked activePrivateSseCount after repeated mid-connect aborts');
+    assert.equal(abortSlot.activeSseLeases, 0, 'Zero leaked activeSseLeases on tenant slot');
+    assert.equal(abortSlot.activeHttpLeases, 0, 'Zero leaked activeHttpLeases on tenant slot');
+    assert.equal(abortSlot.sseSockets.size, 0, 'Zero dead sockets registered in tenant sseSockets');
+    const freeAgentKey = `127.0.0.1:${abortSlot.port}:`;
+    const freePooledConns = (h.portal.gateway.loopbackAgent.freeSockets[freeAgentKey] || []).length;
+    const tenantHubConns = await getHubConns(abortSlot.hub.server);
+    assert.equal(tenantHubConns, connsBeforeAborts, 'Zero extra loopback connections retained after 10 mid-connect SSE aborts');
+    assert.equal(tenantHubConns - freePooledConns, 0, 'Zero non-pooled SSE loopback connections left on tenant Hub');
+
+    // Subsequent normal v4 SSE connection succeeds with 200 and still enjoys pure-v4 event: delta fast path (0 orphan non-v4 sseClients!)
+    const healthyPostAbortSse = await openSseStream(h.port, '/api/stats/stream', {
+      authorization: `Bearer ${sseAbortReg.key}`,
+      'x-token-monitor-stream': '4'
+    });
+    assert.equal(healthyPostAbortSse.res.statusCode, 200);
+    assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 1);
+    assert.equal(abortSlot.activeSseLeases, 1);
+    const abortBaseIng = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: {
+        authorization: `Bearer ${sseAbortReg.key}`,
+        'content-type': 'application/json',
+        'x-token-monitor-upload': '1'
+      },
+      body: JSON.stringify(basePayload)
+    });
+    assert.equal(abortBaseIng.status, 200);
+    await new Promise((r) => setTimeout(r, 140));
+    const abortDeltaIng = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest/delta',
+      headers: {
+        authorization: `Bearer ${sseAbortReg.key}`,
+        'content-type': 'application/json',
+        'x-token-monitor-upload': '1'
+      },
+      body: JSON.stringify({
+        deviceId: 'owner-rig',
+        baseRevision: abortBaseIng.json.upload.revision,
+        patch: deltaPatch
+      })
+    });
+    assert.equal(abortDeltaIng.status, 200);
+    await new Promise((r) => setTimeout(r, 140));
+    assert.equal(
+      healthyPostAbortSse.getText().includes('event: delta'),
+      true,
+      'Pure-v4 fast path emits event: delta, proving 0 orphan non-v4 sseClients in upstream tenant Hub'
+    );
+    assert.equal(
+      (healthyPostAbortSse.getText().match(/event: stats\b/g) || []).length <= 1,
+      true,
+      'Zero fallback to full stats frame on delta step'
+    );
+    healthyPostAbortSse.close();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(h.portal.fullTenantManager.activePrivateSseCount, 0);
+    assert.equal(abortSlot.activeSseLeases, 0);
+
+    // 6d. [v2.42 Major-2 Regression] Offline minimal (dataGen=1, 50,000 tokens) -> full (dataGen=1, 0 devices) zero cache collision
+    const upgMinReg = (await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ nickname: 'UpgradeZeroHit', inviteCode: inv.code, enableFullSync: false })
+    })).json;
+
+    h.portal.minimalStore.nextDataGen = 1;
+    const offlineTs = new Date(fakeNowMs - 600_000).toISOString();
+    const curCalPreUpg = getShanghaiCalendarKeys(fakeNowMs);
+    const min50kIng = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${upgMinReg.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'min-50k-rig',
+        updatedAt: offlineTs,
+        periodWindows: { today: { key: curCalPreUpg.todayKey }, month: { key: curCalPreUpg.monthKey } },
+        periods: {
+          today: { totalTokens: 50000, costUsd: 1.25, models: { 'claude-sonnet-4': 50000 }, modelCosts: { 'claude-sonnet-4': 1.25 } },
+          month: { totalTokens: 50000, costUsd: 1.25, models: { 'claude-sonnet-4': 50000 }, modelCosts: { 'claude-sonnet-4': 1.25 } },
+          allTime: { totalTokens: 50000, costUsd: 1.25, models: { 'claude-sonnet-4': 50000 }, modelCosts: { 'claude-sonnet-4': 1.25 } }
+        }
+      })
+    });
+    assert.equal(min50kIng.status, 200);
+    const minGenSnap = h.portal.minimalStore.getPublicDevicesWithGen(upgMinReg.userId);
+    assert.equal(minGenSnap.dataGen, 1, 'Offline minimal tenant seeded at exact dataGen=1');
+
+    await h.portal.snapshotEngine.scheduleRebuild('s16_pre_upgrade_min50k');
+    const lbBeforeUpg = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lbBeforeUpg.status, 200);
+    const upgRowBefore = lbBeforeUpg.json.members.find((m) => m.id === upgMinReg.userId);
+    assert.equal(upgRowBefore.online, false);
+    assert.equal(upgRowBefore.periods.today.totalTokens, '50000');
+    const etagBeforeUpg = lbBeforeUpg.headers.etag;
+    const hashBeforeUpg = lbBeforeUpg.json.liveHash;
+
+    // Force fullTenantManager nextPublicDataGen=1 right across upgrade so full mode also yields dataGen=1 with 0 devices!
+    h.portal.fullTenantManager.nextPublicDataGen = 1;
+    const upgPatchRes = await httpReq({
+      port: h.port,
+      method: 'PATCH',
+      path: '/portal/api/me',
+      headers: {
+        authorization: `Bearer ${upgMinReg.key}`,
+        origin: ORIGIN,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({ enableFullSync: true, consentNoticeVersion: 'v11-2026-12' })
+    });
+    assert.equal(upgPatchRes.status, 200);
+    assert.equal(upgPatchRes.json.user.syncMode, 'full');
+    h.portal.fullTenantManager.coldPublicCache.delete(upgMinReg.userId);
+    h.portal.fullTenantManager.nextPublicDataGen = 1;
+    const fullGenSnap = h.portal.fullTenantManager.getPublicDevicesWithGen(upgMinReg.userId);
+    assert.equal(fullGenSnap.dataGen, 1, 'Upgraded full tenant also gets exact dataGen=1 on empty devices');
+    assert.equal(fullGenSnap.devices.length, 0);
+
+    await h.portal.snapshotEngine.scheduleRebuild('s16_post_upgrade_full0');
+    const lbAfterUpg = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lbAfterUpg.status, 200);
+    const upgRowAfter = lbAfterUpg.json.members.find((m) => m.id === upgMinReg.userId);
+    assert.equal(upgRowAfter.periods.today.totalTokens, '0', 'Upgraded full tenant immediately zeroes out without minimal cache collision');
+    assert.equal(upgRowAfter.periods.allTime.totalTokens, '0');
+    assert.notEqual(lbAfterUpg.headers.etag, etagBeforeUpg, 'Leaderboard ETag updates after minimal->full wipe');
+    assert.notEqual(lbAfterUpg.json.liveHash, hashBeforeUpg, 'Leaderboard liveHash updates after minimal->full wipe');
+
+    // 6e. [v2.42 Minor-2 Regression] getLatestSnapshotResponse({ needGzip: true }) atomic bundle consistency under concurrent rebuilds
+    for (let k = 1; k <= 10; k += 1) {
+      // Ensure current publishedBundle has gzip === null so getLatestSnapshotResponse enters async zlib.gzip
+      assert.ok(h.portal.snapshotEngine.publishedBundle);
+      h.portal.snapshotEngine.publishedBundle.gzip = null;
+      h.portal.snapshotEngine.publishedGzip = null;
+
+      // Kick off async gzip read & HTTP gzip leaderboard read while concurrently mutating + rebuilding (and bumping rev on k===5,10)
+      const directRespP = h.portal.snapshotEngine.getLatestSnapshotResponse({ needGzip: true });
+      const httpGzRespP = httpReq({ port: h.port, path: '/portal/api/leaderboard', headers: { 'accept-encoding': 'gzip' } });
+
+      await h.portal.minimalStore.ingest(
+        h.portal.db.getUserById(minReg.json.userId),
+        JSON.stringify({
+          deviceId: 'race-min-dev',
+          updatedAt: new Date(fakeNowMs).toISOString(),
+          periodWindows: { today: { key: curCalPreUpg.todayKey }, month: { key: curCalPreUpg.monthKey } },
+          periods: {
+            today: { totalTokens: k * 111, costUsd: 0.01 },
+            month: { totalTokens: k * 111, costUsd: 0.01 },
+            allTime: { totalTokens: k * 111, costUsd: 0.01 }
+          }
+        })
+      );
+      if (k === 5 || k === 10) {
+        h.portal.snapshotEngine.bumpVisibilityRevision(`s16_atomic_race_${k}`);
+      } else {
+        await h.portal.snapshotEngine.scheduleRebuild(`s16_atomic_race_${k}`);
+      }
+
+      const [directResp, httpGzResp] = await Promise.all([directRespP, httpGzRespP]);
+      assert.ok(directResp.snapshot && directResp.json && directResp.gzip);
+      const directGunzipped = JSON.parse(zlib.gunzipSync(directResp.gzip).toString('utf8'));
+      const directParsedJson = JSON.parse(directResp.json);
+      assert.equal(
+        directResp.snapshot.liveHash,
+        directGunzipped.liveHash,
+        `Round ${k}: snapshot.liveHash must 100% match gunzipped liveHash without cross-await tearing`
+      );
+      assert.equal(directResp.snapshot.liveHash, directParsedJson.liveHash);
+
+      assert.equal(httpGzResp.status, 200);
+      const httpGunzipped = JSON.parse(zlib.gunzipSync(httpGzResp.rawBuf).toString('utf8'));
+      assert.equal(httpGzResp.headers.etag, `"${httpGunzipped.liveHash}"`, `Round ${k}: HTTP ETag matches gzipped body liveHash 1:1`);
+    }
 
     // 7. [KeepAlive reusedSocket resilience] Same-port Owner Hub restart (new bootId, mutationGen=1) & mid-idle socket reset
     let restartedOwnerHub = null;
@@ -2768,6 +3078,67 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
         headers: { authorization: `Bearer ${OWNER_SECRET}` }
       });
       assert.equal(raceDevices.status, 200, 'HubGateway._proxyOwnerDevicesNormalized transparently retries dead reusedSocket without 502');
+
+      // 4) [v2.42 Major-2 Owner Hide->Re-show Degraded Regression]
+      // Advance clock so Owner's 8888-token device is offline (onlineDevices === 0) and cached in memberProjectionCache
+      fakeNowMs += 300_000;
+      await h.portal.snapshotEngine.scheduleRebuild('s16_owner_offline_cached');
+      assert.equal(
+        h.portal.snapshotEngine.publishedSnapshot.members.find((m) => m.id === 'owner').periods.today.totalTokens,
+        '8888'
+      );
+
+      // Start an in-flight owner_poll rebuild; mid-flight, Admin hides Owner -> re-shows Owner -> Owner Hub goes down!
+      await h.portal.snapshotEngine.scheduleRebuild('owner_poll', {
+        testHooks: {
+          onAfterOwnerFetch: async () => {
+            const hideRes = await httpReq({
+              port: h.port,
+              method: 'PATCH',
+              path: '/portal/api/admin/owner',
+              headers: {
+                origin: ORIGIN,
+                cookie: admin.cookie,
+                'x-csrf-token': admin.csrf,
+                'content-type': 'application/json'
+              },
+              body: JSON.stringify({ showOnLeaderboard: false })
+            });
+            assert.equal(hideRes.status, 200);
+
+            const reshowRes = await httpReq({
+              port: h.port,
+              method: 'PATCH',
+              path: '/portal/api/admin/owner',
+              headers: {
+                origin: ORIGIN,
+                cookie: admin.cookie,
+                'x-csrf-token': admin.csrf,
+                'content-type': 'application/json'
+              },
+              body: JSON.stringify({ showOnLeaderboard: true })
+            });
+            assert.equal(reshowRes.status, 200);
+
+            await restartedOwnerHub.stop();
+            restartedOwnerHub = null;
+          }
+        }
+      });
+      while (h.portal.snapshotEngine.rebuilding) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.equal(h.portal.snapshotEngine.ownerStatus, 'degraded', 'Owner Hub outage after re-show marks ownerStatus degraded');
+      const lbDegradedOwner = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+      assert.equal(lbDegradedOwner.status, 200);
+      const ownerAfterHideReshow = lbDegradedOwner.json.members.find((m) => m.id === 'owner');
+      assert.ok(ownerAfterHideReshow);
+      assert.equal(
+        ownerAfterHideReshow.periods.today.totalTokens,
+        '0',
+        'Owner hide->re-show->degraded never resurrects stale pre-hide 8888 projection'
+      );
+      assert.equal(ownerAfterHideReshow.periods.allTime.totalTokens, '0');
     } finally {
       if (restartedOwnerHub) await restartedOwnerHub.stop();
     }

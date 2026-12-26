@@ -311,8 +311,26 @@ class HubGateway {
 
   _proxyHttpRequest({ hostname, port, upstreamSecret, method, pathWithQuery, req, res, bodyBuf = null, isSse = false, onSseSocket = null, _retried = false }) {
     return new Promise((resolve) => {
+      if (isSse && (req.destroyed || res.destroyed || res.closed)) {
+        resolve({ status: 499, ok: false });
+        return;
+      }
+
       let gotResponse = false;
       let settled = false;
+      let responseStatus = isSse ? 499 : 502;
+      let onDownstreamClose = null;
+
+      const finish = (ok, statusOverride) => {
+        if (settled) return;
+        settled = true;
+        if (onDownstreamClose) {
+          res.off('close', onDownstreamClose);
+          onDownstreamClose = null;
+        }
+        resolve({ status: statusOverride !== undefined ? statusOverride : responseStatus, ok });
+      };
+
       const headers = buildSanitizedForwardHeaders(req, upstreamSecret, bodyBuf);
       const upstreamReq = http.request({
         hostname,
@@ -324,47 +342,50 @@ class HubGateway {
         timeout: isSse ? 0 : 25000
       }, (upstreamRes) => {
         gotResponse = true;
+        if (isSse && (req.destroyed || res.destroyed || res.closed || !res.socket || res.socket.destroyed)) {
+          try { upstreamRes.destroy(); } catch (_) {}
+          try { upstreamReq.destroy(); } catch (_) {}
+          return finish(false, 499);
+        }
+
         const status = upstreamRes.statusCode || 502;
+        responseStatus = status;
         const respHeaders = sanitizeUpstreamResponseHeaders(upstreamRes.headers);
         if (isSse) {
           respHeaders['x-accel-buffering'] = 'no';
           respHeaders['connection'] = 'keep-alive';
         }
-        if (!res.writableEnded && !res.destroyed) {
+        if (!res.writableEnded && !res.destroyed && !res.closed) {
           res.writeHead(status, respHeaders);
         }
         if (isSse && typeof onSseSocket === 'function') {
+          if (req.destroyed || res.destroyed || res.closed || !res.socket || res.socket.destroyed) {
+            try { upstreamRes.destroy(); } catch (_) {}
+            try { upstreamReq.destroy(); } catch (_) {}
+            return finish(false, 499);
+          }
           onSseSocket(res.socket, upstreamReq);
         }
 
-        let finished = false;
-        const finish = (ok) => {
-          if (finished) return;
-          finished = true;
-          settled = true;
-          resolve({ status, ok });
-        };
-
         upstreamRes.on('data', (chunk) => {
+          if (isSse && (res.writableEnded || res.destroyed || res.closed)) {
+            try { upstreamRes.destroy(); } catch (_) {}
+            try { upstreamReq.destroy(); } catch (_) {}
+            finish(true);
+            return;
+          }
           if (!res.writableEnded && !res.destroyed) {
             res.write(chunk);
           }
         });
         upstreamRes.on('end', () => {
           if (!res.writableEnded && !res.destroyed) res.end();
-          finish(true);
+          finish(true, status);
         });
         upstreamRes.on('error', () => {
           if (!res.writableEnded && !res.destroyed) res.destroy();
-          finish(false);
+          finish(false, status);
         });
-
-        if (isSse) {
-          res.on('close', () => {
-            try { upstreamReq.destroy(); } catch (_) {}
-            finish(true);
-          });
-        }
       });
 
       upstreamReq.on('timeout', () => {
@@ -391,12 +412,19 @@ class HubGateway {
           }).then(resolve);
           return;
         }
-        settled = true;
-        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+        if (!res.headersSent && !res.writableEnded && !res.destroyed && !res.closed) {
           sendJson(res, 502, { error: 'upstream_unavailable' });
         }
-        resolve({ status: 502, ok: false });
+        finish(false, 502);
       });
+
+      if (isSse) {
+        onDownstreamClose = () => {
+          try { upstreamReq.destroy(); } catch (_) {}
+          finish(true);
+        };
+        res.once('close', onDownstreamClose);
+      }
 
       // NOTE: For mutating requests, do NOT abort upstreamReq when client disconnects after forwarding,
       // so the per-tenant write lock remains held until the upstream Hub settles!
@@ -578,6 +606,10 @@ class HubGateway {
       return this._proxyOwnerDevicesNormalized(req, res, urlObj.pathname + urlObj.search);
     }
 
+    if (isSse && (req.destroyed || res.destroyed || res.closed)) {
+      return;
+    }
+
     let bodyBuf = null;
     if (isMut && method !== 'DELETE') {
       try {
@@ -659,6 +691,7 @@ class HubGateway {
     }
 
     if (method === 'GET' && pathname === '/api/stats/stream') {
+      if (req.destroyed || res.destroyed || res.closed) return;
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-store, no-transform',
@@ -765,6 +798,11 @@ class HubGateway {
         } catch (err) {
           const extra = err.retryAfter ? { 'retry-after': String(err.retryAfter) } : {};
           return sendJson(res, err.status || 503, { error: err.code || 'tenant_unavailable' }, extra);
+        }
+
+        if (req.destroyed || res.destroyed || res.closed) {
+          lease.release();
+          return;
         }
 
         // Post-start recheck of user status / key_hash / policy_generation!
