@@ -242,8 +242,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthAnon.json.ok, true);
     assert.equal(healthAnon.json.version, 1);
     assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthAnon.json.hubBuild?.coreRevision, 176);
-    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 23);
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 180);
+    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 25);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
     // Public /portal/api/ready -> 404; internal loopback -> 200
@@ -291,8 +291,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthMin.status, 200);
     assert.equal(healthMin.json.version, 1);
     assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthMin.json.hubBuild?.coreRevision, 176);
-    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 23);
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 180);
+    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 25);
 
     const gzipReq = await httpReq({
       port: h.port,
@@ -552,8 +552,8 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     // Upgraded full tenant supports v0.111.0+ hubBuild and v2 subscriptions write route
     const fullHealth = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${winner.key}` } });
     assert.equal(fullHealth.status, 200);
-    assert.ok(fullHealth.json.hubBuild.coreRevision >= 176);
-    assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 23);
+    assert.ok(fullHealth.json.hubBuild.coreRevision >= 180);
+    assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 25);
     const v1SubPut = await httpReq({
       port: h.port, method: 'PUT', path: '/api/subscriptions',
       headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
@@ -2519,10 +2519,32 @@ test('Suite 16: v2.41 Hub zero-mutation fast path, exact serializedBytesOf, ETag
     assert.equal(devAfterMut.status, 200);
     assert.notEqual(devAfterMut.headers.etag, ownerEtag1);
 
+    const devAfterMutS0 = await httpReq({
+      port: ownerPort,
+      path: '/api/devices?sessions=0',
+      headers: { authorization: `Bearer ${OWNER_SECRET}` }
+    });
+    assert.equal(devAfterMutS0.status, 200);
+    assert.equal(devAfterMutS0.headers.etag, `${devAfterMut.headers.etag.slice(0, -1)}-s0"`, '?sessions=0 carries distinct -s0 ETag');
+    assert.equal(devAfterMutS0.json.devices[0].periods.today.sessions, undefined, '?sessions=0 omits sessions object');
+    assert.ok(Object.keys(devAfterMut.json.devices[0].periods.today.sessions || {}).length > 0, 'Full /api/devices retains sessions');
+
+    // Cross-variant If-None-Match never produces a false 304
+    assert.equal((await httpReq({
+      port: ownerPort,
+      path: '/api/devices',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': devAfterMutS0.headers.etag }
+    })).status, 200, 'Full /api/devices does not 304 on -s0 ETag');
+    assert.equal((await httpReq({
+      port: ownerPort,
+      path: '/api/devices?sessions=0',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'if-none-match': devAfterMut.headers.etag }
+    })).status, 200, '/api/devices?sessions=0 does not 304 on full ETag');
+
     // 5. [P0-3, P0-5 & P1-2] Portal Owner 304 short-circuit, Leaderboard ETag/304, costUsdExact trim, SSE ?since= & static immutable cache
     await h.portal.snapshotEngine.scheduleRebuild('s16_after_owner_delta');
     const savedOwnerEtag = h.portal.snapshotEngine.ownerEtag;
-    assert.equal(savedOwnerEtag, devAfterMut.headers.etag, 'SnapshotEngine recorded Owner Hub ETag');
+    assert.equal(savedOwnerEtag, devAfterMutS0.headers.etag, 'SnapshotEngine recorded Owner Hub ?sessions=0 ETag');
     const prevOwnerGen = h.portal.snapshotEngine.ownerPublicDataGen;
     await h.portal.snapshotEngine.scheduleRebuild('owner_poll');
     assert.equal(h.portal.snapshotEngine.ownerPublicDataGen, prevOwnerGen, 'Owner 304 hit skips re-sanitizing & projection invalidation');
@@ -3298,6 +3320,116 @@ test('Suite 17: v2.43 pre-lease maxPrivateSse 503 gate, non-200 SSE guard, start
     assert.equal(u2SlotAfter.hub, null);
     assert.equal(u2SlotAfter.activeLeases, 0);
     assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 0);
+  } finally {
+    await h.teardown();
+  }
+});
+
+test('Suite 18: Hub v0.115.0 parity — /api/devices?sessions=0 gateway forwarding, -s0 ETag isolation, Antigravity plan carryover & new client IDs', async () => {
+  const h = await setupHarness();
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 4 });
+    const reg = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ nickname: 'Kita115', inviteCode: inv.code, enableFullSync: true })
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.json.syncMode, 'full');
+    const fullUser = reg.json;
+
+    const cal = getShanghaiCalendarKeys(Date.now());
+    // 1. Ingest Owner & full-tenant devices with sessions, augment/raven clients, and Antigravity oauth+cli limit rows
+    for (const [token, devId] of [[OWNER_SECRET, 'owner-mac'], [fullUser.key, 'kita-mac']]) {
+      const ing = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/api/ingest',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          deviceId: devId,
+          updatedAt: new Date().toISOString(),
+          trackedClients: ['augment', 'raven', 'antigravity'],
+          periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+          periods: {
+            today: {
+              totalTokens: 5000,
+              costUsd: 1.25,
+              clients: { 'Augment Code': 3000, raven: 2000 },
+              models: { 'gemini-4-carbon': 5000 },
+              modelCosts: { 'gemini-4-carbon': 1.25 },
+              sessions: {
+                'augment:s1': { client: 'Augment Code', sessionId: 's1', totalTokens: 3000, costUsd: 0.75 },
+                'raven:s2': { client: 'raven', sessionId: 's2', totalTokens: 2000, costUsd: 0.5 }
+              }
+            },
+            month: {
+              totalTokens: 5000,
+              costUsd: 1.25,
+              models: { 'gemini-4-carbon': 5000 },
+              modelCosts: { 'gemini-4-carbon': 1.25 },
+              sessions: { 'augment:s1': { client: 'augment', sessionId: 's1', totalTokens: 5000, costUsd: 1.25 } }
+            },
+            allTime: {
+              totalTokens: 5000,
+              costUsd: 1.25,
+              models: { 'gemini-4-carbon': 5000 },
+              modelCosts: { 'gemini-4-carbon': 1.25 },
+              sessions: { 'augment:s1': { client: 'augment', sessionId: 's1', totalTokens: 5000, costUsd: 1.25 } }
+            }
+          }
+        })
+      });
+      assert.equal(ing.status, 200);
+    }
+
+    // 2. Verify /api/devices vs /api/devices?sessions=0 through HubGateway for both Owner and full tenant
+    for (const token of [OWNER_SECRET, fullUser.key]) {
+      const fullDev = await httpReq({
+        port: h.port,
+        path: '/api/devices',
+        headers: { authorization: `Bearer ${token}` }
+      });
+      assert.equal(fullDev.status, 200);
+      assert.equal(fullDev.json.devices[0].periods.today.clients.augment, 3000, 'Augment Code normalized to augment');
+      assert.ok(Object.keys(fullDev.json.devices[0].periods.today.sessions || {}).length >= 2);
+
+      const slimDev = await httpReq({
+        port: h.port,
+        path: '/api/devices?sessions=0',
+        headers: { authorization: `Bearer ${token}` }
+      });
+      assert.equal(slimDev.status, 200);
+      assert.equal(slimDev.json.devices[0].periods.today.totalTokens, 5000);
+      assert.equal(slimDev.json.devices[0].periods.today.sessions, undefined, 'sessions stripped when sessions=0');
+      assert.equal(slimDev.json.devices[0].periods.month.sessions, undefined);
+      assert.equal(slimDev.json.devices[0].periods.allTime.sessions, undefined);
+      assert.notEqual(slimDev.headers.etag, fullDev.headers.etag);
+
+      // 304 hit on matching ?sessions=0 ETag and miss on full ETag
+      const slim304 = await httpReq({
+        port: h.port,
+        path: '/api/devices?sessions=0',
+        headers: { authorization: `Bearer ${token}`, 'if-none-match': slimDev.headers.etag }
+      });
+      assert.equal(slim304.status, 304);
+
+      const crossNo304 = await httpReq({
+        port: h.port,
+        path: '/api/devices',
+        headers: { authorization: `Bearer ${token}`, 'if-none-match': slimDev.headers.etag }
+      });
+      assert.equal(crossNo304.status, 200);
+    }
+
+    // 3. Leaderboard totals exact under SnapshotEngine ?sessions=0 Owner polling
+    await h.portal.snapshotEngine.scheduleRebuild('s18_verify');
+    const lb = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lb.status, 200);
+    assert.equal(lb.json.summary.periods.today.totalTokens, '10000');
   } finally {
     await h.teardown();
   }

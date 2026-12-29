@@ -158,7 +158,7 @@ class SnapshotEngine {
     return new Promise((resolve, reject) => {
       let target;
       try {
-        target = new URL('/api/devices', this.ownerHubUrl);
+        target = new URL('/api/devices?sessions=0', this.ownerHubUrl);
       } catch (err) {
         return reject(err);
       }
@@ -177,7 +177,7 @@ class SnapshotEngine {
       const req = http.request({
         hostname: target.hostname,
         port: target.port || 80,
-        path: target.pathname,
+        path: target.pathname + target.search,
         method: 'GET',
         headers,
         agent: _retried ? false : this.ownerAgent,
