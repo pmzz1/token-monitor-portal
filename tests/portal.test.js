@@ -3518,14 +3518,15 @@ test('Suite 18: Hub v0.115.0 parity — /api/devices?sessions=0 gateway forwardi
 
     const ownerMember = lbAliased.json.members.find((m) => m.id === 'owner');
     assert.deepEqual(
-      ownerMember.periods.today.models.map((x) => [x.name, x.totalTokens]),
-      [['opus6.3', '13600']],
-      'claude-opus-5 + claude-fable-5 merged and displayed as opus6.3'
+      ownerMember.periods.today.models.map((x) => [x.name, x.totalTokens, x.costMicroUsd]),
+      [['opus6.3', '13600', '2500000']],
+      'claude-opus-5 + claude-fable-5 merged tokens and micro-USD into opus6.3'
     );
     assert.equal(ownerMember.periods.week.models[0].name, 'opus6.3');
     assert.equal(ownerMember.periods.month.models[0].name, 'opus6.3');
     assert.equal(ownerMember.periods.allTime.models[0].name, 'opus6.3');
     assert.equal(ownerMember.daily30.at(-1).models[0].name, 'opus6.3');
+    assert.equal(ownerMember.weekly32.at(-1).models[0].name, 'opus6.3');
     assert.equal(ownerMember.monthly24.at(-1).models[0].name, 'opus6.3');
 
     const kitaMember = lbAliased.json.members.find((m) => m.id === fullUser.userId);

@@ -44,6 +44,7 @@ class SnapshotEngine {
     this.ownerDirtyGen = 1;
     this.ownerFetchedGen = 0;
     this.cachedOwnerDevices = null;
+    this.cachedOwnerModelAliases = null;
     this.ownerEtag = '';
     this.ownerPublicDataGen = 1;
     this.lastOwnerFetchAt = 0;
@@ -108,6 +109,7 @@ class SnapshotEngine {
     if (!owner.showOnLeaderboard) {
       // Immediately purge cached/degraded Owner data on hide!
       this.cachedOwnerDevices = null;
+      this.cachedOwnerModelAliases = null;
       this.ownerEtag = '';
       this.ownerPublicDataGen += 1;
     }
@@ -160,7 +162,7 @@ class SnapshotEngine {
       try {
         target = new URL('/api/sync/settings/modelAliases', this.ownerHubUrl);
       } catch (_) {
-        return resolve(null);
+        return resolve({ ok: false, value: null });
       }
       let gotResponse = false;
       let settled = false;
@@ -186,7 +188,7 @@ class SnapshotEngine {
             settled = true;
             try { res.destroy(); } catch (_) {}
             try { req.destroy(); } catch (_) {}
-            resolve(null);
+            resolve({ ok: false, value: null });
             return;
           }
           chunks.push(chunk);
@@ -194,17 +196,18 @@ class SnapshotEngine {
         res.on('error', () => {
           if (settled) return;
           settled = true;
-          resolve(null);
+          resolve({ ok: false, value: null });
         });
         res.on('end', () => {
           if (settled) return;
           settled = true;
-          if (res.statusCode !== 200) return resolve(null);
+          if (res.statusCode === 404) return resolve({ ok: true, value: null });
+          if (res.statusCode !== 200) return resolve({ ok: false, value: null });
           try {
             const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            resolve(parsed?.value || null);
+            resolve({ ok: true, value: parsed?.value || null });
           } catch (_) {
-            resolve(null);
+            resolve({ ok: false, value: null });
           }
         });
       });
@@ -219,7 +222,7 @@ class SnapshotEngine {
           return;
         }
         settled = true;
-        resolve(null);
+        resolve({ ok: false, value: null });
       });
       req.end();
     });
@@ -295,10 +298,14 @@ class SnapshotEngine {
             return reject(err);
           }
           const devices = Array.isArray(parsed?.devices) ? parsed.devices : [];
-          this._fetchOwnerModelAliasesInternal().then((modelAliasesSetting) => {
+          this._fetchOwnerModelAliasesInternal().then((aliasRes) => {
+            if (aliasRes.ok) {
+              this.cachedOwnerModelAliases = aliasRes.value;
+            }
+            const modelAliasesSetting = aliasRes.ok ? aliasRes.value : this.cachedOwnerModelAliases;
             if (metaOut && typeof metaOut === 'object') {
               metaOut.notModified = false;
-              metaOut.etag = nextEtag;
+              metaOut.etag = aliasRes.ok ? nextEtag : '';
             }
             try {
               resolve(extractSanitizedDevicesFromHub(devices, { modelAliasesSetting }));
@@ -426,6 +433,7 @@ class SnapshotEngine {
         this.ownerPublicDataGen += 1;
       }
       this.cachedOwnerDevices = null;
+      this.cachedOwnerModelAliases = null;
       this.ownerEtag = '';
       this.ownerStatus = 'ok';
       this.ownerFetchedGen = Math.max(this.ownerFetchedGen, ownerGenAtStart);
