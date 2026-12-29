@@ -242,7 +242,7 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthAnon.json.ok, true);
     assert.equal(healthAnon.json.version, 1);
     assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthAnon.json.hubBuild?.coreRevision, 180);
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 181);
     assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 25);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
@@ -291,7 +291,7 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthMin.status, 200);
     assert.equal(healthMin.json.version, 1);
     assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthMin.json.hubBuild?.coreRevision, 180);
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 181);
     assert.equal(healthMin.json.hubBuild?.runtimeRevision, 25);
 
     const gzipReq = await httpReq({
@@ -552,7 +552,7 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     // Upgraded full tenant supports v0.111.0+ hubBuild and v2 subscriptions write route
     const fullHealth = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${winner.key}` } });
     assert.equal(fullHealth.status, 200);
-    assert.ok(fullHealth.json.hubBuild.coreRevision >= 180);
+    assert.ok(fullHealth.json.hubBuild.coreRevision >= 181);
     assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 25);
     const v1SubPut = await httpReq({
       port: h.port, method: 'PUT', path: '/api/subscriptions',
@@ -3325,7 +3325,7 @@ test('Suite 17: v2.43 pre-lease maxPrivateSse 503 gate, non-200 SSE guard, start
   }
 });
 
-test('Suite 18: Hub v0.115.0 parity — /api/devices?sessions=0 gateway forwarding, -s0 ETag isolation, Antigravity plan carryover & new client IDs', async () => {
+test('Suite 18: Hub v0.115.0–v0.116.0 parity — /api/devices?sessions=0 gateway forwarding, -s0 ETag isolation, t3ParentThreadId merge & synced modelAliases', async () => {
   const h = await setupHarness();
   try {
     const admin = await h.adminLogin();
@@ -3537,6 +3537,98 @@ test('Suite 18: Hub v0.115.0 parity — /api/devices?sessions=0 gateway forwardi
     await h.portal.snapshotEngine.scheduleRebuild('s18_aliases_cold');
     const lbCold = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     assert.equal(lbCold.json.members.find((m) => m.id === fullUser.userId).periods.today.models[0].name, 'carbon-4');
+
+    // 5. [v0.116.0] Verify t3ThreadId + t3ParentThreadId propagation, conflict discard & serializedBytesOf parity
+    const t3Ingest1 = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${fullUser.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'kita-mac',
+        updatedAt: new Date().toISOString(),
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 5000,
+            costUsd: 1.25,
+            models: { 'gemini-4-carbon': 5000 },
+            modelCosts: { 'gemini-4-carbon': 1.25 },
+            sessions: {
+              'codex:sub1': {
+                client: 'codex',
+                sessionId: 'sub1',
+                t3ThreadId: 'thread:child-1',
+                t3ParentThreadId: 'thread:parent-a',
+                totalTokens: 5000,
+                costUsd: 1.25
+              }
+            }
+          },
+          month: { totalTokens: 5000, costUsd: 1.25, models: { 'gemini-4-carbon': 5000 }, modelCosts: { 'gemini-4-carbon': 1.25 } },
+          allTime: { totalTokens: 5000, costUsd: 1.25, models: { 'gemini-4-carbon': 5000 }, modelCosts: { 'gemini-4-carbon': 1.25 } }
+        }
+      })
+    });
+    assert.equal(t3Ingest1.status, 200);
+
+    const t3IngestConflict = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${fullUser.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'kita-win',
+        updatedAt: new Date().toISOString(),
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 1000,
+            costUsd: 0.25,
+            models: { 'gemini-4-carbon': 1000 },
+            modelCosts: { 'gemini-4-carbon': 0.25 },
+            sessions: {
+              'codex:sub1': {
+                client: 'codex',
+                sessionId: 'sub1',
+                t3ThreadId: 'thread:child-1',
+                t3ParentThreadId: 'thread:parent-b',
+                totalTokens: 1000,
+                costUsd: 0.25
+              },
+              'codex:sub2': {
+                client: 'codex',
+                sessionId: 'sub2',
+                t3ThreadId: 'thread:child-2',
+                t3ParentThreadId: 'thread:parent-a',
+                totalTokens: 0,
+                costUsd: 0
+              }
+            }
+          },
+          month: { totalTokens: 1000, costUsd: 0.25, models: { 'gemini-4-carbon': 1000 }, modelCosts: { 'gemini-4-carbon': 0.25 } },
+          allTime: { totalTokens: 1000, costUsd: 0.25, models: { 'gemini-4-carbon': 1000 }, modelCosts: { 'gemini-4-carbon': 0.25 } }
+        }
+      })
+    });
+    assert.equal(t3IngestConflict.status, 200);
+
+    const t3Stats = await httpReq({
+      port: h.port,
+      path: '/api/stats',
+      headers: { authorization: `Bearer ${fullUser.key}` }
+    });
+    assert.equal(t3Stats.status, 200);
+    assert.equal(t3Stats.json.periods.today.sessions['codex:sub1'].t3ThreadId, undefined, 'conflicting t3ParentThreadId discards both t3ThreadId and t3ParentThreadId');
+    assert.equal(t3Stats.json.periods.today.sessions['codex:sub1'].t3ParentThreadId, undefined);
+    assert.equal(t3Stats.json.periods.today.sessions['codex:sub2'].t3ThreadId, 'thread:child-2');
+    assert.equal(t3Stats.json.periods.today.sessions['codex:sub2'].t3ParentThreadId, 'thread:parent-a');
+
+    const kitaSlot = h.portal.fullTenantManager.tenants.get(fullUser.userId);
+    const predictedKitaBytes = kitaSlot.hub.getSerializedBytes();
+    kitaSlot.hub.flushNow();
+    const diskKitaBytes = fs.statSync(path.join(h.portal.config.dataDir, 'tenants', fullUser.userId, 'devices.json')).size;
+    assert.equal(predictedKitaBytes, diskKitaBytes, 'serializedBytesOf matches flushed devices.json byte-for-byte with t3ParentThreadId');
   } finally {
     await h.teardown();
   }
