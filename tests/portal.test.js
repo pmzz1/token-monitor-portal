@@ -1416,7 +1416,7 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.43'), asset + ' cache-buster v2.43 present');
+    assert.ok(html.includes('/' + asset + '?v=2.45'), asset + ' cache-buster v2.45 present');
   }
   assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.41'), false, 'No stale v2.41 cache-buster left in index.html');
@@ -3430,6 +3430,112 @@ test('Suite 18: Hub v0.115.0 parity — /api/devices?sessions=0 gateway forwardi
     const lb = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
     assert.equal(lb.status, 200);
     assert.equal(lb.json.summary.periods.today.totalTokens, '10000');
+
+    // 4. [v2.45] Synced modelAliases projection across Owner + full tenant (today, week, month, allTime & trend charts)
+    const ownerIngestClaude = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'owner-mac',
+        updatedAt: new Date().toISOString(),
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 13600,
+            costUsd: 2.5,
+            models: { 'claude-opus-5': 10000, 'claude-fable-5': 3600 },
+            modelCosts: { 'claude-opus-5': 1.8, 'claude-fable-5': 0.7 }
+          },
+          month: {
+            totalTokens: 13600,
+            costUsd: 2.5,
+            models: { 'claude-opus-5': 10000, 'claude-fable-5': 3600 },
+            modelCosts: { 'claude-opus-5': 1.8, 'claude-fable-5': 0.7 }
+          },
+          allTime: {
+            totalTokens: 13600,
+            costUsd: 2.5,
+            models: { 'claude-opus-5': 10000, 'claude-fable-5': 3600 },
+            modelCosts: { 'claude-opus-5': 1.8, 'claude-fable-5': 0.7 }
+          }
+        },
+        history: {
+          daily: [
+            { date: cal.todayKey, totalTokens: 13600, costUsd: 2.5, perModel: { 'claude-opus-5': { totalTokens: 10000, costUsd: 1.8 }, 'claude-fable-5': { totalTokens: 3600, costUsd: 0.7 } } }
+          ],
+          monthly: [
+            { month: cal.monthKey, totalTokens: 13600, costUsd: 2.5, perModel: { 'claude-opus-5': { totalTokens: 10000, costUsd: 1.8 }, 'claude-fable-5': { totalTokens: 3600, costUsd: 0.7 } } }
+          ],
+          summary: { activeDays: 1, activeDaysComplete: true }
+        }
+      })
+    });
+    assert.equal(ownerIngestClaude.status, 200);
+
+    // Owner saves modelAliases (plus an unsafe PII target for gemini-4-carbon that must safely fall back!)
+    const putOwnerAliases = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/sync/settings/modelAliases',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        baseRevision: 0,
+        value: {
+          modelAliases: {
+            'claude-opus-5': 'opus6.3',
+            'claude-fable-5': 'opus6.3',
+            'gemini-4-carbon': 'leak@secret.org'
+          },
+          modelAliasGrouping: 'off'
+        }
+      })
+    });
+    assert.equal(putOwnerAliases.status, 200);
+    assert.ok(h.portal.snapshotEngine.ownerDirtyGen > h.portal.snapshotEngine.ownerFetchedGen, 'PUT modelAliases marks Owner dirty immediately');
+
+    // Full tenant saves modelAliases (gemini-4-carbon -> carbon-4)
+    const putTenantAliases = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/sync/settings/modelAliases',
+      headers: { authorization: `Bearer ${fullUser.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        baseRevision: 0,
+        value: {
+          modelAliases: { 'gemini-4-carbon': 'carbon-4' },
+          modelAliasGrouping: 'off'
+        }
+      })
+    });
+    assert.equal(putTenantAliases.status, 200);
+
+    await h.portal.snapshotEngine.scheduleRebuild('s18_aliases');
+    const lbAliased = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lbAliased.status, 200);
+    assert.equal(lbAliased.text.includes('leak@secret.org'), false, 'Unsafe alias target never leaks');
+
+    const ownerMember = lbAliased.json.members.find((m) => m.id === 'owner');
+    assert.deepEqual(
+      ownerMember.periods.today.models.map((x) => [x.name, x.totalTokens]),
+      [['opus6.3', '13600']],
+      'claude-opus-5 + claude-fable-5 merged and displayed as opus6.3'
+    );
+    assert.equal(ownerMember.periods.week.models[0].name, 'opus6.3');
+    assert.equal(ownerMember.periods.month.models[0].name, 'opus6.3');
+    assert.equal(ownerMember.periods.allTime.models[0].name, 'opus6.3');
+    assert.equal(ownerMember.daily30.at(-1).models[0].name, 'opus6.3');
+    assert.equal(ownerMember.monthly24.at(-1).models[0].name, 'opus6.3');
+
+    const kitaMember = lbAliased.json.members.find((m) => m.id === fullUser.userId);
+    assert.equal(kitaMember.periods.today.models[0].name, 'carbon-4');
+
+    // Evict full tenant Hub and verify cold SQLite tenant_public_cache retains carbon-4
+    await h.portal.fullTenantManager.stopTenant(fullUser.userId);
+    await h.portal.snapshotEngine.scheduleRebuild('s18_aliases_cold');
+    const lbCold = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    assert.equal(lbCold.json.members.find((m) => m.id === fullUser.userId).periods.today.models[0].name, 'carbon-4');
   } finally {
     await h.teardown();
   }

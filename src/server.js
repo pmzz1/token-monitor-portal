@@ -256,7 +256,8 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
           const rawDevices = parsed && typeof parsed.devices === 'object' && parsed.devices && !Array.isArray(parsed.devices)
             ? Object.values(parsed.devices)
             : [];
-          db.setTenantPublicCache(u.userId, { devices: extractSanitizedDevicesFromHub(rawDevices) });
+          const modelAliasesSetting = parsed?.syncSettings?.modelAliases?.value || null;
+          db.setTenantPublicCache(u.userId, { devices: extractSanitizedDevicesFromHub(rawDevices, { modelAliasesSetting }) });
         } catch (_) {}
       }
     }

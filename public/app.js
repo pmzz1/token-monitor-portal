@@ -14,9 +14,9 @@
   const AVATAR_RETRY_COOLDOWN_MS = 30 * 1000;
 
   const AI_VENDORS = [
-    { id: 'claude', label: 'Claude', color: '#D97757', prefixes: ['claude-', 'sonnet', 'opus', 'haiku'] },
-    { id: 'openai', label: 'OpenAI', color: '#10A37F', prefixes: ['gpt-', 'chatgpt-', 'codex', 'o1', 'o3', 'o4'] },
-    { id: 'gemini', label: 'Gemini', color: '#4285F4', prefixes: ['gemini-', 'gemma-'] },
+    { id: 'claude', label: 'Claude', color: '#D97757', prefixes: ['claude-', 'sonnet', 'opus', 'haiku'], shortRe: /^(?:fable)(?:$|[0-9._-])/ },
+    { id: 'openai', label: 'OpenAI', color: '#10A37F', prefixes: ['gpt-', 'chatgpt-', 'codex', 'o1', 'o3', 'o4'], shortRe: /^(?:astra|sol|terra)(?:$|[0-9._-])/ },
+    { id: 'gemini', label: 'Gemini', color: '#4285F4', prefixes: ['gemini-', 'gemma-'], shortRe: /^(?:carbon|neon|helium|hydrogen)(?:$|[0-9._-])/ },
     { id: 'muse', label: 'Meta / Muse', color: '#00C2FF', prefixes: ['muse', 'llama'] },
     { id: 'deepseek', label: 'DeepSeek', color: '#4D6BFE', prefixes: ['deepseek-'] },
     { id: 'qwen', label: 'Qwen', color: '#8B5CF6', prefixes: ['qwen', 'qwq', 'qvq'] },
@@ -173,7 +173,7 @@
     const clean = String(modelName || '').trim().toLowerCase();
     if (!clean || clean === 'other') return OTHER_VENDOR;
     for (const v of AI_VENDORS) {
-      if (v.prefixes.some((px) => clean.startsWith(px))) return v;
+      if (v.prefixes.some((px) => clean.startsWith(px)) || (v.shortRe && v.shortRe.test(clean))) return v;
     }
     return OTHER_VENDOR;
   }

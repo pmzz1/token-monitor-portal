@@ -154,6 +154,77 @@ class SnapshotEngine {
     this._scheduleCoalescedRebuild('tenant_mutation');
   }
 
+  _fetchOwnerModelAliasesInternal(_retried = false) {
+    return new Promise((resolve) => {
+      let target;
+      try {
+        target = new URL('/api/sync/settings/modelAliases', this.ownerHubUrl);
+      } catch (_) {
+        return resolve(null);
+      }
+      let gotResponse = false;
+      let settled = false;
+      const req = http.request({
+        hostname: target.hostname,
+        port: target.port || 80,
+        path: target.pathname,
+        method: 'GET',
+        headers: {
+          authorization: `Bearer ${this.ownerSecret}`,
+          'accept-encoding': 'identity'
+        },
+        agent: _retried ? false : this.ownerAgent,
+        timeout: 4000
+      }, (res) => {
+        gotResponse = true;
+        const chunks = [];
+        let total = 0;
+        res.on('data', (chunk) => {
+          if (settled) return;
+          total += chunk.length;
+          if (total > 1024 * 1024) {
+            settled = true;
+            try { res.destroy(); } catch (_) {}
+            try { req.destroy(); } catch (_) {}
+            resolve(null);
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('error', () => {
+          if (settled) return;
+          settled = true;
+          resolve(null);
+        });
+        res.on('end', () => {
+          if (settled) return;
+          settled = true;
+          if (res.statusCode !== 200) return resolve(null);
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+            resolve(parsed?.value || null);
+          } catch (_) {
+            resolve(null);
+          }
+        });
+      });
+      req.on('timeout', () => req.destroy(new Error('owner_aliases_timeout')));
+      req.on('error', (err) => {
+        if (settled) return;
+        if (!_retried && !gotResponse && req.reusedSocket
+          && (!err || err.message !== 'owner_aliases_timeout')
+          && !this.closed) {
+          settled = true;
+          this._fetchOwnerModelAliasesInternal(true).then(resolve);
+          return;
+        }
+        settled = true;
+        resolve(null);
+      });
+      req.end();
+    });
+  }
+
   _fetchOwnerDevicesInternal(metaOut = null, _retried = false) {
     return new Promise((resolve, reject) => {
       let target;
@@ -217,17 +288,24 @@ class SnapshotEngine {
           if (res.statusCode !== 200) {
             return reject(new Error(`owner_hub_status_${res.statusCode}`));
           }
+          let parsed;
           try {
-            const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-            const devices = Array.isArray(parsed?.devices) ? parsed.devices : [];
+            parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          } catch (err) {
+            return reject(err);
+          }
+          const devices = Array.isArray(parsed?.devices) ? parsed.devices : [];
+          this._fetchOwnerModelAliasesInternal().then((modelAliasesSetting) => {
             if (metaOut && typeof metaOut === 'object') {
               metaOut.notModified = false;
               metaOut.etag = nextEtag;
             }
-            resolve(extractSanitizedDevicesFromHub(devices));
-          } catch (err) {
-            reject(err);
-          }
+            try {
+              resolve(extractSanitizedDevicesFromHub(devices, { modelAliasesSetting }));
+            } catch (err) {
+              reject(err);
+            }
+          });
         });
       });
       req.on('timeout', () => req.destroy(new Error('owner_hub_timeout')));

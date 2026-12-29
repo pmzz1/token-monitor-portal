@@ -159,7 +159,10 @@ class FullTenantManager {
   _ensureSanitizedDevices(t) {
     if (!t || (t.state !== 'running' && t.state !== 'draining') || !t.hub) return null;
     if (!t.cachedSanitizedDevices) {
-      t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices());
+      const modelAliasesSetting = typeof t.hub.getSyncSettings === 'function'
+        ? t.hub.getSyncSettings('modelAliases')?.value
+        : null;
+      t.cachedSanitizedDevices = extractSanitizedDevicesFromHub(t.hub.getDevices(), { modelAliasesSetting });
       t.publicDataGen = this.nextPublicDataGen++;
     }
     return t.cachedSanitizedDevices;

@@ -14,7 +14,8 @@ const {
 } = require('./wireNumbers');
 
 const NICKNAME_RE = /^[\p{L}\p{N}_\- ]{2,20}$/u;
-const MODEL_SAFE_RE = /^[a-z0-9][a-z0-9._-]{1,62}[a-z0-9]$/;
+const MODEL_SAFE_RE = /^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$/;
+const KNOWN_SHORT_ALIAS_RE = /^(?:fable|carbon|neon|helium|hydrogen|astra|sol|terra)(?:$|[0-9._-])/;
 const KNOWN_MODEL_PREFIXES = [
   'claude-', 'gpt-', 'o1', 'o3', 'o4', 'gemini-', 'deepseek-', 'qwen', 'qwq', 'qvq',
   'kimi', 'glm-', 'llama', 'mistral', 'codex', 'grok', 'sonnet', 'opus',
@@ -94,13 +95,13 @@ function addMonthsToMonthKey(monthKey, deltaMonths) {
   return `${String(ny).padStart(4, '0')}-${String(nm).padStart(2, '0')}`;
 }
 
-function extractPerModelFromDailyRow(row, getWireSource = null) {
+function extractPerModelFromDailyRow(row, getWireSource = null, resolveModelFn = sanitizeModelName) {
   const modelsBig = Object.create(null);
   const costsBig = Object.create(null);
   const pm = row && typeof row === 'object' ? row.perModel : null;
   if (pm && typeof pm === 'object' && !Array.isArray(pm)) {
     for (const [rawKey, rawVal] of Object.entries(pm)) {
-      const canon = sanitizeModelName(rawKey);
+      const canon = resolveModelFn(rawKey);
       let t = 0n;
       let c = 0n;
       if (typeof rawVal === 'number') {
@@ -192,10 +193,141 @@ function sanitizeModelName(raw) {
   if (!cleaned || cleaned.length > 64) return 'Other';
   if (/[@/\\:\s]/.test(cleaned)) return 'Other';
   if (!MODEL_SAFE_RE.test(cleaned)) return 'Other';
-  if (KNOWN_MODEL_PREFIXES.some((prefix) => cleaned.startsWith(prefix))) {
+  if (KNOWN_MODEL_PREFIXES.some((prefix) => cleaned.startsWith(prefix)) || KNOWN_SHORT_ALIAS_RE.test(cleaned)) {
     return cleaned;
   }
   return 'Other';
+}
+
+function aliasMatchKey(model) {
+  return String(model || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[._\s]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function aliasModelLeaf(model) {
+  const raw = typeof model === 'string' ? model.trim() : '';
+  if (!raw) return '';
+  const parts = raw.split('/').filter(Boolean);
+  return parts.at(-1) || raw;
+}
+
+function compareAliasCanonicalCandidates(left, right, identity) {
+  const rank = (model) => {
+    const leaf = aliasModelLeaf(model);
+    const leafKey = aliasMatchKey(leaf);
+    return [
+      leafKey === identity ? 0 : 1,
+      model === leaf ? 0 : 1,
+      leaf === leaf.toLowerCase() ? 0 : 1,
+      /[._\s]/.test(leaf) ? 1 : 0,
+      leaf.length,
+      leaf.toLowerCase(),
+      leaf
+    ];
+  };
+  const a = rank(left);
+  const b = rank(right);
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
+
+function collectRawHubDeviceModelIds(hubDevices) {
+  const out = [];
+  const seen = new Set();
+  const add = (k) => {
+    if (typeof k !== 'string') return;
+    const t = k.trim();
+    if (!t || t.length > 256 || seen.has(t)) return;
+    seen.add(t);
+    out.push(t);
+  };
+  for (const dev of (Array.isArray(hubDevices) ? hubDevices : [])) {
+    if (!dev || typeof dev !== 'object') continue;
+    for (const pName of ['today', 'month', 'allTime']) {
+      const srcP = dev.periods?.[pName] || dev[pName];
+      if (!srcP || typeof srcP !== 'object') continue;
+      if (srcP.models && typeof srcP.models === 'object') {
+        for (const k of Object.keys(srcP.models)) add(k);
+      }
+      if (srcP.modelCosts && typeof srcP.modelCosts === 'object') {
+        for (const k of Object.keys(srcP.modelCosts)) add(k);
+      }
+    }
+    for (const field of ['daily', 'monthly']) {
+      const arr = dev.history?.[field];
+      if (!Array.isArray(arr)) continue;
+      for (const row of arr) {
+        if (row?.perModel && typeof row.perModel === 'object' && !Array.isArray(row.perModel)) {
+          for (const k of Object.keys(row.perModel)) add(k);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function buildHubModelAliasResolver(hubDevices, rawSetting) {
+  const cfg = (rawSetting && typeof rawSetting === 'object' && !Array.isArray(rawSetting))
+    ? (rawSetting.value && typeof rawSetting.value === 'object' && !Array.isArray(rawSetting.value) ? rawSetting.value : rawSetting)
+    : null;
+  if (!cfg) return null;
+
+  const explicit = new Map();
+  if (cfg.modelAliases && typeof cfg.modelAliases === 'object' && !Array.isArray(cfg.modelAliases)) {
+    for (const [src, dst] of Object.entries(cfg.modelAliases)) {
+      if (typeof dst !== 'string') continue;
+      const a = src.trim();
+      const c = dst.trim();
+      const k = aliasMatchKey(a);
+      if (!a || !c || a.length > 256 || c.length > 256 || !k || k === aliasMatchKey(c) || explicit.has(k)) continue;
+      explicit.set(k, c);
+      if (explicit.size >= 4096) break;
+    }
+  }
+
+  const groupingRaw = typeof cfg.modelAliasGrouping === 'string' ? cfg.modelAliasGrouping.trim().toLowerCase() : 'off';
+  const grouping = (groupingRaw === 'duplicates' || groupingRaw === 'prefix') ? groupingRaw : 'off';
+  const automatic = new Map();
+  if (grouping !== 'off') {
+    const models = collectRawHubDeviceModelIds(hubDevices);
+    if (models.length >= (grouping === 'prefix' ? 1 : 2)) {
+      const groups = new Map();
+      for (const m of models) {
+        const key = aliasMatchKey(aliasModelLeaf(m));
+        if (!key) continue;
+        let g = groups.get(key);
+        if (!g) { g = []; groups.set(key, g); }
+        g.push(m);
+      }
+      for (const [identity, group] of groups) {
+        if (grouping !== 'prefix' && group.length < 2) continue;
+        const canonical = aliasModelLeaf([...group].sort((a, b) => compareAliasCanonicalCandidates(a, b, identity))[0]);
+        for (const m of group) {
+          if (m === canonical) continue;
+          const mk = aliasMatchKey(m);
+          if (mk && !automatic.has(mk)) automatic.set(mk, canonical);
+        }
+      }
+    }
+  }
+
+  if (explicit.size === 0 && automatic.size === 0) return null;
+  return (model) => {
+    if (typeof model !== 'string') return model;
+    const mk = aliasMatchKey(model);
+    const direct = explicit.get(mk);
+    if (direct !== undefined) return direct;
+    const inferred = automatic.get(mk);
+    if (inferred === undefined) return model;
+    return explicit.get(aliasMatchKey(inferred)) ?? inferred;
+  };
 }
 
 /**
@@ -261,9 +393,20 @@ function validateFullStoreDowngradeInvariants(candidateStore) {
  * (used for both Owner Hub and `full` tenant Hubs) so Owner, `minimal`, `full`,
  * and cold `tenant_public_cache` all pass through the exact same public projector.
  */
-function extractSanitizedDevicesFromHub(hubDevices) {
+function extractSanitizedDevicesFromHub(hubDevices, { modelAliasesSetting = null } = {}) {
   const out = [];
   if (!Array.isArray(hubDevices)) return out;
+  const aliasResolver = buildHubModelAliasResolver(hubDevices, modelAliasesSetting);
+  const resolveModel = aliasResolver
+    ? (rawKey) => {
+        const mapped = aliasResolver(rawKey);
+        if (mapped !== rawKey) {
+          const cleanMapped = sanitizeModelName(mapped);
+          if (cleanMapped !== 'Other') return cleanMapped;
+        }
+        return sanitizeModelName(rawKey);
+      }
+    : sanitizeModelName;
   for (const dev of hubDevices) {
     if (!dev || typeof dev !== 'object') continue;
     const rawTodayKey = dev.periodWindows?.today?.key;
@@ -290,7 +433,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         } catch (_) { costMicroUsd = 0n; }
         if (srcP.models && typeof srcP.models === 'object') {
           for (const [mKey, mVal] of Object.entries(srcP.models)) {
-            const canon = sanitizeModelName(mKey);
+            const canon = resolveModel(mKey);
             let t = 0n;
             try { t = parseWireTokenBigInt(undefined, Math.round(Number(mVal || 0))); } catch (_) { continue; }
             if (t === 0n) continue;
@@ -299,7 +442,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         }
         if (srcP.modelCosts && typeof srcP.modelCosts === 'object') {
           for (const [mKey, cVal] of Object.entries(srcP.modelCosts)) {
-            const canon = sanitizeModelName(mKey);
+            const canon = resolveModel(mKey);
             let c = 0n;
             try { c = parseWireUsdToMicroBigInt(undefined, Number(cVal || 0)); } catch (_) { continue; }
             if (c === 0n) continue;
@@ -350,7 +493,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
       const perModelByDate = Object.create(null);
       const getDailyPerModel = (dk) => {
         if (!Object.hasOwn(perModelByDate, dk)) {
-          perModelByDate[dk] = extractPerModelFromDailyRow(rawDailyByDate[dk], null);
+          perModelByDate[dk] = extractPerModelFromDailyRow(rawDailyByDate[dk], null, resolveModel);
         }
         return perModelByDate[dk];
       };
@@ -399,7 +542,7 @@ function extractSanitizedDevicesFromHub(hubDevices) {
         let c = 0n;
         try { t = parseWireTokenBigInt(undefined, Math.round(Number(row.totalTokens ?? row.tokens ?? 0))); } catch (_) {}
         try { c = parseWireUsdToMicroBigInt(undefined, Number(row.costUsd ?? row.cost ?? 0)); } catch (_) {}
-        const pm = extractPerModelFromDailyRow(row, null);
+        const pm = extractPerModelFromDailyRow(row, null, resolveModel);
         const entry = { t: t.toString(), c: c.toString() };
         if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
           entry.m = pm.m;

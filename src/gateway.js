@@ -222,6 +222,9 @@ function isLeaderboardAffectingMutation(method, pathname) {
   if (method === 'DELETE' && pathname.startsWith('/api/devices/')) {
     return true;
   }
+  if (method === 'PUT' && pathname === '/api/sync/settings/modelAliases') {
+    return true;
+  }
   return false;
 }
 
