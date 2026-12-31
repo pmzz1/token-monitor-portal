@@ -3402,30 +3402,49 @@ button, input, select, textarea, a, p, span, li, label, code {
   color: #FFFFFF;
 }
 
-/* Raffle Modal */
+/* Raffle Modal — Single-Screen Zero-Scrollbar Widescreen Console */
+#raffleModal {
+  padding: 12px 18px;
+  overflow: hidden;
+}
+
 .modal-raffle {
-  max-width: 1060px;
-  gap: 18px;
+  position: relative;
+  max-width: 1160px;
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+  padding: 18px 22px;
+  gap: 12px;
 }
 
 .raffle-modal-head {
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
+}
+
+.modal-raffle .modal-title {
+  font-size: 24px;
+  line-height: 1.15;
+}
+
+.modal-raffle .btn-close {
+  padding: 7px 16px;
+  font-size: 16px;
 }
 
 .raffle-title-group {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 14px;
+  gap: 10px 12px;
   min-width: 0;
 }
 
 .raffle-mode-badge {
   display: inline-flex;
   align-items: center;
-  padding: 4px 12px;
+  padding: 3px 11px;
   border: var(--ds-bw-ctl) solid var(--ds-line);
   border-radius: 999px;
   background: var(--surface-alt);
@@ -3445,12 +3464,12 @@ button, input, select, textarea, a, p, span, li, label, code {
   color: #111115;
 }
 
-/* Dual-God VS Arcade Stage */
+/* Dual-God VS + Integrated Center Result Stage */
 .raffle-vs-stage {
   display: grid;
-  grid-template-columns: 152px minmax(0, 1fr) 152px;
+  grid-template-columns: 128px minmax(0, 1fr) 128px;
   align-items: stretch;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -3463,26 +3482,43 @@ button, input, select, textarea, a, p, span, li, label, code {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 12px 10px;
+  gap: 6px;
+  padding: 10px 8px;
   border: var(--ds-bw-card) solid var(--ds-line);
   border-radius: var(--ds-r-card);
   background: var(--surface-alt);
   box-shadow: var(--shadow-ctl);
   min-width: 0;
+  transition: background-color 0.15s ease, transform 0.15s ease;
 }
 
 .raffle-god-card.is-gpt {
-  border-top: 8px solid #10A37F;
+  border-top: 7px solid #10A37F;
 }
 
 .raffle-god-card.is-gemini {
-  border-top: 8px solid #1E5EFF;
+  border-top: 7px solid #1E5EFF;
+}
+
+.raffle-god-card.is-gpt.is-active-prize {
+  background: #ECFDF5;
+}
+
+.raffle-god-card.is-gemini.is-active-prize {
+  background: #EFF6FF;
+}
+
+[data-theme="dark"] .raffle-god-card.is-gpt.is-active-prize {
+  background: #0B2E24;
+}
+
+[data-theme="dark"] .raffle-god-card.is-gemini.is-active-prize {
+  background: #102347;
 }
 
 .raffle-sprite {
-  width: 96px;
-  height: 96px;
+  width: 82px;
+  height: 82px;
   object-fit: contain;
   display: block;
   user-select: none;
@@ -3491,20 +3527,20 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .raffle-vs-stage.is-counter-burst .raffle-sprite {
-  transform: scale(1.16) rotate(-4deg);
+  transform: scale(1.14) rotate(-4deg);
 }
 
 .raffle-vs-stage.is-counter-burst .raffle-god-card.is-gemini .raffle-sprite {
-  transform: scale(1.16) rotate(4deg);
+  transform: scale(1.14) rotate(4deg);
 }
 
 .raffle-god-label {
   font-family: var(--font-mono);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 900;
   color: var(--ink);
   text-align: center;
-  line-height: 1.2;
+  line-height: 1.15;
 }
 
 .raffle-spotlight {
@@ -3512,8 +3548,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 16px 18px;
+  gap: 8px;
+  padding: 12px 16px;
+  min-height: 146px;
   border: var(--ds-bw-card) solid var(--ds-line);
   border-radius: var(--ds-r-card);
   background: var(--surface-alt);
@@ -3533,15 +3570,21 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .raffle-spotlight.is-revealed {
-  background: #FEF9C3;
+  align-items: stretch;
+  text-align: left;
+  background: var(--surface-alt);
+  border-top: 7px solid var(--yellow);
+}
+
+.raffle-spotlight.is-revealed.is-sim-revealed {
+  border-top-color: var(--pink);
 }
 
 [data-theme="dark"] .raffle-spotlight.is-brake {
   background: #3B1219;
 }
 
-[data-theme="dark"] .raffle-spotlight.is-counter,
-[data-theme="dark"] .raffle-spotlight.is-revealed {
+[data-theme="dark"] .raffle-spotlight.is-counter {
   background: #3A300D;
 }
 
@@ -3564,13 +3607,13 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .raffle-spotlight-body .avatar-box {
-  width: 56px;
-  height: 56px;
-  font-size: 24px;
+  width: 50px;
+  height: 50px;
+  font-size: 22px;
 }
 
 .raffle-spotlight-name {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 900;
   color: var(--ink);
   line-height: 1.2;
@@ -3589,47 +3632,58 @@ button, input, select, textarea, a, p, span, li, label, code {
 .raffle-sim-pill {
   display: inline-flex;
   align-items: center;
-  padding: 3px 10px;
+  padding: 2px 9px;
   border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--pink);
   color: #111115;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 900;
+  white-space: nowrap;
 }
 
-/* 15-Fighter Arcade Select Matrix */
+/* Compact 4x4 Horizontal Arcade Select Matrix */
 .raffle-fighter-grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
   min-width: 0;
+}
+
+.raffle-fighter-grid[data-cols="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.raffle-fighter-grid[data-cols="6"] {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
 }
 
 .raffle-fighter {
   position: relative;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 10px 8px;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
   border: var(--ds-bw-ctl) solid var(--ds-line);
   border-radius: var(--ds-r-ctl);
   background: var(--surface-alt);
   min-width: 0;
-  text-align: center;
+  text-align: left;
   transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
 }
 
 .raffle-fighter .avatar-box {
-  width: 44px;
-  height: 44px;
-  font-size: 20px;
+  width: 36px;
+  height: 36px;
+  font-size: 17px;
+  flex-shrink: 0;
 }
 
 .raffle-fighter-name {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   font-size: 16px;
   font-weight: 800;
   color: var(--ink);
@@ -3639,27 +3693,27 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .raffle-fighter-tag {
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--surface);
   color: var(--muted);
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
   white-space: nowrap;
-  max-width: 100%;
 }
 
 .raffle-fighter.is-cursor {
   background: #00D2FF;
   color: #111115;
-  transform: translateY(-3px) scale(1.03);
-  box-shadow: 0 0 0 3px #111115, 4px 6px 0 #111115;
+  transform: translateY(-2px) scale(1.02);
+  box-shadow: 0 0 0 3px #111115, 3px 4px 0 #111115;
   z-index: 2;
 }
 
@@ -3685,7 +3739,7 @@ button, input, select, textarea, a, p, span, li, label, code {
 .raffle-fighter.is-winner {
   background: var(--yellow);
   color: #111115;
-  box-shadow: 4px 5px 0 #111115;
+  box-shadow: 3px 4px 0 #111115;
   animation: raffle-winner-pop 0.42s cubic-bezier(0.22, 1.35, 0.36, 1) both;
   z-index: 3;
 }
@@ -3699,113 +3753,143 @@ button, input, select, textarea, a, p, span, li, label, code {
   color: #FFD000;
 }
 
-/* Action Bar */
+/* Single-Row Bottom Action Bar */
+.raffle-bottom-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
 .raffle-sim-bar {
   display: flex;
   align-items: center;
-  width: 100%;
+  flex: 1 1 260px;
   min-width: 0;
 }
 
 .raffle-sim-input {
   width: 100%;
   min-width: 0;
+  padding: 10px 14px;
   font-size: 16px;
 }
 
 .raffle-control-bar {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
+  gap: 10px;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
 .raffle-control-bar .btn {
-  flex: 1 1 220px;
+  flex: 0 0 auto;
+  padding: 10px 18px;
+  font-size: 16px;
+  white-space: nowrap;
 }
 
-/* Champion Podium & Faction Roast Switcher */
+/* Integrated Center Result Stage (inside #raffleSpotlight) */
 .raffle-result-card {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 20px 22px;
-  border: var(--ds-bw-card) solid var(--ds-line);
-  border-top: 10px solid var(--yellow);
-  border-radius: var(--ds-r-card);
-  background: var(--surface-alt);
-  box-shadow: var(--shadow-ctl);
+  gap: 8px;
+  width: 100%;
   min-width: 0;
 }
 
-.raffle-result-card.is-sim {
-  border-top-color: var(--pink);
+.raffle-podium-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
 }
 
 .raffle-podium-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 14px 18px;
+  gap: 10px;
   min-width: 0;
+  flex: 1 1 240px;
 }
 
 .raffle-podium-head .avatar-box {
-  width: 68px;
-  height: 68px;
-  font-size: 28px;
+  width: 46px;
+  height: 46px;
+  font-size: 20px;
+  flex-shrink: 0;
 }
 
 .raffle-podium-meta {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 2px;
   min-width: 0;
-  flex: 1 1 220px;
 }
 
 .raffle-podium-name-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: 6px 8px;
   min-width: 0;
 }
 
 .raffle-podium-name {
   margin: 0;
   font-family: var(--ds-font-display);
-  font-size: 26px;
+  font-size: 22px;
   font-weight: 900;
+  line-height: 1.15;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
+.raffle-podium-name-row .gala-title-pill {
+  padding: 2px 9px;
+  font-size: 14px;
+}
+
 .raffle-runner-gag {
   margin: 0;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
+.raffle-podium-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.raffle-podium-tools .btn {
+  padding: 5px 11px;
+  font-size: 14px;
+}
+
 .raffle-prize-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 
 .raffle-prize-btn {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  padding: 14px 16px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
   border: var(--ds-bw-ctl) solid var(--ds-line);
-  border-top: 8px solid var(--border);
+  border-left: 7px solid var(--border);
   border-radius: var(--ds-r-ctl);
   background: var(--surface);
   color: var(--ink);
@@ -3816,16 +3900,16 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 .raffle-prize-btn.is-gpt {
-  border-top-color: #10A37F;
+  border-left-color: #10A37F;
 }
 
 .raffle-prize-btn.is-gemini {
-  border-top-color: #1E5EFF;
+  border-left-color: #1E5EFF;
 }
 
 .raffle-prize-btn.is-selected {
-  box-shadow: var(--shadow-ctl);
-  transform: translate(-2px, -2px);
+  box-shadow: 2px 3px 0 #111115;
+  transform: translate(-1px, -1px);
 }
 
 .raffle-prize-btn.is-gpt.is-selected {
@@ -3854,13 +3938,13 @@ button, input, select, textarea, a, p, span, li, label, code {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 10px;
+  gap: 6px;
   width: 100%;
 }
 
 .raffle-prize-name {
   font-family: var(--font-mono);
-  font-size: 19px;
+  font-size: 16px;
   font-weight: 900;
   color: var(--ink);
 }
@@ -3868,59 +3952,68 @@ button, input, select, textarea, a, p, span, li, label, code {
 .raffle-prize-picked {
   display: inline-flex;
   align-items: center;
-  padding: 2px 9px;
+  padding: 1px 8px;
   border: 2px solid var(--border);
   border-radius: 999px;
   background: var(--yellow);
   color: #111115;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 900;
 }
 
 .raffle-roast-box {
-  padding: 14px 16px;
-  border: var(--ds-bw-ctl) solid var(--ds-line);
+  padding: 8px 12px;
+  border: 2px solid var(--ds-line);
   border-radius: var(--ds-r-ctl);
   background: var(--surface);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
-  line-height: 1.5;
+  line-height: 1.4;
   color: var(--ink);
   overflow-wrap: anywhere;
 }
 
-.raffle-proof-section {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
+/* Floating Overlay Proof Drawer (never changes modal height or triggers outer scrollbar) */
 .raffle-proof-box {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 72px;
+  max-height: calc(100% - 140px);
+  overflow-y: auto;
+  z-index: 25;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 14px 16px;
-  border: 2px solid var(--border);
-  border-radius: var(--ds-r-ctl);
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-radius: var(--ds-r-card);
   background: var(--surface);
+  box-shadow: var(--shadow-card);
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 700;
   color: var(--ink);
   overflow-wrap: anywhere;
+}
+
+.raffle-proof-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .raffle-proof-line {
   margin: 0;
-  line-height: 1.45;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 
 .raffle-proof-rankings {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px 8px;
   padding-top: 8px;
   border-top: 2px dashed var(--border);
 }
@@ -3929,9 +4022,9 @@ button, input, select, textarea, a, p, span, li, label, code {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px;
-  border-radius: 8px;
+  gap: 6px;
+  padding: 3px 7px;
+  border-radius: 6px;
   background: var(--surface-alt);
   min-width: 0;
 }
@@ -3953,16 +4046,15 @@ button, input, select, textarea, a, p, span, li, label, code {
   font-variant-numeric: tabular-nums;
 }
 
-.raffle-share-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding-top: 8px;
-  border-top: 3px solid var(--border);
-}
-
-.raffle-share-row .btn {
-  flex: 1 1 200px;
+.raffle-toast {
+  position: absolute;
+  right: 22px;
+  top: 16px;
+  z-index: 30;
+  margin: 0;
+  padding: 6px 14px;
+  font-size: 15px;
+  box-shadow: var(--shadow-ctl);
 }
 
 @keyframes raffle-burst-shake {
@@ -3974,21 +4066,64 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 @keyframes raffle-winner-pop {
-  0% { transform: scale(0.92); }
-  55% { transform: scale(1.08); }
+  0% { transform: scale(0.95); }
+  55% { transform: scale(1.04); }
   100% { transform: scale(1); }
 }
 
-@media (max-width: 860px) {
-  .raffle-fighter-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+@media (min-width: 601px) and (max-height: 700px) {
+  .modal-raffle {
+    padding: 12px 18px;
+    gap: 8px;
+  }
+  .raffle-sprite {
+    width: 64px;
+    height: 64px;
+  }
+  .raffle-spotlight {
+    min-height: 118px;
+    padding: 8px 12px;
+  }
+  .raffle-fighter {
+    padding: 5px 8px;
+  }
+  .raffle-fighter .avatar-box {
+    width: 30px;
+    height: 30px;
+    font-size: 15px;
+  }
+  .raffle-roast-box {
+    padding: 6px 10px;
+    font-size: 15px;
+  }
+}
+
+@media (max-width: 920px) {
+  .raffle-fighter-grid,
+  .raffle-fighter-grid[data-cols="5"],
+  .raffle-fighter-grid[data-cols="6"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .raffle-proof-rankings {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .raffle-bottom-bar {
+    flex-wrap: wrap;
+  }
+  .raffle-control-bar {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .raffle-control-bar .btn {
+    flex: 1 1 180px;
+  }
 }
 
 @media (max-width: 600px) {
+  #raffleModal {
+    padding: 8px;
+    overflow-y: auto;
+  }
   .raffle-banner {
     padding: 18px 16px;
     gap: 14px;
@@ -4006,7 +4141,14 @@ button, input, select, textarea, a, p, span, li, label, code {
     flex: 1 1 auto;
   }
   .modal-raffle {
-    padding: 18px 14px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+    scrollbar-width: none;
+    padding: 12px 12px;
+    gap: 8px;
+  }
+  .modal-raffle::-webkit-scrollbar {
+    display: none;
   }
   .modal-raffle .raffle-modal-head {
     flex-wrap: nowrap;
@@ -4016,71 +4158,76 @@ button, input, select, textarea, a, p, span, li, label, code {
     flex-shrink: 0;
   }
   .modal-raffle .modal-title {
-    font-size: 20px;
+    font-size: 19px;
   }
   .raffle-vs-stage {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 8px;
   }
   .raffle-spotlight {
     grid-column: 1 / -1;
     order: 2;
-    padding: 12px 12px;
+    min-height: 0;
+    padding: 10px 10px;
   }
   .raffle-god-card {
-    padding: 8px 6px;
-    gap: 4px;
+    flex-direction: row;
+    padding: 6px 8px;
+    gap: 6px;
   }
   .raffle-sprite {
-    width: 72px;
-    height: 72px;
+    width: 44px;
+    height: 44px;
   }
   .raffle-god-label {
-    font-size: 15px;
+    font-size: 14px;
   }
   .raffle-spotlight-head {
-    font-size: 18px;
-  }
-  .raffle-spotlight-name {
-    font-size: 21px;
-  }
-  .raffle-fighter-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 7px;
-  }
-  .raffle-fighter {
-    padding: 8px 5px;
-    gap: 4px;
-  }
-  .raffle-fighter .avatar-box {
-    width: 38px;
-    height: 38px;
     font-size: 17px;
   }
+  .raffle-spotlight-name {
+    font-size: 19px;
+  }
+  .raffle-fighter-grid,
+  .raffle-fighter-grid[data-cols="5"],
+  .raffle-fighter-grid[data-cols="6"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .raffle-fighter {
+    padding: 5px 7px;
+    gap: 6px;
+  }
+  .raffle-fighter .avatar-box {
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
   .raffle-fighter-name {
-    font-size: 15px;
+    font-size: 14px;
   }
   .raffle-fighter-tag {
-    font-size: 15px;
-    padding: 1px 6px;
+    font-size: 14px;
+    padding: 1px 5px;
   }
   .raffle-prize-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .raffle-result-card {
-    padding: 14px 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .raffle-podium-name {
-    font-size: 22px;
+    font-size: 19px;
   }
   .raffle-roast-box {
-    font-size: 16px;
+    font-size: 14px;
+  }
+  .raffle-proof-box {
+    left: 10px;
+    right: 10px;
+    bottom: 10px;
   }
   .raffle-proof-rankings {
     grid-template-columns: minmax(0, 1fr);
   }
   .raffle-control-bar .btn,
-  .raffle-share-row .btn,
   .admin-raffle-manage .btn {
     flex: 1 1 100%;
   }

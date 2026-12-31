@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/_ds/fonts.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/tokens.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/components.css?v=1.5.0">
-  <link rel="stylesheet" href="/style.css?v=2.51">
+  <link rel="stylesheet" href="/style.css?v=2.52">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -508,36 +508,36 @@
       </div>
 
       <div class="raffle-vs-stage" id="raffleVsStage">
-        <div class="raffle-god-card is-gpt">
-          <img id="raffleSpriteGpt" class="raffle-sprite" src="/cast-assets/chatgpt-idle.webp" alt="ChatGPT" width="96" height="96" decoding="async">
+        <div class="raffle-god-card is-gpt" id="raffleGodGpt">
+          <img id="raffleSpriteGpt" class="raffle-sprite" src="/cast-assets/chatgpt-idle.webp" alt="ChatGPT" width="84" height="84" decoding="async">
           <span class="raffle-god-label">ChatGPT Plus</span>
         </div>
         <div class="raffle-spotlight" id="raffleSpotlight">
           <p class="raffle-spotlight-head" id="raffleSpotlightHead">准备就绪 · 全员等概率抽 1 位</p>
           <div class="raffle-spotlight-body" id="raffleSpotlightBody"></div>
+          <div class="raffle-result-card is-hidden" id="raffleResultCard"></div>
         </div>
-        <div class="raffle-god-card is-gemini">
-          <img id="raffleSpriteGemini" class="raffle-sprite" src="/cast-assets/gemini-idle.webp" alt="Gemini" width="96" height="96" decoding="async">
+        <div class="raffle-god-card is-gemini" id="raffleGodGemini">
+          <img id="raffleSpriteGemini" class="raffle-sprite" src="/cast-assets/gemini-idle.webp" alt="Gemini" width="84" height="84" decoding="async">
           <span class="raffle-god-label">Gemini Pro</span>
         </div>
       </div>
 
       <div class="raffle-fighter-grid" id="raffleFighterGrid" aria-label="参赛成员方阵"></div>
 
-      <div class="raffle-sim-bar" id="raffleSimBar">
-        <input type="text" class="text-input raffle-sim-input" id="raffleSimPassphraseInput" maxlength="120" autocomplete="off" placeholder="选填模拟口令（留空真随机，同口令同结果）" aria-label="选填模拟口令">
+      <div class="raffle-bottom-bar">
+        <div class="raffle-sim-bar" id="raffleSimBar">
+          <input type="text" class="text-input raffle-sim-input" id="raffleSimPassphraseInput" maxlength="120" autocomplete="off" placeholder="选填模拟口令（留空真随机，同口令同结果）" aria-label="选填模拟口令">
+        </div>
+        <div class="raffle-control-bar" id="raffleControlBar"></div>
       </div>
 
-      <div class="raffle-control-bar" id="raffleControlBar"></div>
-
-      <div class="raffle-result-card is-hidden" id="raffleResultCard"></div>
-
-      <p class="status-msg is-hidden" id="raffleActionMsg" role="status" aria-live="polite"></p>
+      <p class="status-msg raffle-toast is-hidden" id="raffleActionMsg" role="status" aria-live="polite"></p>
     </div>
   </div>
 
-  <script src="/cast.js?v=2.51"></script>
-  <script src="/hits.js?v=2.51"></script>
-  <script src="/app.js?v=2.51"></script>
+  <script src="/cast.js?v=2.52"></script>
+  <script src="/hits.js?v=2.52"></script>
+  <script src="/app.js?v=2.52"></script>
 </body>
 </html>

@@ -1417,8 +1417,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.51'), asset + ' cache-buster v2.51 present');
+    assert.ok(html.includes('/' + asset + '?v=2.52'), asset + ' cache-buster v2.52 present');
   }
+  assert.equal(html.includes('?v=2.51'), false, 'No stale v2.51 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.50'), false, 'No stale v2.50 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.49'), false, 'No stale v2.49 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.48'), false, 'No stale v2.48 cache-buster left in index.html');
