@@ -5,7 +5,7 @@ const crypto = require('node:crypto');
 const RAFFLE_ALGO_ID = 'SHA256-MAX-V1';
 const RAFFLE_DOMAIN_PREFIX = 'TOKEN_RANK_2026_RAFFLE_V1';
 const PRIZE_CHOICES = Object.freeze(['chatgpt_plus', 'gemini_pro']);
-const MAX_PASSPHRASE_CHARS = 120;
+const MAX_PASSPHRASE_CHARS = 200000;
 
 const ANTHROPIC_MODEL_RE = /claude|opus|sonnet|haiku|fable/i;
 const OPENAI_MODEL_RE = /gpt|o1|o3|o4|codex|openai|chatgpt|astra|sol\b|terra/i;

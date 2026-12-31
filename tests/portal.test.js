@@ -1417,12 +1417,15 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.52'), asset + ' cache-buster v2.52 present');
+    assert.ok(html.includes('/' + asset + '?v=2.55'), asset + ' cache-buster v2.55 present');
   }
+  assert.equal(html.includes('?v=2.53'), false, 'No stale v2.53 cache-buster left in index.html');
+  assert.equal(html.includes('?v=2.52'), false, 'No stale v2.52 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.51'), false, 'No stale v2.51 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.50'), false, 'No stale v2.50 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.49'), false, 'No stale v2.49 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.48'), false, 'No stale v2.48 cache-buster left in index.html');
+  assert.equal(html.includes('maxlength="120"'), false, 'No 120-char cap on raffle passphrase inputs');
   assert.equal(html.includes('?v=2.47'), false, 'No stale v2.47 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.45'), false, 'No stale v2.45 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
@@ -4489,9 +4492,10 @@ test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/aut
   assert.equal(classifyRouteLabel('/portal/api/raffle'), 'portal_raffle', 'Closed route label for /portal/api/raffle');
   assert.equal(classifyRouteLabel('/portal/api/admin/raffle/draw'), 'portal_admin', 'Admin raffle routes map to portal_admin');
 
-  // 1) Pure deterministic engine: order-independent 1/N SHA-256 max & vendor classification
+  // 1) Pure deterministic engine: order-independent 1/N SHA-256 max & vendor classification (supports multi-thousand-char passphrases)
   assert.equal(sanitizeRafflePassphrase('  跨年\t暴富\n888  '), '跨年 暴富 888');
-  assert.throws(() => sanitizeRafflePassphrase('a'.repeat(121)), { code: 'invalid_passphrase' });
+  const longSeed2500 = '跨年长口令2027🎉-'.repeat(250).trim();
+  assert.equal(sanitizeRafflePassphrase(longSeed2500), longSeed2500, 'Multi-thousand-char passphrase accepted without truncation');
   assert.throws(() => computeDeterministicRaffleDraw({ members: [] }), { code: 'empty_raffle_pool' });
 
   const pool15 = [
@@ -4824,8 +4828,8 @@ test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/aut
   await simBtn.click();
   assert.ok(collectTxt(byId.get('raffleResultCard')).includes('模拟演练 · 非正式开奖'), 'Simulation draw clearly labeled');
 
-  // Run passphrase simulation ("跨年大奖 🎉") and assert 100% bit-for-bit parity with backend computeDeterministicRaffleDraw
-  const simPhrase = '跨年大奖 🎉';
+  // Run long multi-thousand-char passphrase simulation and assert 100% bit-for-bit parity with backend computeDeterministicRaffleDraw
+  const simPhrase = '跨年大奖2027🎉-' + '群友刷屏长口令测试ABC'.repeat(160);
   const expectedSim = computeDeterministicRaffleDraw({
     members: snapVm.members,
     passphrase: simPhrase,

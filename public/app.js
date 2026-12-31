@@ -4366,12 +4366,10 @@
 
   function sanitizeSimPassphrase(raw) {
     if (typeof raw !== 'string') return '';
-    const cleaned = raw
+    return raw
       .replace(/\s+/g, ' ')
       .replace(/[\u0000-\u001F\u007F]/g, '')
       .trim();
-    const cps = Array.from(cleaned);
-    return cps.length > 120 ? cps.slice(0, 120).join('') : cleaned;
   }
 
   function readRaffleCollapsed() {
@@ -4733,6 +4731,10 @@
 
     mCtx.font = `700 22px ${FONT_SANS}`;
     const roastLines = wrapCanvasText(mCtx, roastText, INNER_W - 88);
+    const seedDisplay = String(draw.seedPublic || '--');
+    const seedPreview = seedDisplay.length > 180 ? `${seedDisplay.slice(0, 180)}...（共 ${seedDisplay.length} 字）` : seedDisplay;
+    mCtx.font = `700 17px ${FONT_MONO}`;
+    const seedLines = wrapCanvasText(mCtx, `公开种子：${seedPreview}   ｜   #1 哈希：${draw.winner.scorePrefix || '--'}`, INNER_W - 52);
     const proofFormula = `SHA-256("${draw.domainPrefix || 'TOKEN_RANK_2026_RAFFLE_V1'}|" + 公开种子 + "|" + 成员ID)`;
     mCtx.font = `700 16px ${FONT_MONO}`;
     const formulaLines = wrapCanvasText(mCtx, proofFormula, INNER_W - 80);
@@ -4742,7 +4744,7 @@
     const winnerCardH = galaTitle ? 210 : 178;
     const prizeCardH = 112 + roastLines.length * 32 + 34;
     const runnerH = draw.runnerUp ? 84 : 0;
-    const proofH = 122 + formulaLines.length * 24;
+    const proofH = 96 + seedLines.length * 25 + formulaLines.length * 24;
     const footerH = 76;
     const H = topBarH + 38 + headerH + 24 + winnerCardH + 22 + prizeCardH + (runnerH ? 20 + runnerH : 0) + 22 + proofH + footerH;
 
@@ -4879,11 +4881,14 @@
     const modeLabel = draw.seedMode === 'passphrase' ? '群友口令公开种子' : '服务端加密真随机种子';
     ctx.fillText(`公平验算凭据 · ${draw.algorithm || 'SHA256-MAX-V1'} · ${modeLabel}`, PAD + 26, y + 22);
     ctx.font = `700 17px ${FONT_MONO}`;
-    ctx.fillText(`公开种子：${draw.seedPublic || '--'}   ｜   #1 哈希：${draw.winner.scorePrefix || '--'}`, PAD + 26, y + 56);
+    seedLines.forEach((ln, li) => {
+      ctx.fillText(ln, PAD + 26, y + 54 + li * 25);
+    });
+    const formulaTop = y + 54 + seedLines.length * 25 + 10;
     ctx.fillStyle = '#52525B';
     ctx.font = `700 16px ${FONT_MONO}`;
     formulaLines.forEach((ln, li) => {
-      ctx.fillText(ln, PAD + 26, y + 90 + li * 24);
+      ctx.fillText(ln, PAD + 26, formulaTop + li * 24);
     });
     y += proofH;
 
@@ -5497,7 +5502,8 @@
       if (status === 'drawn') {
         const d = data.draw;
         const pLabel = getRafflePrizeBannerLabel(d);
-        statusBox.textContent = `当前状态：第 ${d.round} 轮已开奖 · 欧皇：${d.winner.nickname} · ${pLabel} · 种子：${d.seedPublic} ｜ 当前奖池范围：全部上榜成员共 ${poolCount} 人（含站长），每人严格 1/${Math.max(1, poolCount)} 等概率`;
+        const seedShort = (d.seedPublic && d.seedPublic.length > 80) ? `${d.seedPublic.slice(0, 80)}...（共 ${d.seedPublic.length} 字）` : d.seedPublic;
+        statusBox.textContent = `当前状态：第 ${d.round} 轮已开奖 · 欧皇：${d.winner.nickname} · ${pLabel} · 种子：${seedShort} ｜ 当前奖池范围：全部上榜成员共 ${poolCount} 人（含站长），每人严格 1/${Math.max(1, poolCount)} 等概率`;
       } else {
         statusBox.textContent = `当前状态：待正式开奖 ｜ 奖池范围：全部上榜成员共 ${poolCount} 人（含站长），每人严格 1/${Math.max(1, poolCount)} 等概率`;
       }

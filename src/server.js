@@ -1286,7 +1286,7 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
       }
       try { requireAdminAuth(req, { requireCsrf: true }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
       try {
-        const body = await readJsonPayload(req, 4096);
+        const body = await readJsonPayload(req, 1024 * 1024);
         sanitizeRafflePassphrase(body.passphrase);
         const snap = await snapshotEngine.getLatestSnapshot();
         const members = Array.isArray(snap?.members) ? snap.members : [];
