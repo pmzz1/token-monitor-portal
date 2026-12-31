@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/_ds/fonts.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/tokens.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/components.css?v=1.5.0">
-  <link rel="stylesheet" href="/style.css?v=2.45">
+  <link rel="stylesheet" href="/style.css?v=2.47">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -177,6 +177,11 @@
       <div class="zine-card carnival-card" id="quotaCarnivalCard"></div>
     </section>
 
+    <!-- Section 1.9: 2026 Year-End & December Awards Gala -->
+    <section class="gala-section is-hidden" id="yearEndGalaSection" aria-label="2026 年终与 12 月颁奖盛典">
+      <div class="zine-card gala-banner" id="yearEndGalaBanner"></div>
+    </section>
+
     <!-- Section 2: Member Leaderboard -->
     <section class="board-section" aria-label="成员用量排行榜">
       <div class="section-head">
@@ -184,6 +189,7 @@
           <h2 class="section-title">用量排行榜</h2>
           <button type="button" class="btn btn-ghost btn-compact quota-toggle-btn is-hidden" id="quotaIntelToggleBtn" aria-expanded="false" aria-controls="quotaIntelSection">额度资讯 ▾</button>
           <a class="btn btn-ghost btn-compact quota-toggle-btn" id="quotaRefLink" href="https://dot.nosleeplu.com/tokens/" target="_blank" rel="noopener noreferrer">额度参考 ↗</a>
+          <button type="button" class="btn btn-yellow btn-compact quota-toggle-btn is-hidden" id="openAwardsBtn">2026 颁奖</button>
         </div>
         <p class="section-meta" id="snapshotMeta">等待数据</p>
       </div>
@@ -439,8 +445,34 @@
     </div>
   </div>
 
-  <script src="/cast.js?v=2.45"></script>
-  <script src="/hits.js?v=2.45"></script>
-  <script src="/app.js?v=2.45"></script>
+  <!-- Modal 4: 2026 Year-End & December Awards Gala -->
+  <div class="modal-backdrop is-hidden" id="awardsModal" role="dialog" aria-modal="true" aria-labelledby="awardsModalTitle">
+    <div class="zine-card modal-box modal-wide modal-gala">
+      <div class="modal-head gala-modal-head">
+        <h2 class="modal-title" id="awardsModalTitle">TOKEN RANK 2026 年终 &amp; 12 月颁奖盛典</h2>
+        <button type="button" class="btn btn-outline btn-close" data-close="awardsModal">关闭</button>
+      </div>
+
+      <div class="gala-kpi-strip" id="galaKpiStrip"></div>
+
+      <div class="gala-tabs" role="tablist" aria-label="颁奖榜单视图">
+        <button type="button" class="period-tab is-active" role="tab" aria-selected="true" id="galaTabHeadline" data-gala-tab="headline">头牌大奖 (6)</button>
+        <button type="button" class="period-tab" role="tab" aria-selected="false" id="galaTabRoster" data-gala-tab="roster">全员封神榜 (0)</button>
+      </div>
+
+      <div id="galaPanelHeadline" class="gala-headline-grid" role="tabpanel" aria-labelledby="galaTabHeadline"></div>
+      <div id="galaPanelRoster" class="gala-roster-list is-hidden" role="tabpanel" aria-labelledby="galaTabRoster"></div>
+
+      <div class="gala-footer-actions">
+        <button type="button" class="btn btn-yellow" id="copyGalaTextBtn">复制群聊颁奖词</button>
+        <button type="button" class="btn btn-pink" id="downloadGalaPosterBtn">下载战报长图 PNG</button>
+      </div>
+      <p class="status-msg is-hidden" id="galaActionMsg" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <script src="/cast.js?v=2.47"></script>
+  <script src="/hits.js?v=2.47"></script>
+  <script src="/app.js?v=2.47"></script>
 </body>
 </html>

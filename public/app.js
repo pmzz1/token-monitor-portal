@@ -57,6 +57,12 @@
     carnivalGlobalPrimed: false,
     carnivalGlobalLikes: 0,
     carnivalPendingLikes: 0,
+    galaTab: 'headline',
+    galaCollapsed: false,
+    galaHighlightId: null,
+    galaActionTimer: null,
+    lastGalaSnapRef: null,
+    lastGalaAwards: null,
     lastLiveHash: '',
     lastLeaderboardEtag: '',
     sse: null,
@@ -933,8 +939,28 @@
   function buildMemberDrawerElement(m, pKey, snap) {
     const mp = m.periods[pKey];
     const expandKey = `${m.id}:${pKey}`;
+    const galaAwards = compute2026Awards(snap);
+    const memberAward = galaAwards ? galaAwards.rosterById.get(m.id) : null;
+
+    function makeDrawerTrophyChip() {
+      if (!memberAward) return null;
+      const chip = el('button', 'drawer-trophy-btn');
+      chip.type = 'button';
+      chip.dataset.drawerAction = 'open-award';
+      chip.append(
+        el('span', 'drawer-trophy-main', `🏆 2026 授勋：${memberAward.title}`),
+        el('span', 'drawer-trophy-link', '查看颁奖台 ↗')
+      );
+      chip.addEventListener('click', () => {
+        openAwardsModal('roster', m.id);
+      });
+      return chip;
+    }
+
     if (pKey === 'allTime') {
       const drawer = el('div', 'member-drawer member-drawer-alltime');
+      const trophyChip = makeDrawerTrophyChip();
+      if (trophyChip) drawer.appendChild(trophyChip);
       if (!mp.models || mp.models.length === 0) {
         drawer.appendChild(el('p', 'muted-text', '暂无模型记录'));
       } else {
@@ -996,6 +1022,8 @@
     }
 
     const drawer = el('div', 'member-drawer');
+    const trophyChip = makeDrawerTrophyChip();
+    if (trophyChip) drawer.appendChild(trophyChip);
     const leftCol = el('div');
     leftCol.appendChild(el('h3', 'drawer-block-title', '主力模型用量分布'));
     if (!mp.models || mp.models.length === 0) {
@@ -1084,12 +1112,14 @@
     const mp = m.periods[pKey];
     const expandKey = `${m.id}:${pKey}`;
     const showAll = state.expandedMemberModels.has(expandKey) ? '1' : '0';
+    const galaAwards = compute2026Awards(snap);
+    const awardTitle = galaAwards && galaAwards.rosterById.has(m.id) ? galaAwards.rosterById.get(m.id).title : '';
     if (pKey === 'allTime') {
-      return `allTime|${showAll}|${JSON.stringify(mp)}`;
+      return `allTime|${showAll}|${awardTitle}|${JSON.stringify(mp)}`;
     }
     const spec = getTrendChartSpec(m, pKey, snap);
     const selKey = state.selectedChartDayByMember.get(`${m.id}:${pKey}:${spec.rangeId}`) || '';
-    return `${pKey}|${showAll}|${spec.rangeId}|${selKey}|${m.historyState || ''}|${JSON.stringify(mp)}|${JSON.stringify(spec.items)}`;
+    return `${pKey}|${showAll}|${awardTitle}|${spec.rangeId}|${selKey}|${m.historyState || ''}|${JSON.stringify(mp)}|${JSON.stringify(spec.items)}`;
   }
 
   function captureDrawerFocusDescriptor(drawer) {
@@ -1282,6 +1312,9 @@
         }
       });
     }
+
+    // Section 1.9: 2026 Year-End & December Awards Gala
+    renderYearEndGala(snap);
 
     // Section 3: Site-wide model breakdown
     const siteCard = document.getElementById('siteModelsCard');
@@ -3036,6 +3069,1151 @@
       // Keep previously rendered quota carnival state if network blips
     }
   }
+
+  // --- 2026 Year-End & December Awards Gala ---
+  const GALA_COLLAPSED_KEY = 'token-rank:gala2026:collapsed';
+  const DEC_2026_DAILY_BASELINE = {"owner":{"10":["417752715","185332281"],"11":["29483497","13108362"],"12":["12258110","21557329"],"13":["41205603","19607198"],"14":["136857480","70307723"],"15":["88461889","63091052"],"16":["917619867","505259093"],"17":["447836936","184484315"],"18":["197672277","74469350"],"19":["166893690","72603835"],"20":["201645743","137721653"],"21":["25486872","23803999"],"22":["19902509","21587275"],"23":["238924667","102906810"],"24":["96849658","40067080"],"25":["16330023","8699646"],"26":["502345072","300238894"],"28":["122166624","87799063"],"29":["156106116","223733410"],"30":["1973991405","8771428024"],"31":["1013202347","4449421083"],"02":["257076663","98687214"],"03":["397621159","144144987"],"04":["196983720","103305311"],"05":["243316813","118113892"],"06":["272158922","159382737"],"07":["327615282","175300568"],"08":["439798291","283344771"],"09":["556103479","189642263"]},"u_58ba9a979e7d08567e67":{"10":["242858354","154256576"],"11":["802573325","780665172"],"12":["481247811","385329460"],"13":["1324473604","1178043603"],"14":["356654708","210469312"],"15":["485947065","303076394"],"16":["959591752","548040163"],"17":["1141343912","776331555"],"18":["1691087122","836038667"],"19":["1813218103","885467126"],"20":["1437844596","767862963"],"21":["1446375111","757824221"],"22":["490853619","163444609"],"23":["233039857","105807312"],"24":["127548249","54140238"],"25":["41349622","24512071"],"26":["262011384","133543339"],"27":["244652491","96145186"],"28":["15573638","9521955"],"29":["8594511","3949148"],"30":["113848816","57849001"],"02":["487706063","294647204"],"03":["1710934764","967160936"],"04":["523372778","268338954"],"05":["602770338","331609667"],"06":["133503708","48037778"],"07":["146925311","56070629"],"08":["222328400","84426301"],"09":["133909383","52395848"]},"u_e3e3f64e4d337604cfe2":{"10":["23978772","15668795"],"11":["41371080","35119061"],"12":["31715644","12345808"],"13":["20248701","18660641"],"14":["12967386","10058048"],"15":["10602436","3445031"],"16":["67326217","26533576"],"17":["57714605","29188296"],"18":["49283741","12254232"],"19":["3861206","2926873"],"21":["3962846","3101116"],"22":["108199","441420"],"23":["19593601","14053505"],"24":["16697946","6712391"],"25":["49104608","27159107"],"27":["44689298","28114588"],"28":["14841719","10016824"],"03":["2471302","0"],"04":["5659541","42686"],"07":["939248","0"],"08":["4543414","3220646"],"09":["39189987","24715062"]},"u_0d55b575bbc01b4887ec":{"10":["1489323","2366012"],"11":["161559904","83096121"],"12":["6717388","7747192"],"13":["223313309","127532775"],"15":["6801446","1959206"],"16":["17878934","9775685"],"18":["186770515","135772260"],"21":["492560","2045376"],"22":["49650686","46761033"],"24":["27369195","17555314"],"25":["174602992","99742950"],"29":["14721404","17361101"],"30":["2307321","9547663"],"31":["15095527","21799059"],"03":["63124","53427"],"04":["12436455","10917407"],"06":["160186","495184"],"07":["98285690","48195552"],"08":["65215819","40453066"]},"u_9948bf7778eb48b8f95c":{"10":["304816736","119742802"],"11":["199364278","100220881"],"12":["474306993","170040102"],"13":["543790868","283507575"],"14":["797810540","391772405"],"15":["351596210","235341597"],"16":["932126473","584778042"],"17":["355032150","188129264"],"18":["227028141","133478446"],"19":["1025621024","475999079"],"20":["735282989","340735939"],"21":["182731651","104933680"],"22":["596262638","317719181"],"24":["1248696444","640404902"],"25":["612979597","383798847"],"26":["715827642","436981121"],"27":["703025406","401442170"],"28":["118487279","74131092"],"29":["556123141","300003799"],"30":["86097108","50372294"],"02":["49362155","25260103"],"03":["160793560","65731273"],"04":["223213199","99578743"],"05":["8925542","3955870"],"06":["262100120","174380908"],"07":["86025276","43466551"],"08":["281361252","144084233"],"09":["158487019","73016979"]},"u_39b4681fa45856da9749":{"10":["14364938","11047243"],"13":["51569462","18521160"],"14":["92812801","55181268"],"15":["37287433","18148355"],"16":["17420516","4944473"],"17":["65366282","79398261"],"18":["12955163","2916530"],"20":["64499693","21301532"],"21":["135882229","83510279"],"22":["99720275","52635821"],"23":["120412537","76054217"],"24":["11577036","5137233"],"25":["153380189","82925431"],"26":["365136022","135988693"],"27":["8811823","3492851"],"28":["169992102","65879549"],"29":["118440817","57609356"],"30":["111929367","47455357"],"31":["20462027","5147698"],"02":["45629185","26069727"],"03":["57828203","39073044"],"04":["10087696","4946152"],"05":["27874082","18021065"],"06":["46934249","20470596"],"07":["125276014","51269046"],"08":["48583487","25058349"],"09":["75129178","30412039"]},"u_44227fb283449a3d3008":{"11":["69970281","18713056"],"12":["76764669","27022448"],"13":["8385930","2423898"],"14":["28459613","9048697"],"15":["73404784","8537214"],"16":["87840521","23343974"],"17":["23292951","14802239"],"18":["2674880","3056619"],"19":["23508886","15020745"],"20":["10474368","7753280"],"21":["21352647","12583732"],"22":["8612570","11363238"],"23":["2552252","2338494"],"24":["4554585","1432673"],"25":["4940568","8200413"],"26":["5679787","1723867"],"28":["53884610","16410588"],"02":["2331616","894516"],"03":["13851158","4007976"],"04":["3213238","869414"],"05":["17986242","6402410"],"06":["2070009","1620916"],"09":["28844257","7259807"]},"u_0f94149163544ee448dd":{"10":["1256809","1497304"],"14":["41322","141048"],"15":["883932","668236"],"17":["6762486","2454865"],"22":["6000778","3750386"],"23":["10560691","6198931"],"24":["18555251","12048714"],"25":["13088549","5839238"],"28":["2967851","1406376"],"29":["11211700","5656538"],"30":["17285733","12763903"],"02":["11904437","8736707"],"03":["6924394","6171025"],"04":["3054934","1131615"],"07":["5791517","3584242"],"08":["4790215","3044026"]},"u_335f8a4a00a3e443113f":{"10":["30705066","7453862"],"11":["8010449","1899340"],"14":["1832905","1757440"],"15":["15090","4925"],"16":["8937430","7987005"],"17":["6761780","5367937"],"18":["180872904","24449900"],"19":["79060466","7724536"],"20":["9785673","6287501"],"21":["32255960","20508896"],"22":["31919993","20364834"],"23":["16138760","11379650"],"24":["783831","1221449"],"25":["439215","987121"],"02":["4415184","964580"],"03":["58058187","18870473"],"04":["109476768","29882697"],"07":["23549986","9434823"],"09":["2060150","791742"]},"u_7f8354d9cc3ce56ecca3":{"12":["67965251","9588547"],"14":["70990439","70867876"],"15":["129631775","125070143"],"16":["175650160","173544653"],"17":["103253844","84809317"],"18":["313419880","164507570"],"19":["834752419","427315523"],"20":["1114745895","657422914"],"21":["518772657","330226787"],"22":["194543879","94450975"],"23":["276081243","131577640"],"24":["319252639","163913182"],"25":["246457487","115589103"],"26":["703705701","360924760"],"27":["2152283219","1060920683"],"28":["1722368418","815214835"],"29":["1671483096","808975990"],"30":["1118754646","561907539"],"31":["524699864","259343068"],"06":["102422460","19622091"]},"u_4b5c233ddca903bf6c18":{"18":["18380543","8679294"],"19":["94772911","43775386"],"20":["34808166","29030822"],"21":["14532995","11111790"],"23":["6745473","5559682"],"24":["1107785","969130"],"25":["59682071","38528563"],"26":["8005006","5570221"],"27":["1079580","1557334"],"28":["3224908","3738611"],"29":["36937732","29429579"],"30":["43940259","31961095"],"04":["3105196","931306"]},"u_a7f776bb98c8195f8f6c":{"10":["19024414","7263144"],"11":["7845345","5732179"],"13":["26509566","23632655"],"14":["5105188","6383956"],"15":["10586479","13189371"],"17":["4953045","7684835"],"18":["14587954","19622897"],"19":["42206964","49053112"],"20":["2846052","4972564"],"21":["42473230","26875804"],"22":["48657671","25882288"],"23":["23085209","14873320"],"24":["8175441","6894293"],"25":["26405889","11756490"],"26":["8139036","6326148"],"27":["3655788","1609128"],"02":["4245586","1689534"],"03":["2312126","1523803"],"04":["25880039","11952820"],"05":["33194107","15585290"],"06":["15014979","9303407"],"07":["33786981","18367172"],"08":["36362572","19563590"],"09":["1753802","507470"]},"u_2eb57ee7f21f225c27b2":{"10":["10326959","2192687"],"11":["7823423","5950516"],"12":["356134","535467"],"13":["473248","597707"],"14":["521477","657821"],"15":["3149270","2853433"],"16":["655359","920714"],"17":["1615056","2029150"],"18":["2279892","2004947"],"19":["3840849","3500252"],"20":["163845825","84689241"],"21":["214852858","188319051"],"22":["127310182","11333928"],"23":["203475202","18505275"],"24":["7607566","701878"],"25":["16736948","377854"],"26":["217845834","4686919"],"27":["11403354","376266"],"28":["6789156","263937"],"29":["15004497","450615"],"30":["117322813","2007926"],"09":["4721579","798253"]},"u_1fdc449e52893b30d3a6":{"10":["765719","1161875"],"11":["75214699","29154685"],"14":["702749","1619793"],"15":["123320616","75322709"],"16":["77659448","28977439"],"17":["75830583","30568812"],"18":["117796029","44064911"],"20":["241938536","195018768"],"21":["86947606","80734471"],"22":["33574838","25094665"],"23":["14508413","8117511"],"24":["41144782","28421020"],"25":["62628918","33785531"],"26":["18332666","12516174"],"27":["134277149","79652761"],"28":["71478058","41490048"],"29":["124058324","54440336"],"30":["92068813","44928141"],"02":["600635","1518218"],"03":["2861002","5193017"],"04":["25688143","20357762"],"05":["1501930","1461117"],"07":["101761232","30368123"],"08":["51584540","34892917"],"09":["9380814","5038976"]},"u_237c73421fae1e09e03a":{"13":["7445885","9900525"],"14":["78932127","47041740"],"16":["22413127","23444284"],"17":["4779774","9891053"],"18":["6206085","3854263"],"21":["2592024","2121447"],"22":["63963614","27282830"],"23":["29215482","16407535"],"24":["2818862","3040399"],"25":["36659988","18247489"],"28":["18210464","12646259"],"29":["49866921","25530919"],"30":["1279285","932997"]}};
+
+  const CURATED_ROSTER_TITLES = {
+    u_58ba9a979e7d08567e67: {
+      title: '2026 年度 & 12 月双冠霸主',
+      roast: '全年狂吞全站四成算力，连续 10 个月一路暴涨的算力永动机。'
+    },
+    u_7f8354d9cc3ce56ecca3: {
+      title: '单日核爆王 · OpenAI 纯血铁卫',
+      roast: (e) => `100% 纯血 OpenAI/Codex 信仰，${e.maxTokDay ? fmtShortDate(e.maxTokDay.date) : '12-27'} 单日 ${e.maxTokDay ? formatTokensDisplay(e.maxTokDay.tokens.toString()) : '2.15B'} 轰穿月度极值。`
+    },
+    u_9948bf7778eb48b8f95c: {
+      title: '御三家端水宗师 · 平安夜肝帝',
+      roast: (e) => `42% / 29% / 29% 教科书级雨露均沾，平安夜单日狂飙 ${e.maxTokDay ? formatTokensDisplay(e.maxTokDay.tokens.toString()) : '1.24B'}。`
+    },
+    owner: {
+      title: '12 月钞能力氪金王 · 五机总司令',
+      roast: (e) => `五机齐开猛灌 opus6.3 与 carbon，12 月 ${fmtUsdCompact(e.decCostMicro)} 账单冠绝全场。`
+    },
+    u_39b4681fa45856da9749: {
+      title: 'Google 首席野生护法',
+      roast: '12 月活跃 27 天，Gemini 阵营独占 89%，把 neon 盘出包浆。'
+    },
+    u_1fdc449e52893b30d3a6: {
+      title: '三栖全栈混编特种兵',
+      roast: '3 台主力机跨 9 个月联合作战，GPT 与 Gemini 全型号立体调度。'
+    },
+    u_44227fb283449a3d3008: {
+      title: 'Sol 系定海神针',
+      roast: '连续 6 个月稳如节拍器，专注盘透 gpt-5.6 / 6.1 / 6.2-sol 三代主力。'
+    },
+    u_0d55b575bbc01b4887ec: {
+      title: '双子星对称冲刺黑马',
+      roast: '12 月一脚油门干出全年近八成算力，neon 与 carbon 近乎 1:1 对称双持。'
+    },
+    u_e3e3f64e4d337604cfe2: {
+      title: '跨代换血老船长',
+      roast: '5 月 gpt-5.5 初代元老，年末 98% 算力果断换装 Gemini 4 全家桶。'
+    },
+    u_2eb57ee7f21f225c27b2: {
+      title: 'DeepSeek 省钱仙人',
+      roast: (e) => `十亿俱乐部里花出百亿补贴价，${formatTokensDisplay(e.decTokens.toString())} 仅 ${fmtUsdCompact(e.decCostMicro)}，22 天连签不断。`
+    },
+    u_335f8a4a00a3e443113f: {
+      title: '三分天下精算师',
+      roast: '两月速通十亿俱乐部，6.2-sol / 6.3-astra / deepseek-flash 严丝合缝三等分。'
+    },
+    u_4b5c233ddca903bf6c18: {
+      title: '周末修仙大居士',
+      roast: '周末 Token 占比 42.5% 全站第一，一到周六周日就开启闭关顿悟模式。'
+    },
+    u_a7f776bb98c8195f8f6c: {
+      title: '日更打卡养生标兵',
+      roast: '12 月高频出勤 24 天，单日峰值克制在 48.7M，细水长流绝不暴饮暴食。'
+    },
+    u_237c73421fae1e09e03a: {
+      title: '压哨双机新星 · 准点下班侠',
+      roast: (e) => `12 月双机出道即轰 ${formatTokensDisplay(e.decTokens.toString())}，周末占比仅 ${e.weekendPct.toFixed(1)}%，严守工作日编码纪律。`
+    },
+    u_0f94149163544ee448dd: {
+      title: '周末 0% 反内卷天花板',
+      roast: '16 个活跃日周末占比严格 0.0%，周五下班准时神隐的护肝模范。'
+    }
+  };
+
+  const CURATED_HEADLINE_IDS = [
+    'u_58ba9a979e7d08567e67',
+    'owner',
+    'u_7f8354d9cc3ce56ecca3',
+    'u_9948bf7778eb48b8f95c',
+    'u_2eb57ee7f21f225c27b2',
+    'u_0f94149163544ee448dd',
+    'u_237c73421fae1e09e03a'
+  ];
+
+  function readGalaCollapsed() {
+    try {
+      return localStorage.getItem(GALA_COLLAPSED_KEY) === '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function writeGalaCollapsed(flag) {
+    try {
+      if (flag) localStorage.setItem(GALA_COLLAPSED_KEY, '1');
+      else localStorage.removeItem(GALA_COLLAPSED_KEY);
+    } catch (_) {}
+  }
+
+  function parseBigIntSafe(val) {
+    try {
+      if (typeof val === 'bigint') return val;
+      if (val === null || val === undefined || val === '') return 0n;
+      return BigInt(String(val));
+    } catch (_) {
+      return 0n;
+    }
+  }
+
+  function fmtShortDate(dateKey) {
+    const s = String(dateKey || '');
+    return s.length >= 10 ? s.slice(5) : s;
+  }
+
+  function fmtUsdCompact(microBig) {
+    const v = parseBigIntSafe(microBig);
+    const centsTotal = (v + 5_000n) / 10_000n;
+    const dWhole = centsTotal / 100n;
+    const dFrac = (centsTotal % 100n).toString().padStart(2, '0');
+    if (dWhole >= 1000n && dFrac === '00') {
+      return `$${formatBigIntWithCommas(dWhole)}`;
+    }
+    return `$${formatBigIntWithCommas(dWhole)}.${dFrac}`;
+  }
+
+  function mergeModelListIntoMap(targetMap, models) {
+    for (const item of (Array.isArray(models) ? models : [])) {
+      const name = String(item && item.name || '').trim();
+      if (!name) continue;
+      const t = parseBigIntSafe(item.totalTokens);
+      const c = parseBigIntSafe(item.costMicroUsd);
+      if (t <= 0n && c <= 0n) continue;
+      const prev = targetMap.get(name) || { name, totalTokens: 0n, costMicroUsd: 0n };
+      prev.totalTokens += t;
+      prev.costMicroUsd += c;
+      targetMap.set(name, prev);
+    }
+  }
+
+  function mapToSortedModels(modelMap) {
+    return Array.from(modelMap.values())
+      .filter((x) => x.totalTokens > 0n)
+      .sort((a, b) => (b.totalTokens > a.totalTokens ? 1 : b.totalTokens < a.totalTokens ? -1 : a.name.localeCompare(b.name)))
+      .map((x) => ({
+        name: x.name,
+        totalTokens: x.totalTokens.toString(),
+        costMicroUsd: x.costMicroUsd.toString()
+      }));
+  }
+
+  function computeVendorTop(models) {
+    const byV = new Map();
+    let total = 0n;
+    for (const item of (Array.isArray(models) ? models : [])) {
+      const t = parseBigIntSafe(item && item.totalTokens);
+      if (t <= 0n) continue;
+      const v = resolveAiVendor(item.name);
+      const cur = byV.get(v.id) || { vendor: v, tok: 0n };
+      cur.tok += t;
+      byV.set(v.id, cur);
+      total += t;
+    }
+    if (total <= 0n || byV.size === 0) return { id: 'other', label: 'Other', pct: 0 };
+    const top = Array.from(byV.values()).sort((a, b) => (b.tok > a.tok ? 1 : b.tok < a.tok ? -1 : 0))[0];
+    return {
+      id: top.vendor.id,
+      label: top.vendor.label,
+      pct: Number((top.tok * 1000n) / total) / 10
+    };
+  }
+
+  function buildDynamicMemberAward(entry) {
+    const tokStr = formatTokensDisplay(entry.yearTokens.toString());
+    const decTokStr = formatTokensDisplay(entry.decTokens.toString());
+    const decCostStr = fmtUsdCompact(entry.decCostMicro);
+    if (entry.yearTokens >= 1_000_000_000n) {
+      return {
+        title: '十亿算力先锋',
+        roast: `2026 全年轰出 ${tokStr}，12 月收官 ${decTokStr}（${decCostStr}），主力 ${entry.topVendor.label}。`
+      };
+    }
+    if (entry.deviceCount >= 2) {
+      return {
+        title: '多机协同先锋',
+        roast: `${entry.deviceCount} 台设备并肩作战，全年累计 ${tokStr}，12 月活跃 ${entry.decActiveDays} 天。`
+      };
+    }
+    if (entry.decActiveDays >= 15) {
+      return {
+        title: '年末全勤标兵',
+        roast: `12 月打卡 ${entry.decActiveDays} 天贡献 ${decTokStr}，稳步推进年度算力版图。`
+      };
+    }
+    return {
+      title: '2026 算力新锐',
+      roast: `全年累计 ${tokStr}，12 月收官 ${decTokStr}（${decCostStr}），火力全开蓄势待发。`
+    };
+  }
+
+  function compute2026Awards(snap) {
+    if (!snap || !Array.isArray(snap.members) || snap.members.length === 0) return null;
+    if (state.lastGalaSnapRef === snap && state.lastGalaAwards) return state.lastGalaAwards;
+
+    const todayStr = String(snap.shanghaiToday || '');
+    const monthStr = String(snap.shanghaiMonth || '');
+    const isStill2026 = todayStr.startsWith('2026-');
+    const isDec2026 = monthStr === '2026-12';
+
+    const entries = [];
+    const byId = new Map();
+    let siteYearTokens = 0n;
+    let siteYearCostMicro = 0n;
+    let siteDecTokens = 0n;
+    let siteDecCostMicro = 0n;
+
+    for (const m of snap.members) {
+      if (!m || !m.id) continue;
+      const monthly = Array.isArray(m.monthly24) ? m.monthly24 : [];
+      const y26Buckets = monthly.filter((x) => x && String(x.month || '').startsWith('2026-'));
+
+      let yearTokens = 0n;
+      let yearCostMicro = 0n;
+      let activeMonths = 0;
+      let firstMonth = null;
+      let peakMonth = null;
+      const yearModelMap = new Map();
+
+      for (const b of y26Buckets) {
+        const bt = parseBigIntSafe(b.totalTokens);
+        const bc = parseBigIntSafe(b.costMicroUsd);
+        yearTokens += bt;
+        yearCostMicro += bc;
+        if (bt > 0n) {
+          activeMonths += 1;
+          if (!firstMonth || b.month < firstMonth) firstMonth = b.month;
+          if (!peakMonth || bt > peakMonth.tokens) {
+            peakMonth = { month: b.month, tokens: bt, costMicro: bc };
+          }
+        }
+        mergeModelListIntoMap(yearModelMap, b.models);
+      }
+
+      const allTimeP = m.periods && m.periods.allTime ? m.periods.allTime : null;
+      const allTimeTok = allTimeP ? parseBigIntSafe(allTimeP.totalTokens) : 0n;
+      const allTimeCost = allTimeP ? parseBigIntSafe(allTimeP.costMicroUsd) : 0n;
+
+      if (yearTokens <= 0n && isStill2026 && allTimeP) {
+        yearTokens = allTimeTok;
+        yearCostMicro = allTimeCost;
+        if (allTimeTok > 0n) {
+          activeMonths = Math.max(activeMonths, 1);
+          if (!firstMonth) firstMonth = monthStr || '2026-12';
+          if (!peakMonth) peakMonth = { month: monthStr || '2026-12', tokens: allTimeTok, costMicro: allTimeCost };
+        }
+        mergeModelListIntoMap(yearModelMap, allTimeP.models);
+      } else if (isStill2026 && allTimeP) {
+        if (allTimeTok > yearTokens) {
+          yearTokens = allTimeTok;
+          if (yearModelMap.size === 0 && Array.isArray(allTimeP.models)) {
+            mergeModelListIntoMap(yearModelMap, allTimeP.models);
+          }
+        }
+        if (allTimeCost > yearCostMicro) {
+          yearCostMicro = allTimeCost;
+        }
+      }
+      const yearModels = mapToSortedModels(yearModelMap);
+
+      // December 2026 rollover-proof stats
+      const decBucket = monthly.find((x) => x && x.month === '2026-12') || null;
+      let decTokens = decBucket ? parseBigIntSafe(decBucket.totalTokens) : 0n;
+      let decCostMicro = decBucket ? parseBigIntSafe(decBucket.costMicroUsd) : 0n;
+      let decModels = decBucket && Array.isArray(decBucket.models) ? decBucket.models : [];
+
+      if (isDec2026 && m.periods && m.periods.month) {
+        const liveMonth = m.periods.month;
+        const liveTok = parseBigIntSafe(liveMonth.totalTokens);
+        const liveCost = parseBigIntSafe(liveMonth.costMicroUsd);
+        if (liveTok > decTokens || (liveTok === decTokens && liveCost > decCostMicro)) {
+          decTokens = liveTok;
+          decCostMicro = liveCost;
+          decModels = Array.isArray(liveMonth.models) ? liveMonth.models : decModels;
+        }
+      }
+
+      // December 2026 daily baseline merged with live daily30
+      const decDailyMap = new Map();
+      const baseDays = DEC_2026_DAILY_BASELINE[m.id];
+      if (baseDays && typeof baseDays === 'object') {
+        for (const dd of Object.keys(baseDays)) {
+          const pair = baseDays[dd];
+          if (!Array.isArray(pair) || pair.length < 2) continue;
+          const dateKey = `2026-12-${String(dd).padStart(2, '0')}`;
+          decDailyMap.set(dateKey, {
+            date: dateKey,
+            tokens: parseBigIntSafe(pair[0]),
+            costMicro: parseBigIntSafe(pair[1])
+          });
+        }
+      }
+      if (Array.isArray(m.daily30)) {
+        for (const d of m.daily30) {
+          const dk = String(d && d.date || '');
+          if (!dk.startsWith('2026-12-')) continue;
+          const lt = parseBigIntSafe(d.totalTokens);
+          const lc = parseBigIntSafe(d.costMicroUsd);
+          const prev = decDailyMap.get(dk);
+          if (prev) {
+            decDailyMap.set(dk, {
+              date: dk,
+              tokens: lt > prev.tokens ? lt : prev.tokens,
+              costMicro: lc > prev.costMicro ? lc : prev.costMicro
+            });
+          } else if (lt > 0n || lc > 0n) {
+            decDailyMap.set(dk, { date: dk, tokens: lt, costMicro: lc });
+          }
+        }
+      }
+
+      let decActiveDays = 0;
+      let maxTokDay = null;
+      let maxCostDay = null;
+      let totalDecDailyTok = 0n;
+      let weekendTok = 0n;
+      for (const item of decDailyMap.values()) {
+        if (item.tokens > 0n) {
+          decActiveDays += 1;
+          totalDecDailyTok += item.tokens;
+          const dayNum = Number(item.date.slice(8, 10));
+          if (Number.isFinite(dayNum) && dayNum >= 1 && dayNum <= 31) {
+            const dow = new Date(Date.UTC(2026, 11, dayNum)).getUTCDay();
+            if (dow === 0 || dow === 6) weekendTok += item.tokens;
+          }
+        }
+        if (!maxTokDay || item.tokens > maxTokDay.tokens) maxTokDay = item;
+        if (!maxCostDay || item.costMicro > maxCostDay.costMicro) maxCostDay = item;
+      }
+      const weekendPct = totalDecDailyTok > 0n
+        ? Number((weekendTok * 1000n) / totalDecDailyTok) / 10
+        : 0;
+
+      const deviceCount = Math.max(0, Number(m.deviceCount || 0) || 0);
+      const topVendor = computeVendorTop(decModels.length > 0 ? decModels : yearModels);
+      const curated = CURATED_ROSTER_TITLES[m.id] || null;
+
+      const entry = {
+        id: m.id,
+        nickname: String(m.nickname || m.id),
+        avatarColor: m.avatarColor || '#FF4D9D',
+        avatarUrl: m.avatarUrl || '',
+        deviceCount,
+        yearTokens,
+        yearCostMicro,
+        activeMonths,
+        firstMonth,
+        peakMonth,
+        yearModels,
+        decTokens,
+        decCostMicro,
+        decModels,
+        decActiveDays,
+        maxTokDay,
+        maxCostDay,
+        weekendPct,
+        topVendor,
+        title: '',
+        roast: ''
+      };
+      if (curated) {
+        entry.title = curated.title;
+        entry.roast = typeof curated.roast === 'function' ? curated.roast(entry) : curated.roast;
+      } else {
+        const dyn = buildDynamicMemberAward(entry);
+        entry.title = dyn.title;
+        entry.roast = dyn.roast;
+      }
+
+      siteYearTokens += yearTokens;
+      siteYearCostMicro += yearCostMicro;
+      siteDecTokens += decTokens;
+      siteDecCostMicro += decCostMicro;
+      entries.push(entry);
+      byId.set(entry.id, entry);
+    }
+
+    entries.sort((a, b) => {
+      if (b.yearTokens !== a.yearTokens) return b.yearTokens > a.yearTokens ? 1 : -1;
+      if (b.decTokens !== a.decTokens) return b.decTokens > a.decTokens ? 1 : -1;
+      return a.nickname.localeCompare(b.nickname);
+    });
+    entries.forEach((e, idx) => { e.rank = idx + 1; });
+
+    // Build headline awards (curated if >= 3 curated members exist, else dynamic)
+    const curatedMatches = CURATED_HEADLINE_IDS.filter((id) => byId.has(id)).length;
+    const headline = [];
+
+    if (curatedMatches >= 3) {
+      const mHhh = byId.get('u_58ba9a979e7d08567e67');
+      if (mHhh) {
+        headline.push({
+          key: 'annual-champ',
+          title: '2026 年度总霸主 & 12 月流量双冠王',
+          accent: 'red',
+          winners: [mHhh],
+          stat: `全年 ${formatTokensDisplay(mHhh.yearTokens.toString())} (${fmtUsdCompact(mHhh.yearCostMicro)}) · 12月 ${formatTokensDisplay(mHhh.decTokens.toString())}`,
+          roast: '一人干出全站四成吞吐量，从 3 月一路十连涨杀穿 12 月——Token 粉碎机本机，大模型发电厂荣誉股东。'
+        });
+      }
+      const mOwner = byId.get('owner');
+      if (mOwner) {
+        const maxDayCost = mOwner.maxCostDay ? fmtUsdCompact(mOwner.maxCostDay.costMicro) : '$0.00';
+        const devLabel = mOwner.deviceCount > 0 ? mOwner.deviceCount : 5;
+        headline.push({
+          key: 'whale-king',
+          title: '12 月钞能力氪金王 & 五机总司令',
+          accent: 'pink',
+          winners: [mOwner],
+          stat: `12月账单 ${fmtUsdCompact(mOwner.decCostMicro)} · 单日最高 ${maxDayCost} · ${devLabel} 机联战`,
+          roast: 'Token 数排第四，账单直接干穿天花板！五台设备满载猛灌 opus6.3 与 gemini-4-carbon，别人按斤批发，站长只点刺身头盘。'
+        });
+      }
+      const mZhang = byId.get('u_7f8354d9cc3ce56ecca3');
+      if (mZhang) {
+        const peakStr = mZhang.maxTokDay
+          ? `${fmtShortDate(mZhang.maxTokDay.date)} 单日 ${formatTokensDisplay(mZhang.maxTokDay.tokens.toString())}`
+          : '12-27 单日 2.15B';
+        headline.push({
+          key: 'burst-king',
+          title: '单日核爆纪录王 & OpenAI 纯血死忠',
+          accent: 'yellow',
+          winners: [mZhang],
+          stat: `全年 ${formatTokensDisplay(mZhang.yearTokens.toString())} · ${peakStr} · OpenAI 100%`,
+          roast: '全年近三百亿 Token 一滴 Claude 和 Gemini 都不沾，纯度 100% 的奥特曼铁卫；一出手单日 2.15B 原地升起蘑菇云。'
+        });
+      }
+      const mDreamer = byId.get('u_9948bf7778eb48b8f95c');
+      if (mDreamer) {
+        const peakStr = mDreamer.maxTokDay
+          ? `${fmtShortDate(mDreamer.maxTokDay.date)} 峰值 ${formatTokensDisplay(mDreamer.maxTokDay.tokens.toString())}`
+          : '12-24 峰值 1.25B';
+        headline.push({
+          key: 'balancer',
+          title: '御三家端水宗师 & 平安夜肝帝',
+          accent: 'blue',
+          winners: [mDreamer],
+          stat: `全年 ${formatTokensDisplay(mDreamer.yearTokens.toString())} · 12月 42/29/29 黄金配比 · ${peakStr}`,
+          roast: 'OpenAI、Gemini、Claude 三大家族雨露均沾，配比精准得像拿游标卡尺量过；别人在平安夜吃苹果，他在平安夜喂饱了硅谷三巨头。'
+        });
+      }
+      const mOwlish = byId.get('u_2eb57ee7f21f225c27b2');
+      if (mOwlish) {
+        headline.push({
+          key: 'frugal-sage',
+          title: 'DeepSeek 省钱仙人（极致性价比奖）',
+          accent: 'green',
+          winners: [mOwlish],
+          stat: `12月 ${formatTokensDisplay(mOwlish.decTokens.toString())} 仅花 ${fmtUsdCompact(mOwlish.decCostMicro)} · 12-26 刷 218M 仅 $4.69`,
+          roast: '堂堂十亿 Token 俱乐部成员，硬是刷出了百亿补贴批发价——别人烧的是美刀，他把 deepseek-v4.1-flash 盘出了省钱艺术。'
+        });
+      }
+      const mAyi = byId.get('u_0f94149163544ee448dd');
+      const mUranus = byId.get('u_237c73421fae1e09e03a');
+      const chillWinners = [mAyi, mUranus].filter(Boolean);
+      if (chillWinners.length > 0) {
+        const chillStat = chillWinners
+          .map((w) => `${w.nickname} 周末 ${w.weekendPct.toFixed(1)}%`)
+          .join(' · ');
+        headline.push({
+          key: 'work-life-balance',
+          title: '反内卷护肝模范（双侠联席）',
+          accent: 'cyan',
+          winners: chillWinners,
+          stat: chillStat,
+          roast: '工作日键盘冒火星，周五下班准时拔网线神隐；在算力狂飙的修罗场里，硬生生守住了人类健康作息的最后防线。'
+        });
+      }
+    } else if (entries.length > 0) {
+      const topYear = entries[0];
+      headline.push({
+        key: 'annual-champ',
+        title: '年度算力霸主',
+        accent: 'red',
+        winners: [topYear],
+        stat: `全年 ${formatTokensDisplay(topYear.yearTokens.toString())} (${fmtUsdCompact(topYear.yearCostMicro)}) · 12月 ${formatTokensDisplay(topYear.decTokens.toString())}`,
+        roast: `稳坐年度算力头把交椅，全年吞吐 ${formatTokensDisplay(topYear.yearTokens.toString())}，12 月收官依旧火力全开。`
+      });
+      const topCost = [...entries].sort((a, b) => (b.decCostMicro > a.decCostMicro ? 1 : b.decCostMicro < a.decCostMicro ? -1 : 0))[0];
+      if (topCost) {
+        headline.push({
+          key: 'whale-king',
+          title: '12 月钞能力氪金王',
+          accent: 'pink',
+          winners: [topCost],
+          stat: `12月账单 ${fmtUsdCompact(topCost.decCostMicro)} · 12月 ${formatTokensDisplay(topCost.decTokens.toString())}`,
+          roast: `12 月账单 ${fmtUsdCompact(topCost.decCostMicro)} 领跑全场，钞能力与算力同步拉满。`
+        });
+      }
+      const topBurst = [...entries]
+        .filter((e) => e.maxTokDay && e.maxTokDay.tokens > 0n)
+        .sort((a, b) => (b.maxTokDay.tokens > a.maxTokDay.tokens ? 1 : b.maxTokDay.tokens < a.maxTokDay.tokens ? -1 : 0))[0];
+      if (topBurst) {
+        headline.push({
+          key: 'burst-king',
+          title: '单日核爆纪录王',
+          accent: 'yellow',
+          winners: [topBurst],
+          stat: `${fmtShortDate(topBurst.maxTokDay.date)} 单日 ${formatTokensDisplay(topBurst.maxTokDay.tokens.toString())}`,
+          roast: `单日轰出 ${formatTokensDisplay(topBurst.maxTokDay.tokens.toString())} 刷新 12 月峰值纪录。`
+        });
+      }
+    }
+
+    const result = {
+      siteYearTokens,
+      siteYearCostMicro,
+      siteDecTokens,
+      siteDecCostMicro,
+      memberCount: entries.length,
+      headline,
+      roster: entries,
+      rosterById: byId
+    };
+    state.lastGalaSnapRef = snap;
+    state.lastGalaAwards = result;
+    return result;
+  }
+
+  function buildGalaAnnouncementText(awards) {
+    if (!awards) return '';
+    const lines = [];
+    lines.push('🏆 TOKEN RANK · 2026 年终 & 12 月收官颁奖盛典');
+    lines.push(
+      `全年总计：${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)}`
+      + ` ｜ 12月收官：${formatTokensDisplay(awards.siteDecTokens.toString())} · ${fmtUsdCompact(awards.siteDecCostMicro)}`
+      + ` ｜ ${awards.memberCount} 人全员授勋`
+    );
+    lines.push('');
+    lines.push('【头牌大奖】');
+    awards.headline.forEach((item, i) => {
+      const winnerNames = item.winners.map((w) => w.nickname).join(' & ');
+      lines.push(`${i + 1}. ${item.title} —— ${winnerNames}`);
+      lines.push(`   ${item.stat}`);
+      lines.push(`   ${item.roast}`);
+    });
+    lines.push('');
+    lines.push('【全员封神榜（按 2026 全年 Token 排序）】');
+    for (const m of awards.roster) {
+      lines.push(
+        `#${m.rank} ${m.nickname}「${m.title}」`
+        + ` — 全年 ${formatTokensDisplay(m.yearTokens.toString())} (${fmtUsdCompact(m.yearCostMicro)})`
+        + ` / 12月 ${formatTokensDisplay(m.decTokens.toString())} (${fmtUsdCompact(m.decCostMicro)})`
+      );
+      lines.push(`   ${m.roast}`);
+    }
+    lines.push('');
+    lines.push('2027 继续算力狂飙 🚀');
+    return lines.join('\n');
+  }
+
+  async function copyTextWithFallback(text) {
+    if (!text) return false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch (_) {}
+    try {
+      if (typeof document !== 'undefined' && document.body && typeof document.execCommand === 'function') {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', 'readonly');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        return Boolean(ok);
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function showGalaActionMsg(text) {
+    const msgEl = document.getElementById('galaActionMsg');
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.classList.remove('is-hidden');
+    if (state.galaActionTimer) clearTimeout(state.galaActionTimer);
+    state.galaActionTimer = setTimeout(() => {
+      msgEl.classList.add('is-hidden');
+      state.galaActionTimer = null;
+    }, 3200);
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth) {
+    const chars = Array.from(String(text || ''));
+    const lines = [];
+    let current = '';
+    for (const ch of chars) {
+      const test = current + ch;
+      if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+        lines.push(current);
+        current = ch;
+      } else {
+        current = test;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.lineTo(x + w - rad, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+    ctx.lineTo(x + w, y + h - rad);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+    ctx.lineTo(x + rad, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+    ctx.lineTo(x, y + rad);
+    ctx.quadraticCurveTo(x, y, x + rad, y);
+    ctx.closePath();
+  }
+
+  function drawPosterAvatarBadge(ctx, member, x, y, size) {
+    drawRoundedRectPath(ctx, x, y, size, size, 10);
+    ctx.fillStyle = member.avatarColor || '#FF4D9D';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 ${Math.round(size * 0.48)}px system-ui, "PingFang SC", "Microsoft YaHei", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const initial = (member.nickname || '?').slice(0, 1).toUpperCase();
+    ctx.fillText(initial, x + size / 2, y + size / 2 + 1);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+  }
+
+  function resolveAccentHex(accent) {
+    if (accent === 'red') return '#E83A3A';
+    if (accent === 'pink') return '#FF4D9D';
+    if (accent === 'yellow') return '#FFD23F';
+    if (accent === 'blue') return '#1E5EFF';
+    if (accent === 'green') return '#10A37F';
+    if (accent === 'cyan') return '#00D2FF';
+    return '#FFD23F';
+  }
+
+  function downloadGalaPoster(awards) {
+    if (!awards) return;
+    const W = 1080;
+    const PAD = 48;
+    const INNER_W = W - PAD * 2;
+    const FONT_SANS = 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const FONT_MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+
+    const measureCanvas = document.createElement('canvas');
+    const mCtx = measureCanvas.getContext('2d');
+    if (!mCtx) {
+      showGalaActionMsg('当前浏览器不支持生成长图');
+      return;
+    }
+
+    // Measure headline cards (2-col grid)
+    const colGap = 24;
+    const cardW = (INNER_W - colGap) / 2;
+    const headlineLayouts = awards.headline.map((h) => {
+      mCtx.font = `800 18px ${FONT_MONO}`;
+      const statLines = wrapCanvasText(mCtx, h.stat, cardW - 44);
+      mCtx.font = `600 19px ${FONT_SANS}`;
+      const roastLines = wrapCanvasText(mCtx, h.roast, cardW - 40);
+      const height = 22 + 34 + 54 + statLines.length * 24 + 14 + roastLines.length * 27 + 20;
+      return { item: h, statLines, roastLines, height };
+    });
+    const headlineRows = [];
+    for (let i = 0; i < headlineLayouts.length; i += 2) {
+      const pair = headlineLayouts.slice(i, i + 2);
+      const rowH = Math.max(...pair.map((p) => p.height));
+      headlineRows.push({ pair, rowH });
+    }
+
+    // Measure roster cards
+    const rosterLayouts = awards.roster.map((m) => {
+      const textW = INNER_W - 148;
+      mCtx.font = `600 18px ${FONT_SANS}`;
+      const roastLines = wrapCanvasText(mCtx, m.roast, textW);
+      const height = 18 + 34 + 28 + roastLines.length * 25 + 18;
+      return { member: m, roastLines, height };
+    });
+
+    const headerH = 186;
+    const kpiH = 104;
+    const headlineHeadH = headlineRows.length > 0 ? 64 : 0;
+    const headlineTotalH = headlineRows.reduce((acc, r) => acc + r.rowH + 20, 0);
+    const rosterHeadH = 68;
+    const rosterTotalH = rosterLayouts.reduce((acc, r) => acc + r.height + 14, 0);
+    const footerH = 88;
+    const H = PAD + headerH + 24 + kpiH + 28 + headlineHeadH + headlineTotalH + 14 + rosterHeadH + rosterTotalH + footerH;
+
+    const scale = 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      showGalaActionMsg('当前浏览器不支持生成长图');
+      return;
+    }
+    ctx.scale(scale, scale);
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+
+    // Background & outer border
+    ctx.fillStyle = '#FAF6F0';
+    ctx.fillRect(0, 0, W, H);
+    const barColors = ['#FF4D9D', '#FFD000', '#1E5EFF', '#FF2E3B'];
+    barColors.forEach((c, idx) => {
+      ctx.fillStyle = c;
+      ctx.fillRect((W / 4) * idx, 0, W / 4 + 1, 14);
+    });
+
+    // Header
+    let y = PAD;
+    drawRoundedRectPath(ctx, PAD, y, 180, 38, 19);
+    ctx.fillStyle = '#E83A3A';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `900 18px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('2026 收官盛典', PAD + 90, y + 19);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 46px ${FONT_SANS}`;
+    ctx.fillText('TOKEN RANK', PAD, y + 52);
+    ctx.font = `900 34px ${FONT_SANS}`;
+    ctx.fillText('2026 年终 & 12 月颁奖战报', PAD, y + 108);
+    y += headerH;
+
+    // 3 KPI tiles
+    const kpiW = (INNER_W - 32) / 3;
+    const kpis = [
+      { label: '2026 全年总计', val: `${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)}`, color: '#FF4D9D' },
+      { label: '12 月收官狂飙', val: `${formatTokensDisplay(awards.siteDecTokens.toString())} · ${fmtUsdCompact(awards.siteDecCostMicro)}`, color: '#FFD23F' },
+      { label: '全员授勋人数', val: `${awards.memberCount} 位算力骑士`, color: '#1E5EFF' }
+    ];
+    kpis.forEach((k, idx) => {
+      const kx = PAD + idx * (kpiW + 16);
+      ctx.fillStyle = '#111115';
+      drawRoundedRectPath(ctx, kx + 5, y + 5, kpiW, kpiH, 14);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      drawRoundedRectPath(ctx, kx, y, kpiW, kpiH, 14);
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#111115';
+      ctx.stroke();
+      ctx.fillStyle = k.color;
+      ctx.fillRect(kx + 2, y + 2, kpiW - 4, 12);
+      ctx.fillStyle = '#52525B';
+      ctx.font = `800 17px ${FONT_SANS}`;
+      ctx.fillText(k.label, kx + 18, y + 26);
+      ctx.fillStyle = '#111115';
+      ctx.font = `900 22px ${FONT_MONO}`;
+      ctx.fillText(k.val, kx + 18, y + 58);
+    });
+    y += kpiH + 34;
+
+    // Headline trophies
+    if (headlineRows.length > 0) {
+      ctx.fillStyle = '#111115';
+      ctx.font = `900 28px ${FONT_SANS}`;
+      ctx.fillText(`头牌大奖 (${awards.headline.length})`, PAD, y);
+      y += 50;
+      for (const row of headlineRows) {
+        row.pair.forEach((layout, ci) => {
+          const cx = PAD + ci * (cardW + colGap);
+          const ch = row.rowH;
+          ctx.fillStyle = '#111115';
+          drawRoundedRectPath(ctx, cx + 5, y + 5, cardW, ch, 14);
+          ctx.fill();
+          ctx.fillStyle = '#FFFFFF';
+          drawRoundedRectPath(ctx, cx, y, cardW, ch, 14);
+          ctx.fill();
+          ctx.lineWidth = 4;
+          ctx.strokeStyle = '#111115';
+          ctx.stroke();
+          ctx.fillStyle = resolveAccentHex(layout.item.accent);
+          ctx.fillRect(cx + 2, y + 2, cardW - 4, 12);
+
+          let cy = y + 24;
+          ctx.fillStyle = '#111115';
+          ctx.font = `900 22px ${FONT_SANS}`;
+          ctx.fillText(layout.item.title, cx + 20, cy);
+          cy += 34;
+
+          let wx = cx + 20;
+          for (const w of layout.item.winners) {
+            drawPosterAvatarBadge(ctx, w, wx, cy, 40);
+            ctx.fillStyle = '#111115';
+            ctx.font = `900 20px ${FONT_SANS}`;
+            ctx.fillText(w.nickname, wx + 48, cy + 9);
+            wx += 56 + ctx.measureText(w.nickname).width + 18;
+          }
+          cy += 54;
+
+          const statBoxH = layout.statLines.length * 24 + 12;
+          drawRoundedRectPath(ctx, cx + 20, cy, cardW - 40, statBoxH, 8);
+          ctx.fillStyle = '#FAF6F0';
+          ctx.fill();
+          ctx.lineWidth = 2;
+          ctx.strokeStyle = '#111115';
+          ctx.stroke();
+          ctx.fillStyle = '#111115';
+          ctx.font = `800 16px ${FONT_MONO}`;
+          layout.statLines.forEach((ln, li) => {
+            ctx.fillText(ln, cx + 28, cy + 7 + li * 24);
+          });
+          cy += statBoxH + 12;
+
+          ctx.fillStyle = '#27272A';
+          ctx.font = `600 18px ${FONT_SANS}`;
+          layout.roastLines.forEach((ln, li) => {
+            ctx.fillText(ln, cx + 20, cy + li * 26);
+          });
+        });
+        y += row.rowH + 20;
+      }
+    }
+
+    // Roster section
+    y += 14;
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 28px ${FONT_SANS}`;
+    ctx.fillText(`全员封神榜 (${awards.memberCount})`, PAD, y);
+    y += 50;
+
+    for (const layout of rosterLayouts) {
+      const m = layout.member;
+      const rh = layout.height;
+      drawRoundedRectPath(ctx, PAD, y, INNER_W, rh, 12);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#111115';
+      ctx.stroke();
+
+      // Rank badge
+      drawRoundedRectPath(ctx, PAD + 16, y + 18, 44, 44, 10);
+      ctx.fillStyle = m.rank === 1 ? '#FFD000' : m.rank === 2 ? '#FF4D9D' : m.rank === 3 ? '#00D2FF' : '#FAF6F0';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#111115';
+      ctx.stroke();
+      ctx.fillStyle = '#111115';
+      ctx.font = `900 20px ${FONT_MONO}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(m.rank), PAD + 38, y + 40);
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'top';
+
+      drawPosterAvatarBadge(ctx, m, PAD + 74, y + 18, 44);
+
+      const tx = PAD + 132;
+      ctx.fillStyle = '#111115';
+      ctx.font = `900 21px ${FONT_SANS}`;
+      ctx.fillText(m.nickname, tx, y + 18);
+      const nameW = ctx.measureText(m.nickname).width;
+
+      ctx.font = `900 16px ${FONT_SANS}`;
+      const pillW = Math.min(INNER_W - 150 - nameW - 18, ctx.measureText(m.title).width + 24);
+      drawRoundedRectPath(ctx, tx + nameW + 14, y + 15, pillW, 30, 15);
+      ctx.fillStyle = '#FFD000';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#111115';
+      ctx.stroke();
+      ctx.fillStyle = '#111115';
+      ctx.fillText(m.title, tx + nameW + 26, y + 21);
+
+      ctx.fillStyle = '#52525B';
+      ctx.font = `800 16px ${FONT_MONO}`;
+      ctx.fillText(
+        `全年 ${formatTokensDisplay(m.yearTokens.toString())} · ${fmtUsdCompact(m.yearCostMicro)} ｜ 12月 ${formatTokensDisplay(m.decTokens.toString())} · ${fmtUsdCompact(m.decCostMicro)}`,
+        tx,
+        y + 52
+      );
+
+      ctx.fillStyle = '#27272A';
+      ctx.font = `600 18px ${FONT_SANS}`;
+      layout.roastLines.forEach((ln, li) => {
+        ctx.fillText(ln, tx, y + 80 + li * 25);
+      });
+
+      y += rh + 14;
+    }
+
+    // Footer
+    ctx.fillStyle = '#52525B';
+    ctx.font = `800 18px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('token.nosleeplu.com · 2026 收官纪念', W / 2, y + 24);
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showGalaActionMsg('生成长图失败，请重试');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'TOKEN_RANK_2026_年终颁奖战报.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showGalaActionMsg('战报长图已开始下载 ✓');
+      }, 'image/png');
+    } else {
+      showGalaActionMsg('当前浏览器不支持导出 PNG');
+    }
+  }
+
+  function renderAwardsModal(highlightMemberId = null) {
+    const awards = compute2026Awards(state.snapshot);
+    const kpiStrip = document.getElementById('galaKpiStrip');
+    const headlinePanel = document.getElementById('galaPanelHeadline');
+    const rosterPanel = document.getElementById('galaPanelRoster');
+    const headlineTab = document.getElementById('galaTabHeadline');
+    const rosterTab = document.getElementById('galaTabRoster');
+    if (!awards || !kpiStrip || !headlinePanel || !rosterPanel) return;
+
+    if (headlineTab) {
+      headlineTab.textContent = `头牌大奖 (${awards.headline.length})`;
+      const isH = state.galaTab === 'headline';
+      headlineTab.classList.toggle('is-active', isH);
+      headlineTab.setAttribute('aria-selected', isH ? 'true' : 'false');
+    }
+    if (rosterTab) {
+      rosterTab.textContent = `全员封神榜 (${awards.memberCount})`;
+      const isR = state.galaTab === 'roster';
+      rosterTab.classList.toggle('is-active', isR);
+      rosterTab.setAttribute('aria-selected', isR ? 'true' : 'false');
+    }
+
+    headlinePanel.classList.toggle('is-hidden', state.galaTab !== 'headline');
+    rosterPanel.classList.toggle('is-hidden', state.galaTab !== 'roster');
+
+    clearChildren(kpiStrip);
+    const kpiDefs = [
+      { cls: 'gala-kpi-chip is-pink', label: '2026 全年总计', val: `${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)}` },
+      { cls: 'gala-kpi-chip is-yellow', label: '12 月收官狂飙', val: `${formatTokensDisplay(awards.siteDecTokens.toString())} · ${fmtUsdCompact(awards.siteDecCostMicro)}` },
+      { cls: 'gala-kpi-chip is-blue', label: '全员授勋人数', val: `${awards.memberCount} 人` }
+    ];
+    for (const k of kpiDefs) {
+      const chip = el('div', k.cls);
+      chip.append(el('p', 'gala-kpi-label', k.label), el('p', 'gala-kpi-value', k.val));
+      kpiStrip.appendChild(chip);
+    }
+
+    clearChildren(headlinePanel);
+    for (const item of awards.headline) {
+      const card = el('article', `gala-trophy-card accent-${item.accent || 'yellow'}`);
+      card.appendChild(el('h3', 'gala-trophy-title', item.title));
+      const winnersRow = el('div', 'gala-winners-row');
+      for (const w of item.winners) {
+        const wChip = el('div', 'gala-winner-chip');
+        wChip.append(
+          buildAvatarNode(w.nickname, w.avatarColor, w.avatarUrl),
+          el('span', 'gala-winner-name', w.nickname)
+        );
+        winnersRow.appendChild(wChip);
+      }
+      card.append(
+        winnersRow,
+        el('p', 'gala-stat-pill', item.stat),
+        el('p', 'gala-roast', item.roast)
+      );
+      headlinePanel.appendChild(card);
+    }
+
+    clearChildren(rosterPanel);
+    for (const m of awards.roster) {
+      const card = el('article', `gala-roster-card${highlightMemberId === m.id ? ' is-highlighted' : ''}`);
+      card.dataset.awardMemberId = m.id;
+      const badge = el('span', m.rank <= 3 ? `rank-badge rank-${m.rank}` : 'rank-badge', String(m.rank));
+      const avatar = buildAvatarNode(m.nickname, m.avatarColor, m.avatarUrl);
+      const body = el('div', 'gala-roster-body');
+      const head = el('div', 'gala-roster-head');
+      head.append(
+        el('span', 'gala-roster-name', m.nickname),
+        el('span', 'gala-title-pill', m.title)
+      );
+      const statLine = `全年 ${formatTokensDisplay(m.yearTokens.toString())} · ${fmtUsdCompact(m.yearCostMicro)} ｜ 12月 ${formatTokensDisplay(m.decTokens.toString())} · ${fmtUsdCompact(m.decCostMicro)}`;
+      body.append(
+        head,
+        el('p', 'gala-roster-stats', statLine),
+        el('p', 'gala-roster-roast', m.roast)
+      );
+      card.append(badge, avatar, body);
+      rosterPanel.appendChild(card);
+    }
+  }
+
+  function openAwardsModal(tab = 'headline', highlightMemberId = null) {
+    const awards = compute2026Awards(state.snapshot);
+    if (!awards) return;
+    state.galaTab = tab === 'roster' ? 'roster' : 'headline';
+    state.galaHighlightId = highlightMemberId || null;
+    const msgEl = document.getElementById('galaActionMsg');
+    if (msgEl) msgEl.classList.add('is-hidden');
+    renderAwardsModal(state.galaHighlightId);
+    openModal('awardsModal');
+    if (state.galaTab === 'roster' && state.galaHighlightId) {
+      const panel = document.getElementById('galaPanelRoster');
+      if (panel && typeof panel.querySelector === 'function') {
+        const target = panel.querySelector(`[data-award-member-id="${state.galaHighlightId}"]`);
+        if (target && typeof target.scrollIntoView === 'function') {
+          try { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (_) {}
+        }
+      }
+    }
+  }
+
+  function renderYearEndGala(snap) {
+    const section = document.getElementById('yearEndGalaSection');
+    const banner = document.getElementById('yearEndGalaBanner');
+    const openBtn = document.getElementById('openAwardsBtn');
+    const awards = compute2026Awards(snap);
+
+    if (!awards || awards.memberCount === 0) {
+      if (section) section.classList.add('is-hidden');
+      if (openBtn) openBtn.classList.add('is-hidden');
+      if (banner && banner.dataset) banner.dataset.galaSig = '';
+      return;
+    }
+
+    if (openBtn) openBtn.classList.remove('is-hidden');
+    if (section) section.classList.toggle('is-hidden', Boolean(state.galaCollapsed));
+
+    if (banner) {
+      const statsText = `全年 ${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)} ｜ 12月 ${formatTokensDisplay(awards.siteDecTokens.toString())} · ${fmtUsdCompact(awards.siteDecCostMicro)} ｜ ${awards.memberCount} 人全员授勋`;
+      if (!banner.dataset || banner.dataset.galaSig !== statsText) {
+        if (banner.dataset) banner.dataset.galaSig = statsText;
+        clearChildren(banner);
+
+        const left = el('div', 'gala-banner-left');
+        const titleRow = el('div', 'gala-banner-title-row');
+        titleRow.append(
+          el('span', 'gala-badge', '2026 收官盛典'),
+          el('h2', 'gala-banner-title', '年终 & 12 月颁奖台')
+        );
+        left.append(titleRow, el('p', 'gala-banner-stats', statsText));
+
+        const actions = el('div', 'gala-banner-actions');
+        const revealBtn = el('button', 'btn btn-red', '揭晓奖项');
+        revealBtn.type = 'button';
+        revealBtn.addEventListener('click', () => openAwardsModal('headline'));
+
+        const copyBtn = el('button', 'btn btn-outline', '复制战报');
+        copyBtn.type = 'button';
+        copyBtn.addEventListener('click', async () => {
+          const curAwards = compute2026Awards(state.snapshot);
+          const ok = await copyTextWithFallback(buildGalaAnnouncementText(curAwards));
+          if (ok) {
+            copyBtn.textContent = '已复制 ✓';
+            setTimeout(() => { copyBtn.textContent = '复制战报'; }, 2200);
+          }
+        });
+
+        const collapseBtn = el('button', 'btn btn-ghost btn-compact', '收起');
+        collapseBtn.type = 'button';
+        collapseBtn.addEventListener('click', () => {
+          state.galaCollapsed = true;
+          writeGalaCollapsed(true);
+          if (section) section.classList.add('is-hidden');
+        });
+
+        actions.append(revealBtn, copyBtn, collapseBtn);
+        banner.append(left, actions);
+      }
+    }
+
+    const modal = document.getElementById('awardsModal');
+    if (modal && modal.classList && !modal.classList.contains('is-hidden')) {
+      renderAwardsModal(state.galaHighlightId);
+    }
+  }
+
+  state.galaCollapsed = readGalaCollapsed();
+  const openAwardsBtnEl = document.getElementById('openAwardsBtn');
+  if (openAwardsBtnEl) {
+    openAwardsBtnEl.addEventListener('click', () => openAwardsModal('headline'));
+  }
+  for (const tabBtn of document.querySelectorAll('[data-gala-tab]')) {
+    tabBtn.addEventListener('click', () => {
+      state.galaTab = tabBtn.dataset.galaTab === 'roster' ? 'roster' : 'headline';
+      state.galaHighlightId = null;
+      renderAwardsModal(null);
+    });
+  }
+  const copyGalaTextBtn = document.getElementById('copyGalaTextBtn');
+  if (copyGalaTextBtn) {
+    copyGalaTextBtn.addEventListener('click', async () => {
+      const awards = compute2026Awards(state.snapshot);
+      const ok = await copyTextWithFallback(buildGalaAnnouncementText(awards));
+      if (ok) {
+        copyGalaTextBtn.textContent = '已复制群聊文案 ✓';
+        showGalaActionMsg('已复制完整颁奖词到剪贴板 ✓');
+        setTimeout(() => { copyGalaTextBtn.textContent = '复制群聊颁奖词'; }, 2500);
+      } else {
+        showGalaActionMsg('复制失败，请手动检查剪贴板权限');
+      }
+    });
+  }
+  const downloadGalaPosterBtn = document.getElementById('downloadGalaPosterBtn');
+  if (downloadGalaPosterBtn) {
+    downloadGalaPosterBtn.addEventListener('click', () => {
+      const awards = compute2026Awards(state.snapshot);
+      downloadGalaPoster(awards);
+    });
+  }
+  const awardsModalEl = document.getElementById('awardsModal');
+  if (awardsModalEl) {
+    awardsModalEl.addEventListener('click', (ev) => {
+      if (ev && ev.target === awardsModalEl) closeModal('awardsModal');
+    });
+  }
+  document.addEventListener('keydown', (ev) => {
+    if (ev && ev.key === 'Escape') {
+      const modal = document.getElementById('awardsModal');
+      if (modal && modal.classList && !modal.classList.contains('is-hidden')) {
+        closeModal('awardsModal');
+      }
+    }
+  });
 
   state.carnivalMyLikes = readStoredMyLikes();
   window.addEventListener('storage', (ev) => {

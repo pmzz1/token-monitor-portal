@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const { createHub } = require('../vendored/src/hub/server');
@@ -1416,10 +1417,16 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.45'), asset + ' cache-buster v2.45 present');
+    assert.ok(html.includes('/' + asset + '?v=2.47'), asset + ' cache-buster v2.47 present');
   }
+  assert.equal(html.includes('?v=2.45'), false, 'No stale v2.45 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.41'), false, 'No stale v2.41 cache-buster left in index.html');
+  assert.equal(html.includes('id="yearEndGalaSection"'), true, 'Year-end gala banner section mounted');
+  assert.equal(html.includes('id="openAwardsBtn"'), true, 'Leaderboard header awards re-open button mounted');
+  assert.equal(html.includes('id="awardsModal"'), true, 'Year-end awards modal mounted');
+  assert.ok(html.indexOf('id="yearEndGalaSection"') > html.indexOf('id="quotaCarnivalSection"'), 'Year-end gala section sits after quota carnival');
+  assert.ok(html.indexOf('id="yearEndGalaSection"') < html.indexOf('class="board-section"'), 'Year-end gala section sits before leaderboard');
   assert.equal(
     css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row')
       && css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row .bar-track'),
@@ -3632,4 +3639,606 @@ test('Suite 18: Hub v0.115.0–v0.116.0 parity — /api/devices?sessions=0 gatew
   } finally {
     await h.teardown();
   }
+});
+
+// =========================================================================
+test('Suite 19: v2.47 2026 & Dec 2026 awards gala rollover-proof engine, drawer chip & copy output', async () => {
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+
+  function createGalaHarness(initialSnapshot) {
+    const byId = new Map();
+    const listenersByTarget = new Map();
+    let copiedText = '';
+    const store = new Map();
+
+    class MockClassList {
+      constructor(el) { this.el = el; this._set = new Set(); }
+      _syncFromString(cls) {
+        this._set.clear();
+        for (const tok of String(cls || '').split(/\s+/)) {
+          if (tok) this._set.add(tok);
+        }
+      }
+      _syncToEl() { this.el._className = Array.from(this._set).join(' '); }
+      add(...cls) { for (const c of cls) if (c) this._set.add(c); this._syncToEl(); }
+      remove(...cls) { for (const c of cls) this._set.delete(c); this._syncToEl(); }
+      toggle(c, force) {
+        const next = force === undefined ? !this._set.has(c) : Boolean(force);
+        if (next) this._set.add(c); else this._set.delete(c);
+        this._syncToEl();
+        return next;
+      }
+      contains(c) { return this._set.has(c); }
+    }
+
+    function matchesSelector(el, sel) {
+      if (!el || !sel) return false;
+      if (sel.startsWith('#')) return el.id === sel.slice(1);
+      const attrMatch = sel.match(/^\[([a-zA-Z0-9_-]+)="([^"]+)"\]$/);
+      if (attrMatch) return el.getAttribute(attrMatch[1]) === attrMatch[2];
+      if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+      return false;
+    }
+
+    class MockElement {
+      constructor(tag, id = '') {
+        this.tagName = String(tag || 'div').toUpperCase();
+        this.id = id;
+        this._className = '';
+        this.classList = new MockClassList(this);
+        this.children = [];
+        this.childNodes = this.children;
+        this.parentNode = null;
+        this.dataset = {};
+        this.attributes = new Map();
+        this.style = {};
+        this.textContent = '';
+        this.value = '';
+        this.checked = false;
+        this.disabled = false;
+        this.title = '';
+        this.type = '';
+        this.hidden = false;
+        this.scrolled = false;
+        if (id) byId.set(id, this);
+      }
+      get className() { return this._className; }
+      set className(v) {
+        this._className = String(v || '');
+        this.classList._syncFromString(this._className);
+      }
+      get firstChild() { return this.children[0] || null; }
+      get firstElementChild() { return this.children[0] || null; }
+      appendChild(child) {
+        if (child && typeof child === 'object') {
+          if (child.parentNode) child.parentNode.removeChild(child);
+          child.parentNode = this;
+          this.children.push(child);
+        } else if (child !== null && child !== undefined) {
+          const txt = new MockElement('#text');
+          txt.textContent = String(child);
+          txt.parentNode = this;
+          this.children.push(txt);
+        }
+        return child;
+      }
+      append(...nodes) { for (const n of nodes) this.appendChild(n); }
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      }
+      insertBefore(node, ref) {
+        if (node.parentNode) node.parentNode.removeChild(node);
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) {
+          node.parentNode = this;
+          this.children.splice(idx, 0, node);
+        } else {
+          this.appendChild(node);
+        }
+        return node;
+      }
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some((c) => typeof c.contains === 'function' && c.contains(target));
+      }
+      setAttribute(k, v) {
+        const s = String(v);
+        this.attributes.set(k, s);
+        if (k === 'id') { this.id = s; byId.set(s, this); }
+        if (k === 'class') this.className = s;
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          this.dataset[camel] = s;
+        }
+      }
+      getAttribute(k) {
+        if (this.attributes.has(k)) return this.attributes.get(k);
+        if (k.startsWith('data-')) {
+          const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+          if (this.dataset[camel] !== undefined) return this.dataset[camel];
+        }
+        return null;
+      }
+      removeAttribute(k) { this.attributes.delete(k); }
+      addEventListener(type, fn) {
+        let map = listenersByTarget.get(this);
+        if (!map) { map = new Map(); listenersByTarget.set(this, map); }
+        let list = map.get(type);
+        if (!list) { list = []; map.set(type, list); }
+        list.push(fn);
+      }
+      async dispatch(type, ev = {}) {
+        const map = listenersByTarget.get(this);
+        const list = map ? (map.get(type) || []) : [];
+        const eventObj = { target: this, preventDefault() {}, stopPropagation() {}, ...ev };
+        for (const fn of list) await fn(eventObj);
+      }
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (matchesSelector(c, sel)) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      }
+      querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+      scrollIntoView() { this.scrolled = true; }
+      focus() {}
+      click() { return this.dispatch('click'); }
+    }
+
+    function collectText(el) {
+      let s = el.textContent || '';
+      for (const c of el.children) s += ' ' + collectText(c);
+      return s;
+    }
+
+    const docEl = new MockElement('html');
+    const bodyEl = new MockElement('body');
+    const ids = [
+      'liveDot', 'liveLabel', 'kpiTotalTokens', 'kpiTotalCost', 'kpiMembers',
+      'calendarNote', 'snapshotMeta', 'leaderboardList', 'siteModelsCard',
+      'quotaCarnivalSection', 'quotaCarnivalCard', 'quotaIntelSection', 'quotaIntelCard',
+      'quotaIntelToggleBtn', 'yearEndGalaSection', 'yearEndGalaBanner', 'openAwardsBtn',
+      'awardsModal', 'galaKpiStrip', 'galaTabHeadline', 'galaTabRoster',
+      'galaPanelHeadline', 'galaPanelRoster', 'copyGalaTextBtn', 'downloadGalaPosterBtn',
+      'galaActionMsg', 'themeToggleBtn', 'openRegisterBtn', 'registerForm', 'regFullSync',
+      'regNoticeBox', 'regError', 'regNickname', 'regInviteCode', 'registerSuccess',
+      'issuedKeyText', 'copyIssuedKeyBtn', 'regAvatarInput', 'regUploadAvatarBtn',
+      'regAvatarPreview', 'regAvatarStatus', 'guideServerOrigin', 'homeSiteLink',
+      'openMeBtn', 'meModal', 'meAuthForm', 'meKeyInput', 'meAuthError', 'mePanel',
+      'meProfileForm', 'meNicknameInput', 'meColorPalette', 'meShowCheck',
+      'meFullSyncCheck', 'meUpgradeWarning', 'meSaveError', 'meSaveOk',
+      'meAvatarPreview', 'meAvatarInput', 'meUploadAvatarBtn', 'meDeleteAvatarBtn',
+      'meAvatarMsg', 'meRotateKeyBtn', 'meRotatedKeyBox', 'meRotatedKeyText',
+      'meCopyRotatedKeyBtn', 'openAdminBtn', 'adminModal', 'adminLoginForm',
+      'adminPasswordInput', 'adminLoginError', 'adminLogoutBtn', 'adminPanel',
+      'createInviteForm', 'invCustomCodeInput', 'invNoteInput', 'invMaxUsesInput',
+      'invUnlimitedCheck', 'invCreateError', 'newInviteBox', 'newInviteText',
+      'copyNewInviteBtn', 'invitesList', 'adminUsersList', 'adminOwnerForm',
+      'ownerNicknameInput', 'ownerColorPalette', 'ownerShowCheck', 'ownerSaveMsg',
+      'ownerAvatarInput', 'ownerUploadAvatarBtn', 'ownerDeleteAvatarBtn',
+      'ownerAvatarMsg', 'adminMetricsBox'
+    ];
+    for (const id of ids) {
+      const e = new MockElement('div', id);
+      if (['yearEndGalaSection', 'openAwardsBtn', 'awardsModal', 'galaPanelRoster', 'galaActionMsg'].includes(id)) {
+        e.classList.add('is-hidden');
+      }
+      bodyEl.appendChild(e);
+    }
+
+    // Add interactive tab/close elements queried at startup
+    const galaTabHeadline = byId.get('galaTabHeadline');
+    galaTabHeadline.setAttribute('data-gala-tab', 'headline');
+    const galaTabRoster = byId.get('galaTabRoster');
+    galaTabRoster.setAttribute('data-gala-tab', 'roster');
+    const closeAwardsBtn = new MockElement('button');
+    closeAwardsBtn.setAttribute('data-close', 'awardsModal');
+    byId.get('awardsModal').appendChild(closeAwardsBtn);
+
+    const mockDocument = {
+      documentElement: docEl,
+      body: bodyEl,
+      activeElement: null,
+      hidden: false,
+      createElement: (tag) => new MockElement(tag),
+      createElementNS: (_ns, tag) => new MockElement(tag),
+      getElementById: (id) => byId.get(id) || null,
+      querySelectorAll: (sel) => bodyEl.querySelectorAll(sel),
+      querySelector: (sel) => bodyEl.querySelector(sel),
+      addEventListener: (type, fn) => docEl.addEventListener(type, fn),
+      execCommand: () => false
+    };
+
+    const mockLocalStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => { store.set(k, String(v)); },
+      removeItem: (k) => { store.delete(k); }
+    };
+
+    class MockEventSource {
+      constructor() { this.readyState = 1; }
+      addEventListener() {}
+      close() {}
+    }
+
+    let currentSnap = initialSnapshot;
+    const context = {
+      document: mockDocument,
+      window: {
+        location: { origin: 'https://token.example.com', hostname: 'token.example.com', protocol: 'https:', host: 'token.example.com' },
+        addEventListener() {},
+        removeEventListener() {},
+        setInterval: () => 0,
+        clearInterval() {},
+        setTimeout: () => 0,
+        clearTimeout() {},
+        localStorage: mockLocalStorage
+      },
+      navigator: {
+        clipboard: { writeText: async (txt) => { copiedText = txt; } }
+      },
+      localStorage: mockLocalStorage,
+      EventSource: MockEventSource,
+      URL: { createObjectURL: () => 'blob:mock', revokeObjectURL() {} },
+      fetch: async (url) => {
+        if (String(url).includes('/portal/api/leaderboard')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: { get: () => '' },
+            text: async () => JSON.stringify(currentSnap),
+            json: async () => currentSnap
+          };
+        }
+        return { ok: false, status: 404, headers: { get: () => '' }, json: async () => ({}) };
+      },
+      setInterval: () => 0,
+      clearInterval() {},
+      setTimeout: () => 0,
+      clearTimeout() {},
+      Date, Math, BigInt, Number, String, Array, Object, Map, Set, JSON, Boolean, RegExp, Error, Promise
+    };
+
+    vm.runInNewContext(appJs, context);
+
+    return {
+      byId,
+      store,
+      collectText,
+      getCopiedText: () => copiedText,
+      setSnapshot: (s) => { currentSnap = s; },
+      flush: () => new Promise((resolve) => setImmediate(resolve)),
+      pressEscape: () => docEl.dispatch('keydown', { key: 'Escape' })
+    };
+  }
+
+  function makeMember({ id, nickname, deviceCount = 1, monthly24, monthTokens, monthCost, allTokens, allCost, daily30 = [] }) {
+    return {
+      id,
+      nickname,
+      avatarColor: '#FF4D9D',
+      avatarUrl: '',
+      online: true,
+      deviceCount,
+      historyState: 'ok',
+      periods: {
+        today: { totalTokens: '1000', costMicroUsd: '1000', models: [] },
+        week: { totalTokens: '2000', costMicroUsd: '2000', models: [] },
+        month: { totalTokens: monthTokens, costMicroUsd: monthCost, models: [{ name: 'opus-6.3', totalTokens: monthTokens, costMicroUsd: monthCost }] },
+        allTime: { totalTokens: allTokens, costMicroUsd: allCost, models: [{ name: 'opus-6.3', totalTokens: allTokens, costMicroUsd: allCost }] }
+      },
+      daily30,
+      weekly32: [],
+      monthly24
+    };
+  }
+
+  // 1) Empty leaderboard keeps gala banner and open button hidden
+  const emptyHarness = createGalaHarness({
+    snapshotAt: '2026-12-31T10:00:00Z',
+    calendarLabel: '北京时间',
+    shanghaiToday: '2026-12-31',
+    shanghaiMonth: '2026-12',
+    ownerStatus: 'ok',
+    summary: {
+      onlineMembers: 0,
+      memberCount: 0,
+      periods: {
+        today: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        week: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        month: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        allTime: { totalTokens: '0', costMicroUsd: '0', models: [] }
+      }
+    },
+    members: []
+  });
+  await emptyHarness.flush();
+  await emptyHarness.flush();
+  assert.equal(emptyHarness.byId.get('yearEndGalaSection').classList.contains('is-hidden'), true, 'Empty board hides gala banner');
+  assert.equal(emptyHarness.byId.get('openAwardsBtn').classList.contains('is-hidden'), true, 'Empty board hides open awards button');
+
+  // 2) Live 2026-12-31 mode with curated IDs + 1 unknown member
+  const members2026 = [
+    makeMember({
+      id: 'u_58ba9a979e7d08567e67',
+      nickname: 'hhh',
+      monthly24: [
+        { month: '2026-11', totalTokens: '5000000000', costMicroUsd: '2500000000', models: [{ name: 'gpt-6.2-sol', totalTokens: '5000000000', costMicroUsd: '2500000000' }] },
+        { month: '2026-12', totalTokens: '15000000000', costMicroUsd: '8000000000', models: [{ name: 'gpt-6.2-sol', totalTokens: '15000000000', costMicroUsd: '8000000000' }] }
+      ],
+      monthTokens: '16000000000', // live > monthly24 bucket on 2026-12-31
+      monthCost: '8500000000',
+      allTokens: '52000000000',
+      allCost: '28000000000'
+    }),
+    makeMember({
+      id: 'owner',
+      nickname: 'nosleep',
+      deviceCount: 5,
+      monthly24: [
+        { month: '2026-12', totalTokens: '8000000000', costMicroUsd: '16700000000', models: [{ name: 'opus-6.3', totalTokens: '8000000000', costMicroUsd: '16700000000' }] }
+      ],
+      monthTokens: '8000000000',
+      monthCost: '16700000000',
+      allTokens: '12000000000',
+      allCost: '21000000000'
+    }),
+    makeMember({
+      id: 'u_7f8354d9cc3ce56ecca3',
+      nickname: '张哥',
+      monthly24: [
+        { month: '2026-12', totalTokens: '11000000000', costMicroUsd: '5500000000', models: [{ name: 'codex-1', totalTokens: '11000000000', costMicroUsd: '5500000000' }] }
+      ],
+      monthTokens: '11000000000',
+      monthCost: '5500000000',
+      allTokens: '29000000000',
+      allCost: '14000000000'
+    }),
+    makeMember({
+      id: 'u_2eb57ee7f21f225c27b2',
+      nickname: 'owlish',
+      monthly24: [
+        { month: '2026-12', totalTokens: '1140000000', costMicroUsd: '334000000', models: [{ name: 'deepseek-v4.1-flash', totalTokens: '1140000000', costMicroUsd: '334000000' }] }
+      ],
+      monthTokens: '1140000000',
+      monthCost: '334000000',
+      allTokens: '1140000000',
+      allCost: '334000000'
+    }),
+    makeMember({
+      id: 'u_0f94149163544ee448dd',
+      nickname: '阿姨洗铁路',
+      monthly24: [
+        { month: '2026-12', totalTokens: '120000000', costMicroUsd: '70000000', models: [{ name: 'gemini-4-neon', totalTokens: '120000000', costMicroUsd: '70000000' }] }
+      ],
+      monthTokens: '120000000',
+      monthCost: '70000000',
+      allTokens: '120000000',
+      allCost: '70000000'
+    }),
+    makeMember({
+      id: 'u_237c73421fae1e09e03a',
+      nickname: 'Uranus',
+      deviceCount: 2,
+      monthly24: [
+        { month: '2026-12', totalTokens: '324000000', costMicroUsd: '180000000', models: [{ name: 'gemini-4-neon', totalTokens: '324000000', costMicroUsd: '180000000' }] }
+      ],
+      monthTokens: '324000000',
+      monthCost: '180000000',
+      allTokens: '324000000',
+      allCost: '180000000'
+    }),
+    makeMember({
+      id: 'u_future_2027',
+      nickname: 'FutureKid',
+      deviceCount: 2,
+      monthly24: [
+        { month: '2026-12', totalTokens: '250000000', costMicroUsd: '90000000', models: [{ name: 'gpt-6.2-sol', totalTokens: '250000000', costMicroUsd: '90000000' }] }
+      ],
+      monthTokens: '250000000',
+      monthCost: '90000000',
+      allTokens: '250000000',
+      allCost: '90000000'
+    })
+  ];
+
+  const liveHarness = createGalaHarness({
+    snapshotAt: '2026-12-31T15:00:00Z',
+    calendarLabel: '北京时间',
+    shanghaiToday: '2026-12-31',
+    shanghaiMonth: '2026-12',
+    ownerStatus: 'ok',
+    summary: {
+      onlineMembers: 7,
+      memberCount: 7,
+      periods: {
+        today: { totalTokens: '7000', costMicroUsd: '7000', models: [] },
+        week: { totalTokens: '14000', costMicroUsd: '14000', models: [] },
+        month: { totalTokens: '36834000000', costMicroUsd: '31374000000', models: [] },
+        allTime: { totalTokens: '94834000000', costMicroUsd: '63674000000', models: [] }
+      }
+    },
+    members: members2026
+  });
+  await liveHarness.flush();
+  await liveHarness.flush();
+
+  assert.equal(liveHarness.byId.get('yearEndGalaSection').classList.contains('is-hidden'), false, 'Gala banner visible when members > 0');
+  assert.equal(liveHarness.byId.get('openAwardsBtn').classList.contains('is-hidden'), false, 'Open awards button visible');
+  const bannerTxt = liveHarness.collectText(liveHarness.byId.get('yearEndGalaBanner'));
+  assert.ok(bannerTxt.includes('2026 收官盛典') && bannerTxt.includes('36.83B') && bannerTxt.includes('7 人全员授勋'), `Live banner stats should use max(live, bucket) 36.83B, got: ${bannerTxt}`);
+
+  // Expand hhh's member row and verify drawer trophy chip opens modal on roster tab highlighted
+  const hhhCard = liveHarness.byId.get('leaderboardList').querySelector('[data-member-id="u_58ba9a979e7d08567e67"]');
+  assert.ok(hhhCard, 'hhh member card rendered');
+  const hhhRowBtn = hhhCard.querySelector('.member-row-btn');
+  assert.ok(hhhRowBtn, 'Member row button rendered');
+  await hhhRowBtn.click();
+  const trophyChip = hhhCard.querySelector('.drawer-trophy-btn');
+  assert.ok(trophyChip, 'Expanded drawer contains trophy chip');
+  assert.ok(liveHarness.collectText(trophyChip).includes('2026 年度 & 12 月双冠霸主'), 'Drawer trophy chip shows curated title');
+  await trophyChip.click();
+  assert.equal(liveHarness.byId.get('awardsModal').classList.contains('is-hidden'), false, 'Awards modal opens from drawer chip');
+  assert.equal(liveHarness.byId.get('galaPanelRoster').classList.contains('is-hidden'), false, 'Roster tab active');
+  const highlighted = liveHarness.byId.get('galaPanelRoster').querySelector('[data-award-member-id="u_58ba9a979e7d08567e67"]');
+  assert.ok(highlighted && highlighted.classList.contains('is-highlighted'), 'Member award card highlighted');
+
+  const rosterTxt = liveHarness.collectText(liveHarness.byId.get('galaPanelRoster'));
+  assert.ok(rosterTxt.includes('FutureKid') && rosterTxt.includes('多机协同先锋'), 'Dynamic fallback title assigned for unknown member');
+
+  // Switch to headline tab and verify curated headline awards + copy text
+  await liveHarness.byId.get('galaTabHeadline').click();
+  const headlineTxt = liveHarness.collectText(liveHarness.byId.get('galaPanelHeadline'));
+  assert.ok(headlineTxt.includes('2026 年度总霸主') && headlineTxt.includes('反内卷护肝模范') && headlineTxt.includes('周末 0.0%'), 'Curated headline trophies & baseline weekend stats rendered');
+  await liveHarness.byId.get('copyGalaTextBtn').click();
+  const copied = liveHarness.getCopiedText();
+  assert.ok(copied.includes('TOKEN RANK · 2026 年终') && copied.includes('FutureKid') && copied.includes('阿姨洗铁路'), 'Copy announcement includes all members');
+
+  // Escape closes modal
+  await liveHarness.pressEscape();
+  assert.equal(liveHarness.byId.get('awardsModal').classList.contains('is-hidden'), true, 'Escape closes awards modal');
+
+  // Collapse banner hides banner but keeps openAwardsBtn visible
+  const collapseBtn = liveHarness.byId.get('yearEndGalaBanner').children[1].children[2];
+  await collapseBtn.click();
+  assert.equal(liveHarness.store.get('token-rank:gala2026:collapsed'), '1', 'Collapsed state persisted');
+  assert.equal(liveHarness.byId.get('yearEndGalaSection').classList.contains('is-hidden'), true, 'Banner collapsed');
+  assert.equal(liveHarness.byId.get('openAwardsBtn').classList.contains('is-hidden'), false, 'Open button stays visible when banner collapsed');
+
+  // 3) Post-rollover 2027-01-05 mode: periods.month reset to 0, daily30 has NO 2026-12 days, allTime includes 2027 usage
+  const members2027 = [
+    makeMember({
+      id: 'u_58ba9a979e7d08567e67',
+      nickname: 'hhh',
+      monthly24: [
+        { month: '2026-11', totalTokens: '5000000000', costMicroUsd: '2500000000', models: [] },
+        { month: '2026-12', totalTokens: '15000000000', costMicroUsd: '8000000000', models: [] },
+        { month: '2027-01', totalTokens: '9000000000', costMicroUsd: '4000000000', models: [] }
+      ],
+      monthTokens: '0',
+      monthCost: '0',
+      allTokens: '99000000000',
+      allCost: '55000000000',
+      daily30: [{ date: '2027-01-02', totalTokens: '500000000', costMicroUsd: '200000000' }]
+    }),
+    makeMember({
+      id: 'owner',
+      nickname: 'nosleep',
+      deviceCount: 5,
+      monthly24: [
+        { month: '2026-12', totalTokens: '8000000000', costMicroUsd: '16700000000', models: [] }
+      ],
+      monthTokens: '0',
+      monthCost: '0',
+      allTokens: '18000000000',
+      allCost: '30000000000',
+      daily30: []
+    }),
+    makeMember({
+      id: 'u_7f8354d9cc3ce56ecca3',
+      nickname: '张哥',
+      monthly24: [
+        { month: '2026-12', totalTokens: '11000000000', costMicroUsd: '5500000000', models: [] }
+      ],
+      monthTokens: '0',
+      monthCost: '0',
+      allTokens: '15000000000',
+      allCost: '7000000000',
+      daily30: []
+    }),
+    makeMember({
+      id: 'u_0f94149163544ee448dd',
+      nickname: '阿姨洗铁路',
+      monthly24: [
+        { month: '2026-12', totalTokens: '120000000', costMicroUsd: '70000000', models: [] }
+      ],
+      monthTokens: '0',
+      monthCost: '0',
+      allTokens: '120000000',
+      allCost: '70000000',
+      daily30: []
+    })
+  ];
+  const rolloverHarness = createGalaHarness({
+    snapshotAt: '2027-01-05T02:00:00Z',
+    calendarLabel: '北京时间',
+    shanghaiToday: '2027-01-05',
+    shanghaiMonth: '2027-01',
+    ownerStatus: 'ok',
+    summary: {
+      onlineMembers: 4,
+      memberCount: 4,
+      periods: {
+        today: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        week: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        month: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        allTime: { totalTokens: '132120000000', costMicroUsd: '92070000000', models: [] }
+      }
+    },
+    members: members2027
+  });
+  await rolloverHarness.flush();
+  await rolloverHarness.flush();
+
+  const rBannerTxt = rolloverHarness.collectText(rolloverHarness.byId.get('yearEndGalaBanner'));
+  assert.ok(rBannerTxt.includes('全年 39.12B'), `2026 annual total must exclude 2027-01 usage (expected 39.12B), got: ${rBannerTxt}`);
+  assert.ok(rBannerTxt.includes('12月 34.12B'), `2026-12 total must NOT reset to 0 after rollover (expected 34.12B), got: ${rBannerTxt}`);
+
+  await rolloverHarness.byId.get('openAwardsBtn').click();
+  const rHeadlineTxt = rolloverHarness.collectText(rolloverHarness.byId.get('galaPanelHeadline'));
+  assert.ok(rHeadlineTxt.includes('12-27 单日 2.15B'), 'DEC_2026_DAILY_BASELINE preserves 12-27 burst after daily30 rolls past Dec');
+  assert.ok(rHeadlineTxt.includes('单日最高 $8,771.43'), 'DEC_2026_DAILY_BASELINE preserves owner max daily cost after daily30 rolls past Dec');
+  assert.ok(rHeadlineTxt.includes('阿姨洗铁路 周末 0.0%'), 'DEC_2026_DAILY_BASELINE preserves 0.0% weekend stat after daily30 rolls past Dec');
+
+  // 4) Synthetic fallback mode (< 3 curated IDs)
+  const synthHarness = createGalaHarness({
+    snapshotAt: '2026-12-31T15:00:00Z',
+    calendarLabel: '北京时间',
+    shanghaiToday: '2026-12-31',
+    shanghaiMonth: '2026-12',
+    ownerStatus: 'ok',
+    summary: {
+      onlineMembers: 2,
+      memberCount: 2,
+      periods: {
+        today: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        week: { totalTokens: '0', costMicroUsd: '0', models: [] },
+        month: { totalTokens: '3000000000', costMicroUsd: '2000000000', models: [] },
+        allTime: { totalTokens: '3000000000', costMicroUsd: '2000000000', models: [] }
+      }
+    },
+    members: [
+      makeMember({
+        id: 'synth_a',
+        nickname: 'Alpha',
+        monthly24: [{ month: '2026-12', totalTokens: '2000000000', costMicroUsd: '500000000', models: [] }],
+        monthTokens: '2000000000', monthCost: '500000000',
+        allTokens: '2000000000', allCost: '500000000',
+        daily30: [{ date: '2026-12-20', totalTokens: '900000000', costMicroUsd: '250000000' }]
+      }),
+      makeMember({
+        id: 'synth_b',
+        nickname: 'Beta',
+        monthly24: [{ month: '2026-12', totalTokens: '1000000000', costMicroUsd: '1500000000', models: [] }],
+        monthTokens: '1000000000', monthCost: '1500000000',
+        allTokens: '1000000000', allCost: '1500000000',
+        daily30: [{ date: '2026-12-21', totalTokens: '300000000', costMicroUsd: '400000000' }]
+      })
+    ]
+  });
+  await synthHarness.flush();
+  await synthHarness.flush();
+  await synthHarness.byId.get('openAwardsBtn').click();
+  const sHeadlineTxt = synthHarness.collectText(synthHarness.byId.get('galaPanelHeadline'));
+  assert.ok(sHeadlineTxt.includes('年度算力霸主') && sHeadlineTxt.includes('12 月钞能力氪金王') && sHeadlineTxt.includes('单日核爆纪录王'), `Synthetic fallback headline titles missing: ${sHeadlineTxt}`);
 });

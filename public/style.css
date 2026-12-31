@@ -2811,3 +2811,455 @@ button, input, select, textarea, a, p, span, li, label, code {
     display: none !important;
   }
 }
+
+/* --- 2026 Year-End & December Awards Gala --- */
+.gala-section {
+  min-width: 0;
+}
+
+.gala-banner {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 24px;
+  padding: 22px 26px;
+  border-top: 10px solid var(--yellow);
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-alt) 100%);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.gala-banner-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.gala-banner-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.gala-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: 999px;
+  background: var(--red);
+  color: #FFFFFF;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.gala-banner-title {
+  margin: 0;
+  font-family: var(--ds-font-display);
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.gala-banner-stats {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Expanded Drawer Trophy Chip */
+.drawer-trophy-btn {
+  grid-column: 1 / -1;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  padding: 12px 16px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  background: var(--yellow);
+  color: #111115;
+  box-shadow: var(--shadow-ctl);
+  font-size: 18px;
+  font-weight: 900;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: transform 0.12s ease;
+}
+
+.drawer-trophy-btn:hover {
+  transform: translate(-1px, -1px);
+}
+
+.drawer-trophy-btn:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.drawer-trophy-main {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.drawer-trophy-link {
+  font-size: 16px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+/* Gala Modal */
+.modal-gala {
+  max-width: 1060px;
+}
+
+.gala-modal-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.gala-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.gala-kpi-chip {
+  padding: 14px 18px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface-alt);
+  min-width: 0;
+}
+
+.gala-kpi-chip.is-pink { border-top: 6px solid var(--pink); }
+.gala-kpi-chip.is-yellow { border-top: 6px solid var(--yellow); }
+.gala-kpi-chip.is-blue { border-top: 6px solid var(--blue); }
+
+.gala-kpi-label {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.gala-kpi-value {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.gala-headline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.gala-trophy-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px;
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-top-width: 10px;
+  border-radius: var(--ds-r-card);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-ctl);
+  min-width: 0;
+}
+
+.gala-trophy-card.accent-red { border-top-color: #E83A3A; }
+.gala-trophy-card.accent-pink { border-top-color: #FF4D9D; }
+.gala-trophy-card.accent-yellow { border-top-color: #FFD23F; }
+.gala-trophy-card.accent-blue { border-top-color: #1E5EFF; }
+.gala-trophy-card.accent-green { border-top-color: #10A37F; }
+.gala-trophy-card.accent-cyan { border-top-color: #00D2FF; }
+
+.gala-trophy-title {
+  margin: 0;
+  font-family: var(--ds-font-display);
+  font-size: 21px;
+  font-weight: 900;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-winners-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 18px;
+  min-width: 0;
+}
+
+.gala-winner-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.gala-winner-chip .avatar-box {
+  width: 48px;
+  height: 48px;
+  font-size: 20px;
+}
+
+.gala-winner-name {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-stat-pill {
+  margin: 0;
+  padding: 6px 12px;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-roast {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.48;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-roster-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gala-roster-card {
+  display: grid;
+  grid-template-columns: 52px 54px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  padding: 16px 18px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface-alt);
+  min-width: 0;
+  transition: background-color 0.2s ease, outline-color 0.2s ease;
+}
+
+.gala-roster-card.is-highlighted {
+  outline: 4px solid var(--yellow);
+  outline-offset: 2px;
+  background: var(--surface);
+}
+
+.gala-roster-card .rank-badge {
+  width: 50px;
+  height: 50px;
+  font-size: 20px;
+}
+
+.gala-roster-card .avatar-box {
+  width: 52px;
+  height: 52px;
+  font-size: 22px;
+}
+
+.gala-roster-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.gala-roster-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.gala-roster-name {
+  font-size: 21px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-title-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 11px;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--yellow);
+  color: #111115;
+  font-size: 16px;
+  font-weight: 900;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+
+.gala-roster-stats {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.gala-roster-roast {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.gala-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 6px;
+  border-top: 3px solid var(--border);
+}
+
+.gala-footer-actions .btn {
+  flex: 1 1 220px;
+}
+
+@media (max-width: 860px) {
+  .gala-headline-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gala-kpi-strip {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .gala-banner {
+    padding: 18px 16px;
+    gap: 14px;
+  }
+  .gala-banner-title {
+    font-size: 22px;
+  }
+  .gala-banner-stats {
+    font-size: 15px;
+  }
+  .gala-banner-actions {
+    width: 100%;
+  }
+  .gala-banner-actions .btn {
+    flex: 1 1 auto;
+  }
+  .drawer-trophy-btn {
+    padding: 10px 12px;
+    font-size: 16px;
+  }
+  .drawer-trophy-link {
+    font-size: 15px;
+  }
+  .modal-gala .gala-modal-head {
+    flex-wrap: nowrap;
+    gap: 10px;
+  }
+  .modal-gala .gala-modal-head .btn-close {
+    flex-shrink: 0;
+  }
+  .modal-gala .modal-title {
+    font-size: 20px;
+  }
+  .gala-kpi-value {
+    font-size: 18px;
+  }
+  .gala-trophy-card {
+    padding: 15px 14px;
+  }
+  .gala-trophy-title {
+    font-size: 19px;
+  }
+  .gala-winner-name {
+    font-size: 18px;
+  }
+  .gala-stat-pill,
+  .gala-title-pill,
+  .gala-roster-stats {
+    font-size: 15px;
+  }
+  .gala-roast,
+  .gala-roster-roast {
+    font-size: 16px;
+  }
+  .gala-roster-card {
+    grid-template-columns: 42px 44px minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 14px 12px;
+  }
+  .gala-roster-body {
+    grid-column: 1 / -1;
+  }
+  .gala-roster-card .rank-badge {
+    width: 42px;
+    height: 42px;
+    font-size: 18px;
+  }
+  .gala-roster-card .avatar-box {
+    width: 44px;
+    height: 44px;
+    font-size: 19px;
+  }
+  .gala-roster-name {
+    font-size: 18px;
+  }
+  .gala-footer-actions .btn {
+    flex: 1 1 100%;
+  }
+}
