@@ -190,13 +190,13 @@ function sanitizeUpstreamResponseHeaders(rawHeaders) {
 
 function isAllowedHubRoute(method, pathname) {
   if (method === 'OPTIONS') return true;
-  if (method === 'GET' && ['/api/health', '/api/stats', '/api/devices', '/api/history', '/api/stats/stream', '/api/sync/content', '/api/subscriptions', '/api/all-time-projects', '/api/fixed-ranges'].includes(pathname)) {
+  if (method === 'GET' && ['/api/health', '/api/stats', '/api/devices', '/api/history', '/api/stats/stream', '/api/sync/content', '/api/subscriptions', '/api/all-time-projects', '/api/fixed-ranges', '/api/system'].includes(pathname)) {
     return true;
   }
   if (method === 'POST' && ['/api/ingest', '/api/ingest/delta', '/api/ingest/compact'].includes(pathname)) {
     return true;
   }
-  if (method === 'PUT' && ['/api/all-time-projects', '/api/fixed-ranges', '/api/subscriptions', '/api/v2/subscriptions'].includes(pathname)) {
+  if (method === 'PUT' && ['/api/all-time-projects', '/api/fixed-ranges', '/api/subscriptions', '/api/v2/subscriptions', '/api/system'].includes(pathname)) {
     return true;
   }
   if ((method === 'GET' || method === 'PUT') && /^\/api\/sync\/settings\/(modelAliases|customPricing|limitAccountPresentation)$/.test(pathname)) {
@@ -638,7 +638,8 @@ class HubGateway {
     if (isMut && method !== 'DELETE') {
       try {
         checkIdentityContentEncoding(req);
-        bodyBuf = await readBoundedBody(req, this.maxFullUploadBytes);
+        const maxBodyBytes = pathname === '/api/system' ? 4096 : this.maxFullUploadBytes;
+        bodyBuf = await readBoundedBody(req, maxBodyBytes);
       } catch (err) {
         return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
       }
@@ -689,7 +690,7 @@ class HubGateway {
       });
     }
 
-    if (pathname === '/api/subscriptions' || pathname === '/api/v2/subscriptions' || /^\/api\/sync\/settings\//.test(pathname)) {
+    if (pathname === '/api/subscriptions' || pathname === '/api/v2/subscriptions' || pathname === '/api/system' || /^\/api\/sync\/settings\//.test(pathname)) {
       return sendJson(res, 403, { error: 'full_sync_required' });
     }
 
@@ -806,7 +807,8 @@ class HubGateway {
       uploadPermitAcquired = true;
       try {
         checkIdentityContentEncoding(req);
-        bodyBuf = await readBoundedBody(req, this.maxFullUploadBytes);
+        const maxBodyBytes = pathname === '/api/system' ? 4096 : this.maxFullUploadBytes;
+        bodyBuf = await readBoundedBody(req, maxBodyBytes);
       } catch (err) {
         this.activeTenantUploads = Math.max(0, this.activeTenantUploads - 1);
         return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
@@ -900,6 +902,25 @@ class HubGateway {
             const devId = parsed && (parsed.deviceId || parsed.id) ? String(parsed.deviceId || parsed.id) : '';
             if (!devId) {
               sendJson(res, 400, { error: 'deviceId_required' });
+              return;
+            }
+            if (!hub.hasDevice(devId) && hub.getDevices().length >= liveUser.maxDevices) {
+              sendJson(res, 403, { error: 'max_devices_exceeded' });
+              return;
+            }
+          } else if (method === 'PUT' && pathname === '/api/system') {
+            let parsed;
+            try {
+              parsed = JSON.parse(bodyBuf.toString('utf8') || '{}');
+            } catch (_) {
+              sendJson(res, 400, { error: 'invalid_reading' });
+              return;
+            }
+            const devId = parsed && typeof parsed === 'object' && typeof parsed.deviceId === 'string'
+              ? parsed.deviceId
+              : '';
+            if (!devId.trim() || devId.length > 200 || /[\r\n]/.test(devId)) {
+              sendJson(res, 400, { error: 'invalid_reading' });
               return;
             }
             if (!hub.hasDevice(devId) && hub.getDevices().length >= liveUser.maxDevices) {

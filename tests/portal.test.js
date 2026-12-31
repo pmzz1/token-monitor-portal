@@ -10,7 +10,7 @@ const vm = require('node:vm');
 const zlib = require('node:zlib');
 
 const { createHub } = require('../vendored/src/hub/server');
-const { createPortalServer } = require('../src/server');
+const { createPortalServer, classifyRouteLabel } = require('../src/server');
 const { QuotaIntelService } = require('../src/quotaIntel');
 const { sanitizeSub2apiQuotaPayload } = require('../src/sub2apiQuota');
 const { acquireInstanceLock } = require('../src/instanceLock');
@@ -243,8 +243,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthAnon.json.ok, true);
     assert.equal(healthAnon.json.version, 1);
     assert.equal(healthAnon.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthAnon.json.hubBuild?.coreRevision, 181);
-    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 25);
+    assert.equal(healthAnon.json.hubBuild?.coreRevision, 184);
+    assert.equal(healthAnon.json.hubBuild?.runtimeRevision, 27);
     assert.equal(healthAnon.json.deviceCount, undefined);
 
     // Public /portal/api/ready -> 404; internal loopback -> 200
@@ -292,8 +292,8 @@ test('Suite 1: Wire-decimal BigInt precision, auth matrix, two-device hostname z
     assert.equal(healthMin.status, 200);
     assert.equal(healthMin.json.version, 1);
     assert.equal(healthMin.json.hubBuild?.runtime, 'node-hub');
-    assert.equal(healthMin.json.hubBuild?.coreRevision, 181);
-    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 25);
+    assert.equal(healthMin.json.hubBuild?.coreRevision, 184);
+    assert.equal(healthMin.json.hubBuild?.runtimeRevision, 27);
 
     const gzipReq = await httpReq({
       port: h.port,
@@ -553,8 +553,8 @@ test('Suite 2: Invite race, minimal 403/409 contract, partial history without /c
     // Upgraded full tenant supports v0.111.0+ hubBuild and v2 subscriptions write route
     const fullHealth = await httpReq({ port: h.port, path: '/api/health', headers: { authorization: `Bearer ${winner.key}` } });
     assert.equal(fullHealth.status, 200);
-    assert.ok(fullHealth.json.hubBuild.coreRevision >= 181);
-    assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 25);
+    assert.ok(fullHealth.json.hubBuild.coreRevision >= 184);
+    assert.ok(fullHealth.json.hubBuild.runtimeRevision >= 27);
     const v1SubPut = await httpReq({
       port: h.port, method: 'PUT', path: '/api/subscriptions',
       headers: { authorization: `Bearer ${winner.key}`, 'content-type': 'application/json' },
@@ -3343,7 +3343,7 @@ test('Suite 17: v2.43 pre-lease maxPrivateSse 503 gate, non-200 SSE guard, start
   }
 });
 
-test('Suite 18: Hub v0.115.0–v0.116.0 parity — /api/devices?sessions=0 gateway forwarding, -s0 ETag isolation, t3ParentThreadId merge & synced modelAliases', async () => {
+test('Suite 18: Hub v0.115.0–v0.117.0 parity — /api/devices?sessions=0, -s0 ETag, t3ParentThreadId, modelAliases, /api/system & lazy SSE frames', async () => {
   const h = await setupHarness();
   try {
     const admin = await h.adminLogin();
@@ -3647,6 +3647,217 @@ test('Suite 18: Hub v0.115.0–v0.116.0 parity — /api/devices?sessions=0 gatew
     kitaSlot.hub.flushNow();
     const diskKitaBytes = fs.statSync(path.join(h.portal.config.dataDir, 'tenants', fullUser.userId, 'devices.json')).size;
     assert.equal(predictedKitaBytes, diskKitaBytes, 'serializedBytesOf matches flushed devices.json byte-for-byte with t3ParentThreadId');
+
+    // 6. [v0.117.0] /api/system gateway routing, minimal rejection, Owner/full isolation, bounds & maxDevices guard
+    assert.equal(classifyRouteLabel('/api/system'), 'api_system');
+    assert.equal((await httpReq({ port: h.port, path: '/api/system' })).status, 401);
+    assert.equal((await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'anon', ram: 1, total: 2 })
+    })).status, 401);
+
+    const minReg = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/portal/api/register',
+      headers: { 'content-type': 'application/json', origin: ORIGIN },
+      body: JSON.stringify({ nickname: 'Min117', inviteCode: inv.code, enableFullSync: false })
+    });
+    assert.equal(minReg.status, 201);
+    const minGetSys = await httpReq({ port: h.port, path: '/api/system', headers: { authorization: `Bearer ${minReg.json.key}` } });
+    assert.equal(minGetSys.status, 403);
+    assert.equal(minGetSys.json.error, 'full_sync_required');
+    const minPutSys = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${minReg.json.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'min-dev', cpu: 10, ram: 1, total: 2 })
+    });
+    assert.equal(minPutSys.status, 403);
+    assert.equal(minPutSys.json.error, 'full_sync_required');
+
+    const ownerPut1 = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-mac', cpu: 23.5, ram: 8000, total: 16000, gpu: 5 })
+    });
+    assert.equal(ownerPut1.status, 200);
+    assert.equal(ownerPut1.json.ok, true);
+    assert.equal(ownerPut1.json.watched, false);
+
+    const ownerGet = await httpReq({ port: h.port, path: '/api/system', headers: { authorization: `Bearer ${OWNER_SECRET}` } });
+    assert.equal(ownerGet.status, 200);
+    assert.equal(ownerGet.json.devices.length, 1);
+    assert.equal(ownerGet.json.devices[0].deviceId, 'owner-mac');
+    assert.equal(ownerGet.json.devices[0].cpu, 23.5);
+
+    const ownerPut2 = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-mac', cpu: 25, ram: 8100, total: 16000 })
+    });
+    assert.equal(ownerPut2.status, 200);
+    assert.equal(ownerPut2.json.watched, true);
+
+    const badRam = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-mac', cpu: 10, ram: 20000, total: 16000 })
+    });
+    assert.equal(badRam.status, 400);
+    assert.equal(badRam.json.error, 'invalid_reading');
+
+    const badCpu = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-mac', cpu: 101, ram: 1000, total: 16000 })
+    });
+    assert.equal(badCpu.status, 400);
+    assert.equal(badCpu.json.error, 'invalid_reading');
+
+    const tooBigSys = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'owner-mac', ram: 1, total: 2, pad: 'x'.repeat(4200) })
+    });
+    assert.equal(tooBigSys.status, 413);
+    assert.equal(tooBigSys.json.error, 'payload_too_large');
+
+    // Full tenant isolation + maxDevices check (fullUser currently has 2 devices: kita-mac, kita-win)
+    await httpReq({
+      port: h.port,
+      method: 'PATCH',
+      path: `/portal/api/admin/users/${fullUser.userId}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ maxDevices: 2 })
+    });
+    const fullGetEmpty = await httpReq({ port: h.port, path: '/api/system', headers: { authorization: `Bearer ${fullUser.key}` } });
+    assert.equal(fullGetEmpty.status, 200);
+    assert.deepEqual(fullGetEmpty.json.devices, []);
+
+    const fullPutKnown = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${fullUser.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'kita-mac', cpu: 42, ram: 4000, total: 8000 })
+    });
+    assert.equal(fullPutKnown.status, 200);
+    assert.equal(fullPutKnown.json.ok, true);
+
+    const fullGetAfter = await httpReq({ port: h.port, path: '/api/system', headers: { authorization: `Bearer ${fullUser.key}` } });
+    assert.equal(fullGetAfter.status, 200);
+    assert.equal(fullGetAfter.json.devices.length, 1);
+    assert.equal(fullGetAfter.json.devices[0].deviceId, 'kita-mac');
+    assert.equal((await httpReq({ port: h.port, path: '/api/system', headers: { authorization: `Bearer ${OWNER_SECRET}` } })).json.devices.length, 1);
+
+    const fullPutExtra = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/system',
+      headers: { authorization: `Bearer ${fullUser.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'kita-extra-unregistered', cpu: 1, ram: 1, total: 2 })
+    });
+    assert.equal(fullPutExtra.status, 403);
+    assert.equal(fullPutExtra.json.error, 'max_devices_exceeded');
+
+    // 7. [v0.117.0] Lazy frames.stats deferral in prepareSseFanout (mixed delta/non-freshness fallback)
+    const { prepareSseFanout, hubStatsContentKey } = require('../vendored/src/shared/hubProtocol');
+    const padStr = 'p'.repeat(4000);
+    const unchangedSession = { client: 'codex', sessionId: 's0', totalTokens: 50, title: padStr };
+    const prevStats = {
+      updatedAt: '2026-12-30T00:00:00.000Z',
+      periods: { today: { totalTokens: 150, costUsd: 1, sessions: { 'codex:s0': unchangedSession, 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 100 } } } },
+      devices: [{ deviceId: 'd1', updatedAt: '2026-12-30T00:00:00.000Z', periods: { today: { totalTokens: 150, sessions: {} } } }]
+    };
+    const nextStats = {
+      updatedAt: '2026-12-30T00:01:00.000Z',
+      periods: { today: { totalTokens: 151, costUsd: 1, sessions: { 'codex:s0': unchangedSession, 'codex:s1': { client: 'codex', sessionId: 's1', totalTokens: 101 } } } },
+      devices: [{ deviceId: 'd1', updatedAt: '2026-12-30T00:01:00.000Z', periods: { today: { totalTokens: 151, sessions: {} } } }]
+    };
+    const deferredFrames = prepareSseFanout({
+      reason: 'ingest',
+      stats: nextStats,
+      at: '2026-12-30T00:01:00.000Z',
+      lastContentKey: hubStatsContentKey(prevStats),
+      hasFreshnessClients: false,
+      hasLegacyClients: false,
+      allowFreshness: true,
+      hasDeltaClients: true,
+      allClientsSyncedDelta: false,
+      previousStats: prevStats,
+      revision: 2
+    });
+    assert.equal(typeof Object.getOwnPropertyDescriptor(deferredFrames, 'stats')?.get, 'function', 'frames.stats must be lazy getter');
+    assert.ok(deferredFrames.delta, 'smaller delta frame emitted without touching stats');
+    assert.equal(deferredFrames._materializedStatsLength, 0, 'lazy frames.stats stays unmaterialized before access');
+    const materializedLen = deferredFrames.stats.length;
+    assert.ok(materializedLen > 0);
+    assert.equal(deferredFrames._materializedStatsLength, materializedLen, '_materializedStatsLength reflects length after access');
+
+    // 8. [v0.117.0] sameJsonValue + normalizeSessionTitle trimEnd() + addNormalizedSession serializedBytesOf parity
+    const { sameJsonValue, statsPatch } = require('../vendored/src/shared/hubDelta');
+    assert.equal(sameJsonValue({ a: 1, b: undefined, c: [1, 2] }, { c: [1, 2], a: 1 }), true);
+    assert.equal(sameJsonValue({ a: 1, b: NaN }, { a: 1, b: null }), true);
+    assert.equal(sameJsonValue({ a: 1 }, { a: 2 }), false);
+    assert.equal(statsPatch(
+      { periods: { today: { sessions: { 'codex:x': { a: 1, b: 2 } } } } },
+      { periods: { today: { sessions: { 'codex:x': { b: 2, a: 1, c: undefined } } } } }
+    ).length, 0);
+
+    const trailingTitleRaw = `${'a'.repeat(159)}   tail`;
+    const normIng = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'owner-mac',
+        updatedAt: new Date().toISOString(),
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 500,
+            costUsd: 0.1,
+            models: { 'gemini-4-carbon': 500 },
+            modelCosts: { 'gemini-4-carbon': 0.1 },
+            sessions: {
+              'codex:trimtest': {
+                client: 'codex',
+                sessionId: 'trimtest',
+                title: trailingTitleRaw,
+                totalTokens: 500,
+                costUsd: 0.1
+              }
+            }
+          },
+          month: { totalTokens: 500, costUsd: 0.1, models: { 'gemini-4-carbon': 500 }, modelCosts: { 'gemini-4-carbon': 0.1 } },
+          allTime: { totalTokens: 500, costUsd: 0.1, models: { 'gemini-4-carbon': 500 }, modelCosts: { 'gemini-4-carbon': 0.1 } }
+        }
+      })
+    });
+    assert.equal(normIng.status, 200);
+    const { normalizePeriod } = require('../vendored/src/shared/usage');
+    const normP = normalizePeriod({ sessions: { 'codex:trimtest': { client: 'codex', sessionId: 'trimtest', title: trailingTitleRaw, totalTokens: 500 } } });
+    assert.equal(normP.sessions['codex:trimtest'].title, 'a'.repeat(159), 'normalizeSessionTitle trims trailing whitespace after truncation');
+    const ownerPredicted = h.ownerHub.getSerializedBytes();
+    h.ownerHub.flushNow();
+    const ownerDisk = fs.statSync(path.join(path.dirname(h.portal.config.ownerDataFile), 'devices.json')).size;
+    assert.equal(ownerPredicted, ownerDisk, 'Owner Hub serializedBytesOf matches devices.json byte-for-byte after v0.117.0 normalization');
   } finally {
     await h.teardown();
   }

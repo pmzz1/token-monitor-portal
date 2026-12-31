@@ -55,6 +55,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/api/devices') return 'api_devices';
   if (pathname.startsWith('/api/devices/')) return 'api_device_item';
   if (pathname === '/api/history') return 'api_history';
+  if (pathname === '/api/system') return 'api_system';
   if (pathname === '/api/all-time-projects') return 'api_all_time_projects';
   if (pathname === '/api/fixed-ranges') return 'api_fixed_ranges';
   if (pathname === '/api/sync/content') return 'api_sync_content';
