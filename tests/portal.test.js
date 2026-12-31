@@ -1417,8 +1417,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.47'), asset + ' cache-buster v2.47 present');
+    assert.ok(html.includes('/' + asset + '?v=2.48'), asset + ' cache-buster v2.48 present');
   }
+  assert.equal(html.includes('?v=2.47'), false, 'No stale v2.47 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.45'), false, 'No stale v2.45 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.41'), false, 'No stale v2.41 cache-buster left in index.html');
@@ -4076,11 +4077,15 @@ test('Suite 19: v2.47 2026 & Dec 2026 awards gala rollover-proof engine, drawer 
   assert.equal(liveHarness.byId.get('yearEndGalaSection').classList.contains('is-hidden'), false, 'Gala banner visible when members > 0');
   assert.equal(liveHarness.byId.get('openAwardsBtn').classList.contains('is-hidden'), false, 'Open awards button visible');
   const bannerTxt = liveHarness.collectText(liveHarness.byId.get('yearEndGalaBanner'));
-  assert.ok(bannerTxt.includes('2026 收官盛典') && bannerTxt.includes('36.83B') && bannerTxt.includes('7 人全员授勋'), `Live banner stats should use max(live, bucket) 36.83B, got: ${bannerTxt}`);
+  assert.ok(bannerTxt.includes('2026 收官盛典') && bannerTxt.includes('全年 94.83B'), `Live banner stats should show annual total 94.83B, got: ${bannerTxt}`);
+  assert.equal(bannerTxt.includes('人全员授勋'), false, 'Banner omits 12-month and member-count tail suffix');
 
-  // Expand hhh's member row and verify drawer trophy chip opens modal on roster tab highlighted
+  // Verify inline award title tag next to member name on collapsed card & expand drawer
   const hhhCard = liveHarness.byId.get('leaderboardList').querySelector('[data-member-id="u_58ba9a979e7d08567e67"]');
   assert.ok(hhhCard, 'hhh member card rendered');
+  const hhhInlineTag = hhhCard.querySelector('.member-award-tag');
+  assert.ok(hhhInlineTag && !hhhInlineTag.classList.contains('is-hidden'), 'Inline award tag visible next to member name');
+  assert.ok(liveHarness.collectText(hhhInlineTag).includes('2026 年度 & 12 月双冠霸主'), 'Inline award tag displays member title');
   const hhhRowBtn = hhhCard.querySelector('.member-row-btn');
   assert.ok(hhhRowBtn, 'Member row button rendered');
   await hhhRowBtn.click();
@@ -4192,9 +4197,11 @@ test('Suite 19: v2.47 2026 & Dec 2026 awards gala rollover-proof engine, drawer 
 
   const rBannerTxt = rolloverHarness.collectText(rolloverHarness.byId.get('yearEndGalaBanner'));
   assert.ok(rBannerTxt.includes('全年 39.12B'), `2026 annual total must exclude 2027-01 usage (expected 39.12B), got: ${rBannerTxt}`);
-  assert.ok(rBannerTxt.includes('12月 34.12B'), `2026-12 total must NOT reset to 0 after rollover (expected 34.12B), got: ${rBannerTxt}`);
+  assert.equal(rBannerTxt.includes('12月 34.12B'), false, 'Banner omits 12-month tail');
 
   await rolloverHarness.byId.get('openAwardsBtn').click();
+  const rKpiTxt = rolloverHarness.collectText(rolloverHarness.byId.get('galaKpiStrip'));
+  assert.ok(rKpiTxt.includes('34.12B'), `2026-12 total in modal KPI strip must NOT reset to 0 after rollover (expected 34.12B), got: ${rKpiTxt}`);
   const rHeadlineTxt = rolloverHarness.collectText(rolloverHarness.byId.get('galaPanelHeadline'));
   assert.ok(rHeadlineTxt.includes('12-27 单日 2.15B'), 'DEC_2026_DAILY_BASELINE preserves 12-27 burst after daily30 rolls past Dec');
   assert.ok(rHeadlineTxt.includes('单日最高 $8,771.43'), 'DEC_2026_DAILY_BASELINE preserves owner max daily cost after daily30 rolls past Dec');

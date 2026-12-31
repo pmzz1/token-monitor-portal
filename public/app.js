@@ -880,7 +880,14 @@
     const onlineDot = el('span', 'status-dot is-offline');
     const onlineLabel = el('span', '', '离线');
     onlineBadge.append(onlineDot, onlineLabel);
-    nameLine.append(nameEl, onlineBadge);
+    const awardTag = el('span', 'member-award-tag is-hidden');
+    awardTag.title = '查看 2026 专属奖项';
+    awardTag.addEventListener('click', (ev) => {
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      const curId = card.dataset.memberId;
+      if (curId) openAwardsModal('roster', curId);
+    });
+    nameLine.append(nameEl, onlineBadge, awardTag);
     const chips = el('div', 'model-chips');
     ident.append(nameLine, chips);
 
@@ -924,6 +931,7 @@
       nameEl,
       onlineDot,
       onlineLabel,
+      awardTag,
       chips,
       chipsSig: '',
       barStack,
@@ -1163,6 +1171,14 @@
     if (refs.onlineDot.className !== dotCls) refs.onlineDot.className = dotCls;
     const onTxt = m.online ? '在线' : '离线';
     if (refs.onlineLabel.textContent !== onTxt) refs.onlineLabel.textContent = onTxt;
+
+    if (refs.awardTag) {
+      const galaAwards = compute2026Awards(snap);
+      const memberAward = galaAwards && galaAwards.rosterById ? galaAwards.rosterById.get(m.id) : null;
+      const awardTxt = memberAward && memberAward.title ? `🏆 ${memberAward.title}` : '';
+      if (refs.awardTag.textContent !== awardTxt) refs.awardTag.textContent = awardTxt;
+      refs.awardTag.classList.toggle('is-hidden', !awardTxt);
+    }
 
     const mp = m.periods[pKey];
     const topModels = (mp.models || []).slice(0, 2);
@@ -4119,7 +4135,7 @@
     if (section) section.classList.toggle('is-hidden', Boolean(state.galaCollapsed));
 
     if (banner) {
-      const statsText = `全年 ${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)} ｜ 12月 ${formatTokensDisplay(awards.siteDecTokens.toString())} · ${fmtUsdCompact(awards.siteDecCostMicro)} ｜ ${awards.memberCount} 人全员授勋`;
+      const statsText = `全年 ${formatTokensDisplay(awards.siteYearTokens.toString())} · ${fmtUsdCompact(awards.siteYearCostMicro)}`;
       if (!banner.dataset || banner.dataset.galaSig !== statsText) {
         if (banner.dataset) banner.dataset.galaSig = statsText;
         clearChildren(banner);
