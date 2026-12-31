@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/_ds/fonts.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/tokens.css?v=1.5.0">
   <link rel="stylesheet" href="/_ds/components.css?v=1.5.0">
-  <link rel="stylesheet" href="/style.css?v=2.48">
+  <link rel="stylesheet" href="/style.css?v=2.50">
 </head>
 <body>
   <div class="kessoku-top-bars" aria-hidden="true">
@@ -182,6 +182,11 @@
       <div class="zine-card gala-banner" id="yearEndGalaBanner"></div>
     </section>
 
+    <!-- Section 1.95: 2026 New Year Raffle Arena -->
+    <section class="raffle-section is-hidden" id="raffleSection" aria-label="跨年算力欧皇抽奖">
+      <div class="zine-card raffle-banner" id="raffleBanner"></div>
+    </section>
+
     <!-- Section 2: Member Leaderboard -->
     <section class="board-section" aria-label="成员用量排行榜">
       <div class="section-head">
@@ -190,6 +195,7 @@
           <button type="button" class="btn btn-ghost btn-compact quota-toggle-btn is-hidden" id="quotaIntelToggleBtn" aria-expanded="false" aria-controls="quotaIntelSection">额度资讯 ▾</button>
           <a class="btn btn-ghost btn-compact quota-toggle-btn" id="quotaRefLink" href="https://dot.nosleeplu.com/tokens/" target="_blank" rel="noopener noreferrer">额度参考 ↗</a>
           <button type="button" class="btn btn-yellow btn-compact quota-toggle-btn is-hidden" id="openAwardsBtn">2026 颁奖</button>
+          <button type="button" class="btn btn-pink btn-compact quota-toggle-btn is-hidden" id="openRaffleBtn">跨年抽奖</button>
         </div>
         <p class="section-meta" id="snapshotMeta">等待数据</p>
       </div>
@@ -371,6 +377,7 @@
           <button type="button" class="period-tab" data-admin-tab="users">成员管理</button>
           <button type="button" class="period-tab" data-admin-tab="owner">站长档案</button>
           <button type="button" class="period-tab" data-admin-tab="metrics">运行指标</button>
+          <button type="button" class="period-tab" data-admin-tab="raffle">跨年抽奖</button>
         </div>
 
         <div id="adminTabInvites" class="stack-form">
@@ -441,6 +448,24 @@
         <div id="adminTabMetrics" class="stack-form is-hidden">
           <div id="adminMetricsBox" class="metrics-grid"></div>
         </div>
+
+        <div id="adminTabRaffle" class="stack-form is-hidden">
+          <div class="notice-box" id="adminRaffleStatusBox">正在载入抽奖状态...</div>
+          <form id="adminRaffleForm" class="stack-form">
+            <label class="field-group">
+              <span class="field-label">群友开奖口令（选填，留空则使用服务端加密随机种子）</span>
+              <input type="text" class="text-input" id="adminRafflePassphraseInput" maxlength="120" autocomplete="off">
+            </label>
+            <button type="submit" class="btn btn-pink btn-block" id="adminRaffleDrawBtn">正式开奖并全站广播</button>
+          </form>
+          <div class="admin-raffle-manage is-hidden" id="adminRaffleManageRow">
+            <button type="button" class="btn btn-outline" id="adminRafflePickGptBtn">标记选 GPT Plus</button>
+            <button type="button" class="btn btn-outline" id="adminRafflePickGeminiBtn">标记选 Gemini Pro</button>
+            <button type="button" class="btn btn-ghost" id="adminRaffleClearPrizeBtn">清除奖品标记</button>
+            <button type="button" class="btn btn-red" id="adminRaffleResetBtn">重置回待开奖</button>
+          </div>
+          <p class="status-msg is-hidden" id="adminRaffleMsg" role="status"></p>
+        </div>
       </div>
     </div>
   </div>
@@ -471,8 +496,44 @@
     </div>
   </div>
 
-  <script src="/cast.js?v=2.48"></script>
-  <script src="/hits.js?v=2.48"></script>
-  <script src="/app.js?v=2.48"></script>
+  <!-- Modal 5: New Year Raffle Arena -->
+  <div class="modal-backdrop is-hidden" id="raffleModal" role="dialog" aria-modal="true" aria-labelledby="raffleModalTitle">
+    <div class="zine-card modal-box modal-wide modal-raffle">
+      <div class="modal-head raffle-modal-head">
+        <div class="raffle-title-group">
+          <h2 class="modal-title" id="raffleModalTitle">跨年算力欧皇擂台</h2>
+          <span class="raffle-mode-badge" id="raffleModeBadge">待正式开奖 · 演练开放中</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-close" data-close="raffleModal">关闭</button>
+      </div>
+
+      <div class="raffle-vs-stage" id="raffleVsStage">
+        <div class="raffle-god-card is-gpt">
+          <img id="raffleSpriteGpt" class="raffle-sprite" src="/cast-assets/chatgpt-idle.webp" alt="ChatGPT" width="96" height="96" decoding="async">
+          <span class="raffle-god-label">ChatGPT Plus</span>
+        </div>
+        <div class="raffle-spotlight" id="raffleSpotlight">
+          <p class="raffle-spotlight-head" id="raffleSpotlightHead">准备就绪 · 全员等概率抽 1 位</p>
+          <div class="raffle-spotlight-body" id="raffleSpotlightBody"></div>
+        </div>
+        <div class="raffle-god-card is-gemini">
+          <img id="raffleSpriteGemini" class="raffle-sprite" src="/cast-assets/gemini-idle.webp" alt="Gemini" width="96" height="96" decoding="async">
+          <span class="raffle-god-label">Gemini Pro</span>
+        </div>
+      </div>
+
+      <div class="raffle-fighter-grid" id="raffleFighterGrid" aria-label="参赛成员方阵"></div>
+
+      <div class="raffle-control-bar" id="raffleControlBar"></div>
+
+      <div class="raffle-result-card is-hidden" id="raffleResultCard"></div>
+
+      <p class="status-msg is-hidden" id="raffleActionMsg" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+
+  <script src="/cast.js?v=2.50"></script>
+  <script src="/hits.js?v=2.50"></script>
+  <script src="/app.js?v=2.50"></script>
 </body>
 </html>

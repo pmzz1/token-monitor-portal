@@ -3287,3 +3287,800 @@ button, input, select, textarea, a, p, span, li, label, code {
     flex: 1 1 100%;
   }
 }
+
+/* --- 2026 New Year Raffle Arena (ChatGPT Plus vs Gemini Pro) --- */
+.raffle-section {
+  min-width: 0;
+}
+
+.raffle-banner {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 24px;
+  padding: 22px 26px;
+  border-top: 10px solid var(--pink);
+  background: linear-gradient(135deg, var(--surface) 0%, var(--surface-alt) 100%);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.raffle-banner.is-drawn {
+  border-top-color: var(--yellow);
+}
+
+.raffle-banner-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.raffle-banner-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.raffle-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: 999px;
+  background: var(--pink);
+  color: #111115;
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.raffle-badge.is-drawn {
+  background: var(--red);
+  color: #FFFFFF;
+}
+
+.raffle-banner-title {
+  margin: 0;
+  font-family: var(--ds-font-display);
+  font-size: 26px;
+  font-weight: 900;
+  line-height: 1.2;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-banner-stats {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* Admin Raffle Tab */
+.admin-raffle-manage {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.admin-raffle-manage .btn {
+  flex: 1 1 170px;
+}
+
+.admin-raffle-manage .btn.is-active {
+  background: var(--yellow);
+  color: #111115;
+  box-shadow: var(--shadow-ctl);
+}
+
+#adminRaffleMsg.is-error {
+  border-color: var(--red);
+  background: #FFE4E6;
+  color: #111115;
+}
+
+[data-theme="dark"] #adminRaffleMsg.is-error {
+  background: #3B1219;
+  color: #FFFFFF;
+}
+
+/* Raffle Modal */
+.modal-raffle {
+  max-width: 1060px;
+  gap: 18px;
+}
+
+.raffle-modal-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.raffle-title-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.raffle-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: 999px;
+  background: var(--surface-alt);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 900;
+  white-space: nowrap;
+}
+
+.raffle-mode-badge.is-official {
+  background: var(--yellow);
+  color: #111115;
+}
+
+.raffle-mode-badge.is-sim {
+  background: var(--pink);
+  color: #111115;
+}
+
+/* Dual-God VS Arcade Stage */
+.raffle-vs-stage {
+  display: grid;
+  grid-template-columns: 152px minmax(0, 1fr) 152px;
+  align-items: stretch;
+  gap: 14px;
+  min-width: 0;
+}
+
+.raffle-vs-stage.is-counter-burst {
+  animation: raffle-burst-shake 0.14s linear infinite;
+}
+
+.raffle-god-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 10px;
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-radius: var(--ds-r-card);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-ctl);
+  min-width: 0;
+}
+
+.raffle-god-card.is-gpt {
+  border-top: 8px solid #10A37F;
+}
+
+.raffle-god-card.is-gemini {
+  border-top: 8px solid #1E5EFF;
+}
+
+.raffle-sprite {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+  transition: transform 0.16s ease;
+}
+
+.raffle-vs-stage.is-counter-burst .raffle-sprite {
+  transform: scale(1.16) rotate(-4deg);
+}
+
+.raffle-vs-stage.is-counter-burst .raffle-god-card.is-gemini .raffle-sprite {
+  transform: scale(1.16) rotate(4deg);
+}
+
+.raffle-god-label {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink);
+  text-align: center;
+  line-height: 1.2;
+}
+
+.raffle-spotlight {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-radius: var(--ds-r-card);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-ctl);
+  text-align: center;
+  min-width: 0;
+}
+
+.raffle-spotlight.is-brake {
+  border-color: var(--red);
+  background: #FFF1F2;
+}
+
+.raffle-spotlight.is-counter {
+  border-color: var(--yellow);
+  background: #FEF9C3;
+}
+
+.raffle-spotlight.is-revealed {
+  background: #FEF9C3;
+}
+
+[data-theme="dark"] .raffle-spotlight.is-brake {
+  background: #3B1219;
+}
+
+[data-theme="dark"] .raffle-spotlight.is-counter,
+[data-theme="dark"] .raffle-spotlight.is-revealed {
+  background: #3A300D;
+}
+
+.raffle-spotlight-head {
+  margin: 0;
+  font-family: var(--ds-font-display);
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-spotlight-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  min-width: 0;
+}
+
+.raffle-spotlight-body .avatar-box {
+  width: 56px;
+  height: 56px;
+  font-size: 24px;
+}
+
+.raffle-spotlight-name {
+  font-size: 26px;
+  font-weight: 900;
+  color: var(--ink);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.raffle-spotlight-sub {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.raffle-sim-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--pink);
+  color: #111115;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+/* 15-Fighter Arcade Select Matrix */
+.raffle-fighter-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+}
+
+.raffle-fighter {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 8px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface-alt);
+  min-width: 0;
+  text-align: center;
+  transition: transform 0.12s ease, background-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.raffle-fighter .avatar-box {
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+}
+
+.raffle-fighter-name {
+  width: 100%;
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.raffle-fighter-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.raffle-fighter.is-cursor {
+  background: #00D2FF;
+  color: #111115;
+  transform: translateY(-3px) scale(1.03);
+  box-shadow: 0 0 0 3px #111115, 4px 6px 0 #111115;
+  z-index: 2;
+}
+
+.raffle-fighter.is-cursor .raffle-fighter-name,
+.raffle-fighter.is-cursor .raffle-fighter-tag {
+  color: #111115;
+}
+
+.raffle-fighter.is-runner-up {
+  background: #FFE4E6;
+  border-color: var(--red);
+}
+
+.raffle-fighter.is-runner-up .raffle-fighter-tag {
+  background: var(--red);
+  color: #FFFFFF;
+}
+
+[data-theme="dark"] .raffle-fighter.is-runner-up {
+  background: #3B1219;
+}
+
+.raffle-fighter.is-winner {
+  background: var(--yellow);
+  color: #111115;
+  box-shadow: 4px 5px 0 #111115;
+  animation: raffle-winner-pop 0.42s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+  z-index: 3;
+}
+
+.raffle-fighter.is-winner .raffle-fighter-name {
+  color: #111115;
+}
+
+.raffle-fighter.is-winner .raffle-fighter-tag {
+  background: #111115;
+  color: #FFD000;
+}
+
+/* Action Bar */
+.raffle-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.raffle-control-bar .btn {
+  flex: 1 1 220px;
+}
+
+/* Champion Podium & Faction Roast Switcher */
+.raffle-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+  border: var(--ds-bw-card) solid var(--ds-line);
+  border-top: 10px solid var(--yellow);
+  border-radius: var(--ds-r-card);
+  background: var(--surface-alt);
+  box-shadow: var(--shadow-ctl);
+  min-width: 0;
+}
+
+.raffle-result-card.is-sim {
+  border-top-color: var(--pink);
+}
+
+.raffle-podium-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+  min-width: 0;
+}
+
+.raffle-podium-head .avatar-box {
+  width: 68px;
+  height: 68px;
+  font-size: 28px;
+}
+
+.raffle-podium-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.raffle-podium-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.raffle-podium-name {
+  margin: 0;
+  font-family: var(--ds-font-display);
+  font-size: 26px;
+  font-weight: 900;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-runner-gag {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.raffle-prize-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+
+.raffle-prize-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 14px 16px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-top: 8px solid var(--border);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.raffle-prize-btn.is-gpt {
+  border-top-color: #10A37F;
+}
+
+.raffle-prize-btn.is-gemini {
+  border-top-color: #1E5EFF;
+}
+
+.raffle-prize-btn.is-selected {
+  box-shadow: var(--shadow-ctl);
+  transform: translate(-2px, -2px);
+}
+
+.raffle-prize-btn.is-gpt.is-selected {
+  background: #ECFDF5;
+}
+
+.raffle-prize-btn.is-gemini.is-selected {
+  background: #EFF6FF;
+}
+
+[data-theme="dark"] .raffle-prize-btn.is-gpt.is-selected {
+  background: #0B2E24;
+}
+
+[data-theme="dark"] .raffle-prize-btn.is-gemini.is-selected {
+  background: #102347;
+}
+
+.raffle-prize-btn:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 2px;
+}
+
+.raffle-prize-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  width: 100%;
+}
+
+.raffle-prize-name {
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 900;
+  color: var(--ink);
+}
+
+.raffle-prize-picked {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border: 2px solid var(--border);
+  border-radius: 999px;
+  background: var(--yellow);
+  color: #111115;
+  font-size: 15px;
+  font-weight: 900;
+}
+
+.raffle-roast-box {
+  padding: 14px 16px;
+  border: var(--ds-bw-ctl) solid var(--ds-line);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-proof-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.raffle-proof-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 2px solid var(--border);
+  border-radius: var(--ds-r-ctl);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.raffle-proof-line {
+  margin: 0;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.raffle-proof-rankings {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+  padding-top: 8px;
+  border-top: 2px dashed var(--border);
+}
+
+.raffle-proof-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: var(--surface-alt);
+  min-width: 0;
+}
+
+.raffle-proof-row.is-top {
+  background: var(--yellow);
+  color: #111115;
+}
+
+.raffle-proof-row-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.raffle-proof-row-hex {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.raffle-share-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 3px solid var(--border);
+}
+
+.raffle-share-row .btn {
+  flex: 1 1 200px;
+}
+
+@keyframes raffle-burst-shake {
+  0% { transform: translate(0, 0); }
+  25% { transform: translate(-4px, 2px); }
+  50% { transform: translate(4px, -2px); }
+  75% { transform: translate(-3px, -2px); }
+  100% { transform: translate(3px, 2px); }
+}
+
+@keyframes raffle-winner-pop {
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+@media (max-width: 860px) {
+  .raffle-fighter-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .raffle-proof-rankings {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .raffle-banner {
+    padding: 18px 16px;
+    gap: 14px;
+  }
+  .raffle-banner-title {
+    font-size: 21px;
+  }
+  .raffle-banner-stats {
+    font-size: 15px;
+  }
+  .raffle-banner-actions {
+    width: 100%;
+  }
+  .raffle-banner-actions .btn {
+    flex: 1 1 auto;
+  }
+  .modal-raffle {
+    padding: 18px 14px;
+  }
+  .modal-raffle .raffle-modal-head {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .modal-raffle .raffle-modal-head .btn-close {
+    flex-shrink: 0;
+  }
+  .modal-raffle .modal-title {
+    font-size: 20px;
+  }
+  .raffle-vs-stage {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .raffle-spotlight {
+    grid-column: 1 / -1;
+    order: 2;
+    padding: 12px 12px;
+  }
+  .raffle-god-card {
+    padding: 8px 6px;
+    gap: 4px;
+  }
+  .raffle-sprite {
+    width: 72px;
+    height: 72px;
+  }
+  .raffle-god-label {
+    font-size: 15px;
+  }
+  .raffle-spotlight-head {
+    font-size: 18px;
+  }
+  .raffle-spotlight-name {
+    font-size: 21px;
+  }
+  .raffle-fighter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .raffle-fighter {
+    padding: 8px 5px;
+    gap: 4px;
+  }
+  .raffle-fighter .avatar-box {
+    width: 38px;
+    height: 38px;
+    font-size: 17px;
+  }
+  .raffle-fighter-name {
+    font-size: 15px;
+  }
+  .raffle-fighter-tag {
+    font-size: 15px;
+    padding: 1px 6px;
+  }
+  .raffle-prize-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .raffle-result-card {
+    padding: 14px 12px;
+  }
+  .raffle-podium-name {
+    font-size: 22px;
+  }
+  .raffle-roast-box {
+    font-size: 16px;
+  }
+  .raffle-proof-rankings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .raffle-control-bar .btn,
+  .raffle-share-row .btn,
+  .admin-raffle-manage .btn {
+    flex: 1 1 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .raffle-vs-stage.is-counter-burst,
+  .raffle-fighter.is-winner {
+    animation: none;
+  }
+  .raffle-sprite,
+  .raffle-fighter,
+  .raffle-prize-btn {
+    transition: none;
+  }
+}

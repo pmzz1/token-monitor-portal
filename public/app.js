@@ -63,6 +63,21 @@
     galaActionTimer: null,
     lastGalaSnapRef: null,
     lastGalaAwards: null,
+    raffle: { ok: false, status: 'idle', round: 0, draw: null },
+    raffleLoaded: false,
+    raffleCollapsed: false,
+    raffleViewMode: 'official',
+    raffleSimDraw: null,
+    raffleSelectedPrize: null,
+    raffleProofOpen: false,
+    raffleAnimPhase: 'idle',
+    raffleActiveId: null,
+    raffleAnimating: false,
+    raffleAnimTimers: [],
+    raffleActionTimer: null,
+    raffleSseHasConnected: false,
+    adminRaffleState: null,
+    adminRaffleBusy: false,
     lastLiveHash: '',
     lastLeaderboardEtag: '',
     sse: null,
@@ -1332,6 +1347,9 @@
     // Section 1.9: 2026 Year-End & December Awards Gala
     renderYearEndGala(snap);
 
+    // Section 1.95: 2026 New Year Raffle Arena
+    renderRaffleBanner();
+
     // Section 3: Site-wide model breakdown
     const siteCard = document.getElementById('siteModelsCard');
     const siteSig = `${state.showAllSiteModels ? '1' : '0'}|${siteP.totalTokens || '0'}|${siteP.costMicroUsd || '0'}|${JSON.stringify(siteP.models || [])}`;
@@ -1682,6 +1700,17 @@
       const degraded = state.snapshot && state.snapshot.ownerStatus === 'degraded';
       setLiveIndicator(degraded ? 'degraded' : 'online',
         degraded ? '实时连接（站长源降级）' : '实时推送已连接');
+      if (state.raffleSseHasConnected) {
+        fetchRaffleState({ fromReconnect: true });
+      }
+      state.raffleSseHasConnected = true;
+    });
+    es.addEventListener('raffle', (ev) => {
+      if (state.sse !== es) return;
+      try {
+        const payload = JSON.parse(ev.data);
+        applyIncomingRafflePayload(payload, { fromSse: true });
+      } catch (_) {}
     });
     es.addEventListener('snapshot', (ev) => {
       if (state.sse !== es) return;
@@ -1791,6 +1820,9 @@
       if (owInp) owInp.value = '';
       const owBtn = document.getElementById('ownerUploadAvatarBtn');
       if (owBtn) owBtn.disabled = true;
+    }
+    if (id === 'raffleModal') {
+      cancelRaffleAnimation();
     }
   }
 
@@ -2177,7 +2209,7 @@
       document.getElementById('adminPanel').classList.remove('is-hidden');
       document.getElementById('adminLogoutBtn').classList.remove('is-hidden');
       populateOwnerForm(data.owner);
-      await Promise.all([loadAdminInvites(), loadAdminUsers(), loadAdminMetrics()]);
+      await Promise.all([loadAdminInvites(), loadAdminUsers(), loadAdminMetrics(), loadAdminRaffle()]);
       return true;
     } catch (_) {
       return false;
@@ -2253,7 +2285,10 @@
       document.getElementById('adminTabUsers').classList.toggle('is-hidden', target !== 'users');
       document.getElementById('adminTabOwner').classList.toggle('is-hidden', target !== 'owner');
       document.getElementById('adminTabMetrics').classList.toggle('is-hidden', target !== 'metrics');
+      const tabRaffleEl = document.getElementById('adminTabRaffle');
+      if (tabRaffleEl) tabRaffleEl.classList.toggle('is-hidden', target !== 'raffle');
       if (target === 'metrics') loadAdminMetrics();
+      if (target === 'raffle') loadAdminRaffle();
     });
   }
 
@@ -4242,8 +4277,1202 @@
     }
   });
 
+  // --- Section 1.95 & Modal 5: 2026 New Year Raffle Arena ---
+  const RAFFLE_COLLAPSED_KEY = 'token-rank:raffle2026:collapsed';
+  const RAFFLE_SEEN_DRAW_KEY = 'token-rank:raffle2026:seenDrawId';
+  const RAFFLE_PRIZE_LABELS = {
+    chatgpt_plus: 'ChatGPT Plus',
+    gemini_pro: 'Gemini Pro'
+  };
+
+  function readRaffleCollapsed() {
+    try { return localStorage.getItem(RAFFLE_COLLAPSED_KEY) === '1'; } catch (_) { return false; }
+  }
+
+  function writeRaffleCollapsed(flag) {
+    try {
+      if (flag) localStorage.setItem(RAFFLE_COLLAPSED_KEY, '1');
+      else localStorage.removeItem(RAFFLE_COLLAPSED_KEY);
+    } catch (_) {}
+  }
+
+  function readRaffleSeenDrawId() {
+    try { return localStorage.getItem(RAFFLE_SEEN_DRAW_KEY) || ''; } catch (_) { return ''; }
+  }
+
+  function writeRaffleSeenDrawId(drawId) {
+    try {
+      if (drawId) localStorage.setItem(RAFFLE_SEEN_DRAW_KEY, String(drawId));
+      else localStorage.removeItem(RAFFLE_SEEN_DRAW_KEY);
+    } catch (_) {}
+  }
+
+  function secureRandomInt(maxExclusive) {
+    if (!Number.isFinite(maxExclusive) || maxExclusive <= 1) return 0;
+    if (typeof crypto !== 'undefined' && crypto && typeof crypto.getRandomValues === 'function') {
+      const buf = new Uint32Array(1);
+      const limit = Math.floor(0x100000000 / maxExclusive) * maxExclusive;
+      let val = 0;
+      do {
+        crypto.getRandomValues(buf);
+        val = buf[0];
+      } while (val >= limit);
+      return val % maxExclusive;
+    }
+    return Math.floor(Math.random() * maxExclusive);
+  }
+
+  function prefersReducedMotion() {
+    try {
+      return Boolean(
+        typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function computeLocalDominantVendor(member) {
+    if (!member) return 'none';
+    const models = (member.periods && member.periods.allTime && Array.isArray(member.periods.allTime.models) && member.periods.allTime.models.length > 0)
+      ? member.periods.allTime.models
+      : (member.periods && member.periods.month && Array.isArray(member.periods.month.models) ? member.periods.month.models : []);
+    let oa = 0n;
+    let gg = 0n;
+    let an = 0n;
+    let total = 0n;
+    for (const item of models) {
+      const tok = parseBigIntSafe(item && item.totalTokens);
+      if (tok <= 0n) continue;
+      total += tok;
+      const v = resolveAiVendor(item && item.name);
+      if (v.id === 'openai') oa += tok;
+      else if (v.id === 'gemini') gg += tok;
+      else if (v.id === 'claude') an += tok;
+    }
+    if (total <= 0n) return 'none';
+    const other = total - (oa + gg + an);
+    const ranked = [
+      { key: 'openai', tok: oa },
+      { key: 'google', tok: gg },
+      { key: 'anthropic', tok: an },
+      { key: 'other', tok: other > 0n ? other : 0n }
+    ].sort((a, b) => (b.tok > a.tok ? 1 : b.tok < a.tok ? -1 : 0));
+    const top = ranked[0];
+    if (top.tok * 100n < total * 55n) return 'balanced';
+    return top.key;
+  }
+
+  function getRaffleRoast(winner, prizeKey) {
+    const id = winner && winner.id ? String(winner.id) : '';
+    const vendor = winner && winner.dominantVendor ? String(winner.dominantVendor) : 'none';
+    const isGpt = prizeKey === 'chatgpt_plus';
+    if (id === 'owner') {
+      return isGpt
+        ? '站长抽中自己？！公开种子哈希铁证如山绝无黑幕——左手刚氪完旗舰账单，右手再给自己续一张 Plus，建议群友起哄让老板大气重抽！'
+        : '站长喜提自家奖池 Gemini Pro！公开哈希全场可验，至于发给自己还是群里加赛一轮，全看群友起哄声有多大！';
+    }
+    if (vendor === 'openai') {
+      return isGpt
+        ? '纯血 OpenAI 铁杆死忠喜提本命月卡，奥特曼连夜发来贺电：信仰充值成功，Codex 继续冒火星！'
+        : '重度 OpenAI 钉子户竟然翻牌 Gemini Pro？！跨年夜上演世纪大叛变，劈柴哥笑出了声！';
+    }
+    if (vendor === 'google') {
+      return isGpt
+        ? 'Gemini 护法跨年夜公然投奔奥特曼阵营！劈柴哥连夜挽留未果，从此开启双修之路！'
+        : '重度 Gemini 党精准命中本命神装！百万上下文继续狂飙，这波属于专业对口！';
+    }
+    if (vendor === 'anthropic') {
+      return isGpt
+        ? '平时主力狂烧 Claude，抽奖反手白嫖奥特曼月卡——拿隔壁的粮养自家的码，算盘珠子崩脸上了！'
+        : 'Claude 主力党顺手牵走劈柴哥的 Gemini Pro，三大厂雨露均沾，端水大师实至名归！';
+    }
+    if (vendor === 'other') {
+      return isGpt
+        ? '平时靠高性价比开源模型极致省钱修仙，跨年反手白嫖一张 ChatGPT Plus——省钱仙人下山进货了！'
+        : '平时精打细算烧着开源模型，转头抽走劈柴哥的 Gemini Pro——省钱仙人今天终于奢侈一把！';
+    }
+    return isGpt
+      ? '全栈端水大师翻牌 ChatGPT Plus！推理写码两开花，2027 算力火力全开！'
+      : '多修玩家翻牌 Gemini Pro！超长上下文收入囊中，2027 算力再上一层楼！';
+  }
+
+  function getActiveRaffleMembers() {
+    const snapMembers = (state.snapshot && Array.isArray(state.snapshot.members)) ? state.snapshot.members : [];
+    return snapMembers.map((m) => ({
+      id: String(m.id || ''),
+      nickname: String(m.nickname || m.id || '?'),
+      avatarColor: m.avatarColor || '#FF4D9D',
+      avatarUrl: m.avatarUrl || '',
+      dominantVendor: computeLocalDominantVendor(m),
+      scorePrefix: ''
+    })).filter((m) => m.id).sort((a, b) => a.id.localeCompare(b.id));
+  }
+
+  function formatRaffleOdds(n) {
+    const count = Math.max(1, Number(n) || 1);
+    const pct = ((100 / count)).toFixed(1);
+    return `1/${count} · ${pct}%`;
+  }
+
+  function getCurrentRaffleDrawForView() {
+    if (state.raffleViewMode === 'sim' && state.raffleSimDraw) {
+      return state.raffleSimDraw;
+    }
+    if (state.raffle && state.raffle.status === 'drawn' && state.raffle.draw) {
+      return state.raffle.draw;
+    }
+    return null;
+  }
+
+  function getRaffleRosterForView(draw) {
+    if (draw && Array.isArray(draw.rankings) && draw.rankings.length > 0) {
+      return [...draw.rankings].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    }
+    return getActiveRaffleMembers();
+  }
+
+  function getRafflePrizeBannerLabel(draw) {
+    if (!draw) return '';
+    if (draw.prizeChoice === 'chatgpt_plus') return '已翻牌 ChatGPT Plus';
+    if (draw.prizeChoice === 'gemini_pro') return '已翻牌 Gemini Pro';
+    return 'ChatGPT Plus / Gemini Pro 任选';
+  }
+
+  function showRaffleActionMsg(text) {
+    const msgEl = document.getElementById('raffleActionMsg');
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.classList.remove('is-hidden');
+    if (state.raffleActionTimer) clearTimeout(state.raffleActionTimer);
+    state.raffleActionTimer = setTimeout(() => {
+      const node = document.getElementById('raffleActionMsg');
+      if (node) node.classList.add('is-hidden');
+      state.raffleActionTimer = null;
+    }, 3200);
+  }
+
+  function showAdminRaffleMsg(text, isError = false) {
+    const msgEl = document.getElementById('adminRaffleMsg');
+    if (!msgEl) return;
+    msgEl.textContent = text;
+    msgEl.classList.toggle('is-error', Boolean(isError));
+    msgEl.classList.remove('is-hidden');
+  }
+
+  function setRaffleSprites(gptFrame, geminiFrame) {
+    const gpt = document.getElementById('raffleSpriteGpt');
+    const gem = document.getElementById('raffleSpriteGemini');
+    if (gpt) {
+      const nextSrc = `/cast-assets/chatgpt-${gptFrame}.webp`;
+      if (gpt.getAttribute('src') !== nextSrc) gpt.src = nextSrc;
+    }
+    if (gem) {
+      const nextSrc = `/cast-assets/gemini-${geminiFrame}.webp`;
+      if (gem.getAttribute('src') !== nextSrc) gem.src = nextSrc;
+    }
+  }
+
+  function cancelRaffleAnimation() {
+    if (Array.isArray(state.raffleAnimTimers)) {
+      for (const tid of state.raffleAnimTimers) {
+        clearTimeout(tid);
+      }
+    }
+    state.raffleAnimTimers = [];
+    state.raffleAnimating = false;
+    const stage = document.getElementById('raffleVsStage');
+    if (stage) stage.classList.remove('is-counter-burst');
+  }
+
+  function scheduleRaffleTimer(fn, delayMs) {
+    const tid = setTimeout(() => {
+      state.raffleAnimTimers = state.raffleAnimTimers.filter((x) => x !== tid);
+      fn();
+    }, delayMs);
+    state.raffleAnimTimers.push(tid);
+    return tid;
+  }
+
+  function buildRaffleLocalSimDraw() {
+    const roster = getActiveRaffleMembers();
+    if (roster.length === 0) return null;
+    const pool = [...roster];
+    // Fisher-Yates shuffle with unbiased crypto RNG (or Math.random fallback)
+    for (let i = pool.length - 1; i > 0; i -= 1) {
+      const j = secureRandomInt(i + 1);
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    const winner = pool[0];
+    const runnerUp = pool.length > 1 ? pool[1] : null;
+    return {
+      isSim: true,
+      drawId: `sim_${Date.now()}`,
+      round: 0,
+      drawnAt: new Date().toISOString(),
+      algorithm: 'LOCAL-SIM',
+      domainPrefix: 'SIM',
+      seedMode: 'random',
+      seedPublic: '演练不计入正式结果',
+      poolSize: pool.length,
+      prizeChoice: null,
+      winner,
+      runnerUp,
+      rankings: pool.map((m, idx) => ({ ...m, rank: idx + 1 }))
+    };
+  }
+
+  function getWinnerGalaTitle(memberId) {
+    if (!memberId) return '';
+    try {
+      const awards = compute2026Awards(state.snapshot);
+      if (awards && awards.rosterById && awards.rosterById.has(memberId)) {
+        return awards.rosterById.get(memberId).title || '';
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  function buildRaffleAnnouncementText(draw) {
+    if (!draw || !draw.winner) return '';
+    const odds = formatRaffleOdds(draw.poolSize);
+    const prizeText = getRafflePrizeBannerLabel(draw);
+    const chosenKey = draw.prizeChoice || 'chatgpt_plus';
+    const lines = [
+      `🎉【TOKEN RANK 跨年算力欧皇喜报 · 第 ${draw.round || 1} 轮】`,
+      `🏆 天选欧皇：${draw.winner.nickname}（${odds} 等概率中奖）`,
+      `🎁 跨年大奖：${prizeText}`
+    ];
+    if (draw.runnerUp && draw.runnerUp.nickname) {
+      lines.push(`😱 惜败亚军：${draw.runnerUp.nickname}（差半步被双神反击跳格！）`);
+    }
+    lines.push(`💬 ${getRaffleRoast(draw.winner, chosenKey)}`);
+    lines.push('');
+    lines.push(`🔒 公平验算（${draw.algorithm || 'SHA256-MAX-V1'}）`);
+    lines.push(`公开种子：${draw.seedPublic || '--'}`);
+    lines.push(`#1 哈希前 8 位：${draw.winner.scorePrefix || '--'}`);
+    lines.push(`验算公式：SHA-256("${draw.domainPrefix || 'TOKEN_RANK_2026_RAFFLE_V1'}|" + 公开种子 + "|" + 成员ID)`);
+    return lines.join('\n');
+  }
+
+  function downloadRafflePoster(draw) {
+    if (!draw || !draw.winner) return;
+    const W = 1080;
+    const PAD = 52;
+    const INNER_W = W - PAD * 2;
+    const FONT_SANS = 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif';
+    const FONT_MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace';
+
+    const prizeKey = draw.prizeChoice || 'chatgpt_plus';
+    const prizeLabel = draw.prizeChoice
+      ? `欧皇已钦定：${RAFFLE_PRIZE_LABELS[draw.prizeChoice]}`
+      : 'ChatGPT Plus / Gemini Pro 任选其一';
+    const roastText = getRaffleRoast(draw.winner, prizeKey);
+    const galaTitle = getWinnerGalaTitle(draw.winner.id);
+
+    const measureCanvas = document.createElement('canvas');
+    const mCtx = measureCanvas.getContext('2d');
+    if (!mCtx) {
+      showRaffleActionMsg('当前浏览器不支持生成喜报海报');
+      return;
+    }
+
+    mCtx.font = `700 22px ${FONT_SANS}`;
+    const roastLines = wrapCanvasText(mCtx, roastText, INNER_W - 88);
+    const proofFormula = `SHA-256("${draw.domainPrefix || 'TOKEN_RANK_2026_RAFFLE_V1'}|" + 公开种子 + "|" + 成员ID)`;
+    mCtx.font = `700 16px ${FONT_MONO}`;
+    const formulaLines = wrapCanvasText(mCtx, proofFormula, INNER_W - 80);
+
+    const topBarH = 18;
+    const headerH = 170;
+    const winnerCardH = galaTitle ? 210 : 178;
+    const prizeCardH = 112 + roastLines.length * 32 + 34;
+    const runnerH = draw.runnerUp ? 84 : 0;
+    const proofH = 122 + formulaLines.length * 24;
+    const footerH = 76;
+    const H = topBarH + 38 + headerH + 24 + winnerCardH + 22 + prizeCardH + (runnerH ? 20 + runnerH : 0) + 22 + proofH + footerH;
+
+    const canvas = document.createElement('canvas');
+    const scale = 2;
+    canvas.width = W * scale;
+    canvas.height = H * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      showRaffleActionMsg('当前浏览器不支持导出 PNG');
+      return;
+    }
+    ctx.scale(scale, scale);
+
+    // Background cream
+    ctx.fillStyle = '#FAF6F0';
+    ctx.fillRect(0, 0, W, H);
+
+    // Kessoku 4-color top bar
+    const segColors = ['#FF4D9D', '#FFD000', '#1E5EFF', '#FF2E3B'];
+    segColors.forEach((hex, idx) => {
+      ctx.fillStyle = hex;
+      ctx.fillRect((W / 4) * idx, 0, W / 4 + 1, topBarH);
+    });
+
+    let y = topBarH + 38;
+    // Badge
+    drawRoundedRectPath(ctx, PAD, y, 240, 40, 20);
+    ctx.fillStyle = '#FF2E3B';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `900 18px ${FONT_SANS}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`第 ${draw.round || 1} 轮 · 公平开奖`, PAD + 120, y + 20);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 48px ${FONT_SANS}`;
+    ctx.fillText('TOKEN RANK', PAD, y + 54);
+    ctx.font = `900 36px ${FONT_SANS}`;
+    ctx.fillText('跨年算力欧皇喜报', PAD, y + 114);
+    y += headerH + 24;
+
+    // Winner Hero Card
+    ctx.fillStyle = '#111115';
+    drawRoundedRectPath(ctx, PAD + 6, y + 6, INNER_W, winnerCardH, 18);
+    ctx.fill();
+    ctx.fillStyle = '#FFD000';
+    drawRoundedRectPath(ctx, PAD, y, INNER_W, winnerCardH, 18);
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+
+    drawPosterAvatarBadge(ctx, draw.winner, PAD + 34, y + Math.round((winnerCardH - 108) / 2), 108);
+    const wx = PAD + 168;
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 20px ${FONT_MONO}`;
+    ctx.fillText(`天选欧皇 · 全员 ${formatRaffleOdds(draw.poolSize)}`, wx, y + 32);
+    ctx.font = `900 50px ${FONT_SANS}`;
+    ctx.fillText(String(draw.winner.nickname || ''), wx, y + 68);
+    if (galaTitle) {
+      ctx.font = `800 20px ${FONT_SANS}`;
+      const pillW = Math.min(INNER_W - 210, ctx.measureText(galaTitle).width + 36);
+      drawRoundedRectPath(ctx, wx, y + 136, pillW, 38, 19);
+      ctx.fillStyle = '#111115';
+      ctx.fill();
+      ctx.fillStyle = '#FFD000';
+      ctx.fillText(galaTitle, wx + 18, y + 144);
+    }
+    y += winnerCardH + 22;
+
+    // Prize + Roast Card
+    ctx.fillStyle = '#111115';
+    drawRoundedRectPath(ctx, PAD + 6, y + 6, INNER_W, prizeCardH, 16);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    drawRoundedRectPath(ctx, PAD, y, INNER_W, prizeCardH, 16);
+    ctx.fill();
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+    ctx.fillStyle = draw.prizeChoice === 'gemini_pro' ? '#1E5EFF' : (draw.prizeChoice === 'chatgpt_plus' ? '#10A37F' : '#FF4D9D');
+    ctx.fillRect(PAD + 2, y + 2, INNER_W - 4, 14);
+
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 30px ${FONT_SANS}`;
+    ctx.fillText(prizeLabel, PAD + 36, y + 34);
+
+    const roastBoxY = y + 86;
+    const roastBoxH = roastLines.length * 32 + 28;
+    drawRoundedRectPath(ctx, PAD + 30, roastBoxY, INNER_W - 60, roastBoxH, 12);
+    ctx.fillStyle = '#FAF6F0';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+
+    ctx.fillStyle = '#111115';
+    ctx.font = `700 22px ${FONT_SANS}`;
+    roastLines.forEach((ln, li) => {
+      ctx.fillText(ln, PAD + 44, roastBoxY + 14 + li * 32);
+    });
+    y += prizeCardH + 20;
+
+    // Runner-up Fake-out Note
+    if (draw.runnerUp) {
+      drawRoundedRectPath(ctx, PAD, y, INNER_W, runnerH, 14);
+      ctx.fillStyle = '#FFE4E6';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#111115';
+      ctx.stroke();
+      ctx.fillStyle = '#111115';
+      ctx.font = `800 22px ${FONT_SANS}`;
+      ctx.fillText(`😱 惜败亚军：${draw.runnerUp.nickname} · 差半步被双神反击跳格！`, PAD + 28, y + 28);
+      y += runnerH + 22;
+    }
+
+    // Fairness Proof Receipt
+    drawRoundedRectPath(ctx, PAD, y, INNER_W, proofH, 14);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#111115';
+    ctx.stroke();
+    ctx.fillStyle = '#111115';
+    ctx.font = `900 18px ${FONT_MONO}`;
+    const modeLabel = draw.seedMode === 'passphrase' ? '群友口令公开种子' : '服务端加密真随机种子';
+    ctx.fillText(`公平验算凭据 · ${draw.algorithm || 'SHA256-MAX-V1'} · ${modeLabel}`, PAD + 26, y + 22);
+    ctx.font = `700 17px ${FONT_MONO}`;
+    ctx.fillText(`公开种子：${draw.seedPublic || '--'}   ｜   #1 哈希：${draw.winner.scorePrefix || '--'}`, PAD + 26, y + 56);
+    ctx.fillStyle = '#52525B';
+    ctx.font = `700 16px ${FONT_MONO}`;
+    formulaLines.forEach((ln, li) => {
+      ctx.fillText(ln, PAD + 26, y + 90 + li * 24);
+    });
+    y += proofH;
+
+    // Footer
+    ctx.fillStyle = '#52525B';
+    ctx.font = `800 18px ${FONT_MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillText('token.nosleeplu.com · 2026 跨年纪念', W / 2, y + 26);
+
+    if (typeof canvas.toBlob === 'function') {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showRaffleActionMsg('生成喜报海报失败，请重试');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'TOKEN_RANK_跨年欧皇喜报.png';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showRaffleActionMsg('喜报海报已开始下载 ✓');
+      }, 'image/png');
+    } else {
+      showRaffleActionMsg('当前浏览器不支持导出 PNG');
+    }
+  }
+
+  function renderRaffleBanner() {
+    const section = document.getElementById('raffleSection');
+    const banner = document.getElementById('raffleBanner');
+    const openBtn = document.getElementById('openRaffleBtn');
+    const members = getActiveRaffleMembers();
+    const isDrawn = state.raffle && state.raffle.status === 'drawn' && state.raffle.draw && state.raffle.draw.winner;
+
+    if (!isDrawn && members.length === 0) {
+      if (section) section.classList.add('is-hidden');
+      if (openBtn) openBtn.classList.add('is-hidden');
+      if (banner && banner.dataset) banner.dataset.raffleSig = '';
+      return;
+    }
+
+    if (openBtn) openBtn.classList.remove('is-hidden');
+    if (section) section.classList.toggle('is-hidden', Boolean(state.raffleCollapsed));
+
+    if (!banner) return;
+    const sig = isDrawn
+      ? `drawn|${state.raffle.draw.drawId}|${state.raffle.draw.prizeChoice || ''}|${state.raffle.draw.winner.nickname}`
+      : `idle|${members.length}`;
+    if (banner.dataset && banner.dataset.raffleSig === sig) return;
+    if (banner.dataset) banner.dataset.raffleSig = sig;
+
+    banner.classList.toggle('is-drawn', Boolean(isDrawn));
+    clearChildren(banner);
+
+    const left = el('div', 'raffle-banner-left');
+    const titleRow = el('div', 'raffle-banner-title-row');
+    const actions = el('div', 'raffle-banner-actions');
+
+    if (isDrawn) {
+      const draw = state.raffle.draw;
+      titleRow.append(
+        el('span', 'raffle-badge is-drawn', '欧皇诞生'),
+        el('h2', 'raffle-banner-title', `恭喜 ${draw.winner.nickname} 斩获跨年大奖`)
+      );
+      left.append(
+        titleRow,
+        el('p', 'raffle-banner-stats', `${getRafflePrizeBannerLabel(draw)} · 公开种子可验算`)
+      );
+
+      const replayBtn = el('button', 'btn btn-yellow', '开奖回放');
+      replayBtn.type = 'button';
+      replayBtn.addEventListener('click', () => openRaffleModal({ mode: 'official', replay: false }));
+
+      const copyBtn = el('button', 'btn btn-outline', '复制喜报');
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyTextWithFallback(buildRaffleAnnouncementText(state.raffle.draw));
+        if (ok) {
+          copyBtn.textContent = '已复制 ✓';
+          setTimeout(() => { copyBtn.textContent = '复制喜报'; }, 2200);
+        }
+      });
+
+      const collapseBtn = el('button', 'btn btn-ghost btn-compact', '收起');
+      collapseBtn.type = 'button';
+      collapseBtn.addEventListener('click', () => {
+        state.raffleCollapsed = true;
+        writeRaffleCollapsed(true);
+        if (section) section.classList.add('is-hidden');
+      });
+      actions.append(replayBtn, copyBtn, collapseBtn);
+    } else {
+      const n = members.length;
+      titleRow.append(
+        el('span', 'raffle-badge', '跨年福利'),
+        el('h2', 'raffle-banner-title', 'GPT Plus / Gemini Pro 欧皇擂台')
+      );
+      left.append(
+        titleRow,
+        el('p', 'raffle-banner-stats', `全员 ${n} 人 · 每人 1/${n} 等概率拼手气`)
+      );
+
+      const enterBtn = el('button', 'btn btn-pink', '试手气 / 进擂台');
+      enterBtn.type = 'button';
+      enterBtn.addEventListener('click', () => openRaffleModal({ mode: 'sim', replay: false }));
+
+      const collapseBtn = el('button', 'btn btn-ghost btn-compact', '收起');
+      collapseBtn.type = 'button';
+      collapseBtn.addEventListener('click', () => {
+        state.raffleCollapsed = true;
+        writeRaffleCollapsed(true);
+        if (section) section.classList.add('is-hidden');
+      });
+      actions.append(enterBtn, collapseBtn);
+    }
+
+    banner.append(left, actions);
+  }
+
+  function renderRaffleResultCard(draw) {
+    const card = document.getElementById('raffleResultCard');
+    if (!card) return;
+    if (!draw || !draw.winner || state.raffleAnimPhase !== 'revealed') {
+      card.classList.add('is-hidden');
+      clearChildren(card);
+      return;
+    }
+
+    const isOfficial = !draw.isSim;
+    const defaultPrize = (isOfficial && (draw.prizeChoice === 'chatgpt_plus' || draw.prizeChoice === 'gemini_pro'))
+      ? draw.prizeChoice
+      : (state.raffleSelectedPrize === 'gemini_pro' ? 'gemini_pro' : 'chatgpt_plus');
+    state.raffleSelectedPrize = defaultPrize;
+
+    card.classList.remove('is-hidden');
+    card.classList.toggle('is-sim', !isOfficial);
+    clearChildren(card);
+
+    // Podium Header
+    const head = el('div', 'raffle-podium-head');
+    head.appendChild(buildAvatarNode(draw.winner.nickname, draw.winner.avatarColor, draw.winner.avatarUrl));
+    const meta = el('div', 'raffle-podium-meta');
+    const nameRow = el('div', 'raffle-podium-name-row');
+    nameRow.appendChild(el('h3', 'raffle-podium-name', draw.winner.nickname));
+    const galaTitle = getWinnerGalaTitle(draw.winner.id);
+    if (galaTitle) nameRow.appendChild(el('span', 'gala-title-pill', galaTitle));
+    if (!isOfficial) nameRow.appendChild(el('span', 'raffle-sim-pill', '模拟演练 · 非正式开奖'));
+    meta.appendChild(nameRow);
+    const runnerLine = draw.runnerUp
+      ? `差半步被反杀惜败：${draw.runnerUp.nickname} · 等概率 ${formatRaffleOdds(draw.poolSize)}`
+      : `等概率 ${formatRaffleOdds(draw.poolSize)}`;
+    meta.appendChild(el('p', 'raffle-runner-gag', runnerLine));
+    head.appendChild(meta);
+    card.appendChild(head);
+
+    // Two Interactive Prize Cards
+    const prizeGrid = el('div', 'raffle-prize-grid');
+    const roastBox = el('div', 'raffle-roast-box', getRaffleRoast(draw.winner, defaultPrize));
+    const prizeDefs = [
+      { key: 'chatgpt_plus', label: '选 ChatGPT Plus', cls: 'is-gpt' },
+      { key: 'gemini_pro', label: '选 Gemini Pro', cls: 'is-gemini' }
+    ];
+    for (const p of prizeDefs) {
+      const btn = el('button', `raffle-prize-btn ${p.cls}${defaultPrize === p.key ? ' is-selected' : ''}`);
+      btn.type = 'button';
+      const pHead = el('div', 'raffle-prize-head');
+      pHead.appendChild(el('span', 'raffle-prize-name', p.label));
+      if (isOfficial && draw.prizeChoice === p.key) {
+        pHead.appendChild(el('span', 'raffle-prize-picked', '欧皇已钦定 ✓'));
+      }
+      btn.appendChild(pHead);
+      btn.addEventListener('click', () => {
+        state.raffleSelectedPrize = p.key;
+        for (const sibling of prizeGrid.children) {
+          sibling.classList.remove('is-selected');
+        }
+        btn.classList.add('is-selected');
+        roastBox.textContent = getRaffleRoast(draw.winner, p.key);
+      });
+      prizeGrid.appendChild(btn);
+    }
+    card.append(prizeGrid, roastBox);
+
+    // Official Draw Proof & Share Controls
+    if (isOfficial) {
+      const proofSection = el('div', 'raffle-proof-section');
+      const proofToggle = el('button', 'btn btn-ghost btn-compact', state.raffleProofOpen ? '公平哈希验算凭据 ▴' : '公平哈希验算凭据 ▾');
+      proofToggle.type = 'button';
+      proofToggle.id = 'raffleProofToggle';
+      proofToggle.setAttribute('aria-expanded', state.raffleProofOpen ? 'true' : 'false');
+
+      const proofBox = el('div', `raffle-proof-box${state.raffleProofOpen ? '' : ' is-hidden'}`);
+      proofBox.id = 'raffleProofBox';
+      const modeText = draw.seedMode === 'passphrase' ? '群友口令公开种子' : '服务端加密真随机种子';
+      proofBox.append(
+        el('p', 'raffle-proof-line', `开奖轮次：第 ${draw.round} 轮 ｜ 方式：${modeText}`),
+        el('p', 'raffle-proof-line', `公开种子：${draw.seedPublic || '--'}`),
+        el('p', 'raffle-proof-line', `验算公式：SHA-256("${draw.domainPrefix || 'TOKEN_RANK_2026_RAFFLE_V1'}|" + 公开种子 + "|" + 成员ID) 按十六进制降序取第 1 名（严格 1/${draw.poolSize} 等概率）`)
+      );
+      if (Array.isArray(draw.rankings) && draw.rankings.length > 0) {
+        const list = el('div', 'raffle-proof-rankings');
+        for (const r of draw.rankings) {
+          const row = el('div', `raffle-proof-row${r.rank === 1 ? ' is-top' : ''}`);
+          row.append(
+            el('span', 'raffle-proof-row-name', `#${r.rank} ${r.nickname}`),
+            el('span', 'raffle-proof-row-hex', r.scorePrefix || '--')
+          );
+          list.appendChild(row);
+        }
+        proofBox.appendChild(list);
+      }
+
+      proofToggle.addEventListener('click', () => {
+        state.raffleProofOpen = !state.raffleProofOpen;
+        proofToggle.textContent = state.raffleProofOpen ? '公平哈希验算凭据 ▴' : '公平哈希验算凭据 ▾';
+        proofToggle.setAttribute('aria-expanded', state.raffleProofOpen ? 'true' : 'false');
+        proofBox.classList.toggle('is-hidden', !state.raffleProofOpen);
+      });
+      proofSection.append(proofToggle, proofBox);
+      card.appendChild(proofSection);
+
+      const shareRow = el('div', 'raffle-share-row');
+      const copyBtn = el('button', 'btn btn-yellow', '复制开奖喜报');
+      copyBtn.type = 'button';
+      copyBtn.id = 'copyRaffleTextBtn';
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyTextWithFallback(buildRaffleAnnouncementText(draw));
+        if (ok) {
+          copyBtn.textContent = '已复制喜报 ✓';
+          showRaffleActionMsg('已复制开奖喜报到剪贴板 ✓');
+          setTimeout(() => { copyBtn.textContent = '复制开奖喜报'; }, 2400);
+        } else {
+          showRaffleActionMsg('复制失败，请检查剪贴板权限');
+        }
+      });
+
+      const posterBtn = el('button', 'btn btn-pink', '下载喜报海报 PNG');
+      posterBtn.type = 'button';
+      posterBtn.id = 'downloadRafflePosterBtn';
+      posterBtn.addEventListener('click', () => downloadRafflePoster(draw));
+
+      shareRow.append(copyBtn, posterBtn);
+      card.appendChild(shareRow);
+    }
+  }
+
+  function renderRaffleModal() {
+    const modeBadge = document.getElementById('raffleModeBadge');
+    const stage = document.getElementById('raffleVsStage');
+    const spotlight = document.getElementById('raffleSpotlight');
+    const spotHead = document.getElementById('raffleSpotlightHead');
+    const spotBody = document.getElementById('raffleSpotlightBody');
+    const grid = document.getElementById('raffleFighterGrid');
+    const controlBar = document.getElementById('raffleControlBar');
+
+    const hasOfficial = Boolean(state.raffle && state.raffle.status === 'drawn' && state.raffle.draw && state.raffle.draw.winner);
+    const activeDraw = getCurrentRaffleDrawForView();
+    const isOfficialView = hasOfficial && state.raffleViewMode === 'official';
+    const roster = getRaffleRosterForView(activeDraw);
+    const n = roster.length || 1;
+    const byId = new Map(roster.map((m) => [m.id, m]));
+    const activeMember = state.raffleActiveId ? byId.get(state.raffleActiveId) : null;
+
+    if (modeBadge) {
+      modeBadge.classList.remove('is-official', 'is-sim');
+      if (isOfficialView) {
+        modeBadge.textContent = `正式开奖已锁定 · 第 ${state.raffle.draw.round} 轮`;
+        modeBadge.classList.add('is-official');
+      } else if (state.raffleViewMode === 'sim' && (state.raffleAnimating || state.raffleSimDraw)) {
+        modeBadge.textContent = '模拟试手气 · 娱乐不作数';
+        modeBadge.classList.add('is-sim');
+      } else {
+        modeBadge.textContent = '待正式开奖 · 演练开放中';
+      }
+    }
+
+    if (stage) {
+      stage.classList.toggle('is-counter-burst', state.raffleAnimPhase === 'counter');
+    }
+
+    if (spotlight) {
+      spotlight.classList.remove('is-brake', 'is-counter', 'is-revealed');
+      if (state.raffleAnimPhase === 'brake') spotlight.classList.add('is-brake');
+      if (state.raffleAnimPhase === 'counter') spotlight.classList.add('is-counter');
+      if (state.raffleAnimPhase === 'revealed') spotlight.classList.add('is-revealed');
+    }
+
+    if (spotHead && spotBody) {
+      clearChildren(spotBody);
+      if (state.raffleAnimPhase === 'spinning') {
+        spotHead.textContent = '高速摇号中...';
+        if (activeMember) {
+          spotBody.append(
+            buildAvatarNode(activeMember.nickname, activeMember.avatarColor, activeMember.avatarUrl),
+            el('span', 'raffle-spotlight-name', activeMember.nickname)
+          );
+        }
+      } else if (state.raffleAnimPhase === 'brake' && activeDraw && activeDraw.runnerUp) {
+        spotHead.textContent = `刹车锁定... 难道是 ${activeDraw.runnerUp.nickname}？！`;
+        spotBody.append(
+          buildAvatarNode(activeDraw.runnerUp.nickname, activeDraw.runnerUp.avatarColor, activeDraw.runnerUp.avatarUrl),
+          el('span', 'raffle-spotlight-name', activeDraw.runnerUp.nickname)
+        );
+      } else if (state.raffleAnimPhase === 'counter' && activeDraw && activeDraw.winner) {
+        spotHead.textContent = '双神反击跳格！欧皇易主！';
+        spotBody.append(
+          buildAvatarNode(activeDraw.winner.nickname, activeDraw.winner.avatarColor, activeDraw.winner.avatarUrl),
+          el('span', 'raffle-spotlight-name', activeDraw.winner.nickname)
+        );
+      } else if (state.raffleAnimPhase === 'revealed' && activeDraw && activeDraw.winner) {
+        spotHead.textContent = `天选欧皇：${activeDraw.winner.nickname}`;
+        spotBody.append(
+          buildAvatarNode(activeDraw.winner.nickname, activeDraw.winner.avatarColor, activeDraw.winner.avatarUrl),
+          el('span', 'raffle-spotlight-name', activeDraw.winner.nickname)
+        );
+        if (activeDraw.isSim) {
+          spotBody.appendChild(el('span', 'raffle-sim-pill', '模拟演练结果 · 非正式开奖'));
+        }
+      } else {
+        spotHead.textContent = `全员 ${roster.length} 人等概率 (1/${n}) · 抽 1 位任选其一`;
+        spotBody.appendChild(el('p', 'raffle-spotlight-sub', 'ChatGPT Plus vs Gemini Pro'));
+      }
+    }
+
+    if (grid) {
+      clearChildren(grid);
+      const oddsShort = `1/${n}`;
+      for (const m of roster) {
+        const isCursor = state.raffleAnimating && state.raffleActiveId === m.id;
+        const isWinner = (state.raffleAnimPhase === 'revealed' || state.raffleAnimPhase === 'counter') && activeDraw && activeDraw.winner && activeDraw.winner.id === m.id;
+        const isRunner = (state.raffleAnimPhase === 'revealed' || state.raffleAnimPhase === 'brake') && activeDraw && activeDraw.runnerUp && activeDraw.runnerUp.id === m.id;
+
+        const cls = ['raffle-fighter'];
+        if (isCursor) cls.push('is-cursor');
+        if (isWinner) cls.push('is-winner');
+        else if (isRunner) cls.push('is-runner-up');
+
+        const tile = el('div', cls.join(' '));
+        tile.appendChild(buildAvatarNode(m.nickname, m.avatarColor, m.avatarUrl));
+        tile.appendChild(el('span', 'raffle-fighter-name', m.nickname));
+        const tagText = isWinner ? '欧皇#1' : (isRunner ? '惜败#2' : oddsShort);
+        tile.appendChild(el('span', 'raffle-fighter-tag', tagText));
+        grid.appendChild(tile);
+      }
+    }
+
+    if (controlBar) {
+      clearChildren(controlBar);
+      if (!hasOfficial) {
+        const simBtn = el('button', 'btn btn-pink', state.raffleAnimating ? '摇号中...' : `模拟试手气（全员 1/${n} 演练）`);
+        simBtn.type = 'button';
+        simBtn.disabled = roster.length === 0;
+        simBtn.addEventListener('click', () => {
+          const simDraw = buildRaffleLocalSimDraw();
+          if (!simDraw) return;
+          state.raffleViewMode = 'sim';
+          state.raffleSimDraw = simDraw;
+          state.raffleSelectedPrize = 'chatgpt_plus';
+          startRaffleAnimation(simDraw);
+        });
+        controlBar.appendChild(simBtn);
+      } else if (isOfficialView) {
+        const replayBtn = el('button', 'btn btn-yellow', '重播开奖瞬间');
+        replayBtn.type = 'button';
+        replayBtn.addEventListener('click', () => {
+          startRaffleAnimation(state.raffle.draw);
+        });
+        const simBtn = el('button', 'btn btn-outline', '模拟试手气（纯娱乐）');
+        simBtn.type = 'button';
+        simBtn.addEventListener('click', () => {
+          const simDraw = buildRaffleLocalSimDraw();
+          if (!simDraw) return;
+          state.raffleViewMode = 'sim';
+          state.raffleSimDraw = simDraw;
+          state.raffleSelectedPrize = 'chatgpt_plus';
+          startRaffleAnimation(simDraw);
+        });
+        controlBar.append(replayBtn, simBtn);
+      } else {
+        const againBtn = el('button', 'btn btn-pink', '再试一次手气');
+        againBtn.type = 'button';
+        againBtn.addEventListener('click', () => {
+          const simDraw = buildRaffleLocalSimDraw();
+          if (!simDraw) return;
+          state.raffleViewMode = 'sim';
+          state.raffleSimDraw = simDraw;
+          state.raffleSelectedPrize = 'chatgpt_plus';
+          startRaffleAnimation(simDraw);
+        });
+        const backBtn = el('button', 'btn btn-yellow', '返回正式开奖结果');
+        backBtn.type = 'button';
+        backBtn.addEventListener('click', () => {
+          cancelRaffleAnimation();
+          state.raffleViewMode = 'official';
+          state.raffleAnimPhase = 'revealed';
+          state.raffleActiveId = state.raffle.draw.winner.id;
+          state.raffleSelectedPrize = state.raffle.draw.prizeChoice || 'chatgpt_plus';
+          setRaffleSprites('idle', 'watch');
+          renderRaffleModal();
+        });
+        controlBar.append(againBtn, backBtn);
+      }
+    }
+
+    renderRaffleResultCard(activeDraw);
+  }
+
+  function startRaffleAnimation(draw) {
+    if (!draw || !draw.winner) return;
+    cancelRaffleAnimation();
+    const roster = getRaffleRosterForView(draw);
+    if (roster.length === 0) return;
+
+    const reduced = prefersReducedMotion();
+    const winnerId = draw.winner.id;
+    const runnerId = (draw.runnerUp && draw.runnerUp.id && draw.runnerUp.id !== winnerId)
+      ? draw.runnerUp.id
+      : '';
+
+    state.raffleAnimating = true;
+
+    if (reduced || roster.length === 1) {
+      state.raffleAnimPhase = 'revealed';
+      state.raffleActiveId = winnerId;
+      state.raffleAnimating = false;
+      setRaffleSprites('counter', 'counter');
+      renderRaffleModal();
+      return;
+    }
+
+    state.raffleAnimPhase = 'spinning';
+    const spinFrames = [
+      ['watch', 'hit-left'],
+      ['hit-right', 'watch'],
+      ['hit-left', 'hit-right'],
+      ['watch', 'watch']
+    ];
+    let lastPickedId = '';
+    let elapsed = 0;
+    const steps = 16;
+
+    for (let i = 0; i < steps; i += 1) {
+      const candidates = roster.filter((m) => m.id !== lastPickedId);
+      const chosen = candidates[secureRandomInt(candidates.length)] || roster[0];
+      lastPickedId = chosen.id;
+      const framePair = spinFrames[i % spinFrames.length];
+      scheduleRaffleTimer(() => {
+        state.raffleAnimPhase = 'spinning';
+        state.raffleActiveId = chosen.id;
+        setRaffleSprites(framePair[0], framePair[1]);
+        renderRaffleModal();
+      }, elapsed);
+      elapsed += 65 + Math.floor(i * i * 1.1);
+    }
+
+    if (runnerId) {
+      scheduleRaffleTimer(() => {
+        state.raffleAnimPhase = 'brake';
+        state.raffleActiveId = runnerId;
+        setRaffleSprites('dizzy', 'watch');
+        renderRaffleModal();
+      }, elapsed);
+      elapsed += 680;
+
+      scheduleRaffleTimer(() => {
+        state.raffleAnimPhase = 'counter';
+        state.raffleActiveId = winnerId;
+        setRaffleSprites('counter', 'counter');
+        renderRaffleModal();
+      }, elapsed);
+      elapsed += 620;
+    }
+
+    scheduleRaffleTimer(() => {
+      state.raffleAnimPhase = 'revealed';
+      state.raffleActiveId = winnerId;
+      state.raffleAnimating = false;
+      setRaffleSprites('idle', 'watch');
+      renderRaffleModal();
+    }, elapsed);
+  }
+
+  function openRaffleModal({ mode = 'official', replay = false } = {}) {
+    cancelRaffleAnimation();
+    const msgEl = document.getElementById('raffleActionMsg');
+    if (msgEl) msgEl.classList.add('is-hidden');
+
+    const hasOfficial = Boolean(state.raffle && state.raffle.status === 'drawn' && state.raffle.draw && state.raffle.draw.winner);
+    if (hasOfficial && mode !== 'sim') {
+      state.raffleViewMode = 'official';
+      state.raffleSelectedPrize = state.raffle.draw.prizeChoice || 'chatgpt_plus';
+      writeRaffleSeenDrawId(state.raffle.draw.drawId);
+      openModal('raffleModal');
+      if (replay) {
+        startRaffleAnimation(state.raffle.draw);
+      } else {
+        state.raffleAnimPhase = 'revealed';
+        state.raffleActiveId = state.raffle.draw.winner.id;
+        setRaffleSprites('idle', 'watch');
+        renderRaffleModal();
+      }
+    } else {
+      state.raffleViewMode = 'sim';
+      if (state.raffleSimDraw) {
+        state.raffleAnimPhase = 'revealed';
+        state.raffleActiveId = state.raffleSimDraw.winner.id;
+      } else {
+        state.raffleAnimPhase = 'idle';
+        state.raffleActiveId = null;
+      }
+      setRaffleSprites('idle', 'idle');
+      openModal('raffleModal');
+      renderRaffleModal();
+    }
+  }
+
+  function applyIncomingRafflePayload(payload, { fromSse = false, fromReconnect = false } = {}) {
+    if (!payload || !payload.ok || (payload.status !== 'idle' && payload.status !== 'drawn')) return;
+    const prevDrawId = (state.raffle && state.raffle.draw && state.raffle.draw.drawId) ? state.raffle.draw.drawId : '';
+    const nextDraw = payload.status === 'drawn' ? payload.draw : null;
+    const nextDrawId = (nextDraw && nextDraw.drawId) ? String(nextDraw.drawId) : '';
+    const isFirstLoad = !state.raffleLoaded;
+    const isBrandNewLiveDraw = (fromSse || (!isFirstLoad && fromReconnect)) && Boolean(nextDrawId) && nextDrawId !== prevDrawId;
+
+    state.raffle = {
+      ok: true,
+      status: payload.status,
+      round: Number(payload.round || (nextDraw && nextDraw.round) || 0),
+      draw: nextDraw
+    };
+    state.raffleLoaded = true;
+
+    if (isFirstLoad && nextDrawId) {
+      if (readRaffleSeenDrawId() !== nextDrawId) {
+        state.raffleCollapsed = false;
+        writeRaffleCollapsed(false);
+        writeRaffleSeenDrawId(nextDrawId);
+      }
+    }
+
+    renderRaffleBanner();
+
+    if (isBrandNewLiveDraw) {
+      state.raffleCollapsed = false;
+      writeRaffleCollapsed(false);
+      writeRaffleSeenDrawId(nextDrawId);
+      state.raffleViewMode = 'official';
+      state.raffleProofOpen = false;
+      state.raffleSelectedPrize = nextDraw.prizeChoice || 'chatgpt_plus';
+      renderRaffleBanner();
+      openModal('raffleModal');
+      startRaffleAnimation(nextDraw);
+      return;
+    }
+
+    const modal = document.getElementById('raffleModal');
+    const isModalOpen = Boolean(modal && modal.classList && !modal.classList.contains('is-hidden'));
+    if (isModalOpen && !state.raffleAnimating && state.raffleViewMode === 'official') {
+      if (nextDraw) {
+        state.raffleAnimPhase = 'revealed';
+        state.raffleActiveId = nextDraw.winner.id;
+        state.raffleSelectedPrize = nextDraw.prizeChoice || state.raffleSelectedPrize || 'chatgpt_plus';
+      } else {
+        state.raffleAnimPhase = 'idle';
+        state.raffleActiveId = null;
+      }
+      renderRaffleModal();
+    }
+  }
+
+  async function fetchRaffleState({ initial = false, fromReconnect = false } = {}) {
+    try {
+      const res = await fetch('/portal/api/raffle', { cache: 'no-store' });
+      if (!res.ok) return false;
+      const data = await res.json();
+      applyIncomingRafflePayload(data, { fromSse: false, fromReconnect: !initial && fromReconnect });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function renderAdminRafflePanel(data) {
+    const statusBox = document.getElementById('adminRaffleStatusBox');
+    const drawBtn = document.getElementById('adminRaffleDrawBtn');
+    const manageRow = document.getElementById('adminRaffleManageRow');
+    const pickGptBtn = document.getElementById('adminRafflePickGptBtn');
+    const pickGemBtn = document.getElementById('adminRafflePickGeminiBtn');
+    const poolCount = getActiveRaffleMembers().length;
+
+    const status = data && data.status === 'drawn' && data.draw ? 'drawn' : 'idle';
+    if (statusBox) {
+      if (status === 'drawn') {
+        const d = data.draw;
+        const pLabel = getRafflePrizeBannerLabel(d);
+        statusBox.textContent = `当前状态：第 ${d.round} 轮已开奖 · 欧皇：${d.winner.nickname} · ${pLabel} · 种子：${d.seedPublic} ｜ 当前奖池范围：全部上榜成员共 ${poolCount} 人（含站长），每人严格 1/${Math.max(1, poolCount)} 等概率`;
+      } else {
+        statusBox.textContent = `当前状态：待正式开奖 ｜ 奖池范围：全部上榜成员共 ${poolCount} 人（含站长），每人严格 1/${Math.max(1, poolCount)} 等概率`;
+      }
+    }
+    if (drawBtn) {
+      drawBtn.textContent = status === 'drawn' ? '开启新一轮重抽' : '正式开奖并全站广播';
+      drawBtn.disabled = Boolean(state.adminRaffleBusy);
+    }
+    if (manageRow) {
+      manageRow.classList.toggle('is-hidden', status !== 'drawn');
+    }
+    if (status === 'drawn' && data.draw) {
+      if (pickGptBtn) pickGptBtn.classList.toggle('is-active', data.draw.prizeChoice === 'chatgpt_plus');
+      if (pickGemBtn) pickGemBtn.classList.toggle('is-active', data.draw.prizeChoice === 'gemini_pro');
+    }
+  }
+
+  async function loadAdminRaffle() {
+    if (!state.adminCsrf) return;
+    try {
+      const res = await fetch('/portal/api/admin/raffle', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      state.adminRaffleState = data;
+      renderAdminRafflePanel(data);
+    } catch (_) {}
+  }
+
+  state.raffleCollapsed = readRaffleCollapsed();
+
+  const openRaffleBtnEl = document.getElementById('openRaffleBtn');
+  if (openRaffleBtnEl) {
+    openRaffleBtnEl.addEventListener('click', () => {
+      const hasOfficial = Boolean(state.raffle && state.raffle.status === 'drawn' && state.raffle.draw);
+      openRaffleModal({ mode: hasOfficial ? 'official' : 'sim', replay: false });
+    });
+  }
+
+  const raffleModalEl = document.getElementById('raffleModal');
+  if (raffleModalEl) {
+    raffleModalEl.addEventListener('click', (ev) => {
+      if (ev && ev.target === raffleModalEl) closeModal('raffleModal');
+    });
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev && ev.key === 'Escape') {
+      const modal = document.getElementById('raffleModal');
+      if (modal && modal.classList && !modal.classList.contains('is-hidden')) {
+        closeModal('raffleModal');
+      }
+    }
+  });
+
+  const adminRaffleFormEl = document.getElementById('adminRaffleForm');
+  if (adminRaffleFormEl) {
+    adminRaffleFormEl.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (state.adminRaffleBusy) return;
+      const inputEl = document.getElementById('adminRafflePassphraseInput');
+      const passphrase = inputEl ? inputEl.value.trim() : '';
+      state.adminRaffleBusy = true;
+      renderAdminRafflePanel(state.adminRaffleState);
+      try {
+        const { res, data } = await adminJsonFetch('/portal/api/admin/raffle/draw', 'POST', { passphrase });
+        if (!res.ok || !data.ok) {
+          showAdminRaffleMsg(`开奖失败：${(data && data.error) || res.status}`, true);
+          return;
+        }
+        state.adminRaffleState = data;
+        if (inputEl) inputEl.value = '';
+        renderAdminRafflePanel(data);
+        showAdminRaffleMsg(`第 ${data.draw.round} 轮正式开奖成功，已向全站广播！`);
+        closeModal('adminModal');
+        applyIncomingRafflePayload(data, { fromSse: true });
+      } catch (_) {
+        showAdminRaffleMsg('网络请求失败，请重试', true);
+      } finally {
+        state.adminRaffleBusy = false;
+        renderAdminRafflePanel(state.adminRaffleState);
+      }
+    });
+  }
+
+  async function adminUpdateRafflePrize(prizeChoice) {
+    if (state.adminRaffleBusy) return;
+    state.adminRaffleBusy = true;
+    try {
+      const { res, data } = await adminJsonFetch('/portal/api/admin/raffle', 'PATCH', { prizeChoice });
+      if (!res.ok || !data.ok) {
+        showAdminRaffleMsg(`更新失败：${(data && data.error) || res.status}`, true);
+        return;
+      }
+      state.adminRaffleState = data;
+      renderAdminRafflePanel(data);
+      applyIncomingRafflePayload(data, { fromSse: false });
+      const label = prizeChoice ? RAFFLE_PRIZE_LABELS[prizeChoice] : '未选择';
+      showAdminRaffleMsg(`已更新奖品标记：${label}`);
+    } catch (_) {
+      showAdminRaffleMsg('网络请求失败，请重试', true);
+    } finally {
+      state.adminRaffleBusy = false;
+      renderAdminRafflePanel(state.adminRaffleState);
+    }
+  }
+
+  const pickGptBtnEl = document.getElementById('adminRafflePickGptBtn');
+  if (pickGptBtnEl) pickGptBtnEl.addEventListener('click', () => adminUpdateRafflePrize('chatgpt_plus'));
+  const pickGemBtnEl = document.getElementById('adminRafflePickGeminiBtn');
+  if (pickGemBtnEl) pickGemBtnEl.addEventListener('click', () => adminUpdateRafflePrize('gemini_pro'));
+  const clearPrizeBtnEl = document.getElementById('adminRaffleClearPrizeBtn');
+  if (clearPrizeBtnEl) clearPrizeBtnEl.addEventListener('click', () => adminUpdateRafflePrize(null));
+
+  const resetRaffleBtnEl = document.getElementById('adminRaffleResetBtn');
+  if (resetRaffleBtnEl) {
+    resetRaffleBtnEl.addEventListener('click', async () => {
+      if (state.adminRaffleBusy) return;
+      state.adminRaffleBusy = true;
+      try {
+        const { res, data } = await adminJsonFetch('/portal/api/admin/raffle', 'DELETE');
+        if (!res.ok || !data.ok) {
+          showAdminRaffleMsg(`重置失败：${(data && data.error) || res.status}`, true);
+          return;
+        }
+        state.adminRaffleState = data;
+        renderAdminRafflePanel(data);
+        applyIncomingRafflePayload(data, { fromSse: false });
+        showAdminRaffleMsg('已重置回待开奖状态');
+      } catch (_) {
+        showAdminRaffleMsg('网络请求失败，请重试', true);
+      } finally {
+        state.adminRaffleBusy = false;
+        renderAdminRafflePanel(state.adminRaffleState);
+      }
+    });
+  }
+
   fetchQuotaIntel();
   fetchQuotaCarnival();
+  fetchRaffleState({ initial: true });
   setInterval(() => {
     if (!document.hidden) fetchQuotaIntel();
   }, 60 * 60 * 1000);

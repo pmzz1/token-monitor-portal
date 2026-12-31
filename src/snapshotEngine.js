@@ -803,6 +803,16 @@ class SnapshotEngine {
     }
   }
 
+  broadcastRaffleEvent(raffleState) {
+    if (this.closed || !raffleState) return;
+    const frame = `event: raffle\ndata: ${JSON.stringify({ ok: true, ...raffleState })}\n\n`;
+    for (const client of Array.from(this.sseClients)) {
+      if (!client.blocked) {
+        this._writeSseSafe(client, frame);
+      }
+    }
+  }
+
   _removeSseClient(client) {
     if (!this.sseClients.delete(client)) return;
     clearInterval(client.heartbeatTimer);

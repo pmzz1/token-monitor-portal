@@ -20,6 +20,7 @@ const { SnapshotEngine } = require('./snapshotEngine');
 const { QuotaIntelService } = require('./quotaIntel');
 const { Sub2apiQuotaService } = require('./sub2apiQuota');
 const { HubGateway, sendJson, timingSafeEqualText, readBoundedBody } = require('./gateway');
+const { sanitizeRafflePassphrase, computeDeterministicRaffleDraw } = require('./raffle');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const CAST_ASSET_RE = /^\/cast-assets\/((?:claude|chatgpt|gemini)-(?:idle|watch|hit-left|hit-right|dizzy|counter|doze|panic)\.webp|hammer-cursor(?:-down)?\.svg)$/;
@@ -72,6 +73,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/portal/api/me') return 'portal_me';
   if (pathname === '/portal/api/me/rotate-key') return 'portal_me_rotate';
   if (pathname === '/portal/api/me/avatar') return 'portal_me_avatar';
+  if (pathname === '/portal/api/raffle') return 'portal_raffle';
   if (pathname.startsWith('/portal/api/admin/')) return 'portal_admin';
   if (pathname.startsWith('/portal/avatars/')) return 'portal_avatar_public';
   return 'unmatched';
@@ -457,6 +459,13 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
 
     if (method === 'GET' && pathname === '/portal/api/quota-intel') {
       return sendJson(res, 200, quotaIntelService.getPublicPayload());
+    }
+
+    if (pathname === '/portal/api/raffle') {
+      if (method !== 'GET') {
+        return sendJson(res, 405, { error: 'method_not_allowed' });
+      }
+      return sendJson(res, 200, { ok: true, ...db.getRaffleState() });
     }
 
     if (method === 'GET' && pathname === '/portal/api/quota-carnival') {
@@ -1109,6 +1118,62 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
         }
       }
       return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+
+    if (pathname === '/portal/api/admin/raffle') {
+      if (method === 'GET') {
+        try { requireAdminAuth(req, { requireCsrf: false }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
+        return sendJson(res, 200, { ok: true, ...db.getRaffleState() });
+      }
+      if (method === 'PATCH') {
+        try { requireAdminAuth(req, { requireCsrf: true }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
+        try {
+          const body = await readJsonPayload(req, 4096);
+          if (!Object.hasOwn(body, 'prizeChoice')) {
+            return sendJson(res, 400, { error: 'invalid_prize_choice' });
+          }
+          const next = await db.updateRafflePrizeChoice(body.prizeChoice);
+          snapshotEngine.broadcastRaffleEvent(next);
+          return sendJson(res, 200, { ok: true, ...next });
+        } catch (err) {
+          return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
+        }
+      }
+      if (method === 'DELETE') {
+        try { requireAdminAuth(req, { requireCsrf: true }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
+        try {
+          const next = await db.resetRaffleState();
+          snapshotEngine.broadcastRaffleEvent(next);
+          return sendJson(res, 200, { ok: true, ...next });
+        } catch (err) {
+          return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
+        }
+      }
+      return sendJson(res, 405, { error: 'method_not_allowed' });
+    }
+
+    if (pathname === '/portal/api/admin/raffle/draw') {
+      if (method !== 'POST') {
+        return sendJson(res, 405, { error: 'method_not_allowed' });
+      }
+      try { requireAdminAuth(req, { requireCsrf: true }); } catch (err) { return sendJson(res, err.status || 401, { error: err.code }); }
+      try {
+        const body = await readJsonPayload(req, 4096);
+        sanitizeRafflePassphrase(body.passphrase);
+        const snap = await snapshotEngine.getLatestSnapshot();
+        const members = Array.isArray(snap?.members) ? snap.members : [];
+        const nowMs = typeof testHooks?.nowFn === 'function' ? testHooks.nowFn() : Date.now();
+        const next = await db.saveRaffleDraw((nextRound) => computeDeterministicRaffleDraw({
+          members,
+          passphrase: body.passphrase,
+          round: nextRound,
+          nowIso: new Date(nowMs).toISOString()
+        }));
+        snapshotEngine.broadcastRaffleEvent(next);
+        return sendJson(res, 200, { ok: true, ...next });
+      } catch (err) {
+        return sendJson(res, err.status || 400, { error: err.code || 'bad_request' });
+      }
     }
 
     if (pathname === '/portal/api/admin/metrics' && method === 'GET') {

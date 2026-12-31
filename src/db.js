@@ -946,6 +946,80 @@ class PortalDatabase {
     });
   }
 
+  // --- Raffle state (meta table key 'raffle_state_v1') ---
+  getRaffleState() {
+    const raw = this.getMeta('raffle_state_v1');
+    if (!raw) return { status: 'idle', round: 0, draw: null };
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') {
+        return { status: 'idle', round: 0, draw: null };
+      }
+      const isDrawn = parsed.status === 'drawn' && parsed.draw && typeof parsed.draw === 'object';
+      return {
+        status: isDrawn ? 'drawn' : 'idle',
+        round: Number.isInteger(parsed.round) && parsed.round >= 0 ? parsed.round : 0,
+        draw: isDrawn ? parsed.draw : null
+      };
+    } catch (_) {
+      return { status: 'idle', round: 0, draw: null };
+    }
+  }
+
+  async saveRaffleDraw(drawOrBuilder) {
+    const { result } = await this.runPolicyMutation(() => {
+      const cur = this.getRaffleState();
+      const nextRound = (cur.round || 0) + 1;
+      const drawObj = typeof drawOrBuilder === 'function'
+        ? drawOrBuilder(nextRound)
+        : drawOrBuilder;
+      const payload = {
+        status: 'drawn',
+        round: drawObj.round,
+        draw: drawObj
+      };
+      this.db.prepare(
+        "INSERT INTO meta(key, value) VALUES ('raffle_state_v1', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).run(JSON.stringify(payload));
+      return this.getRaffleState();
+    });
+    return result;
+  }
+
+  async updateRafflePrizeChoice(prizeChoice) {
+    if (prizeChoice !== null && prizeChoice !== 'chatgpt_plus' && prizeChoice !== 'gemini_pro') {
+      throw Object.assign(new Error('invalid_prize_choice'), { status: 400, code: 'invalid_prize_choice' });
+    }
+    const { result } = await this.runPolicyMutation(() => {
+      const cur = this.getRaffleState();
+      if (cur.status !== 'drawn' || !cur.draw) {
+        throw Object.assign(new Error('raffle_not_drawn'), { status: 409, code: 'raffle_not_drawn' });
+      }
+      cur.draw.prizeChoice = prizeChoice;
+      this.db.prepare(
+        "INSERT INTO meta(key, value) VALUES ('raffle_state_v1', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).run(JSON.stringify(cur));
+      return this.getRaffleState();
+    });
+    return result;
+  }
+
+  async resetRaffleState() {
+    const { result } = await this.runPolicyMutation(() => {
+      const cur = this.getRaffleState();
+      const payload = {
+        status: 'idle',
+        round: cur.round,
+        draw: null
+      };
+      this.db.prepare(
+        "INSERT INTO meta(key, value) VALUES ('raffle_state_v1', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+      ).run(JSON.stringify(payload));
+      return this.getRaffleState();
+    });
+    return result;
+  }
+
   // --- Backup helper ---
   vacuumInto(destPath) {
     const escaped = String(destPath).replace(/'/g, "''");

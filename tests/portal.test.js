@@ -1417,8 +1417,10 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.48'), asset + ' cache-buster v2.48 present');
+    assert.ok(html.includes('/' + asset + '?v=2.50'), asset + ' cache-buster v2.50 present');
   }
+  assert.equal(html.includes('?v=2.49'), false, 'No stale v2.49 cache-buster left in index.html');
+  assert.equal(html.includes('?v=2.48'), false, 'No stale v2.48 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.47'), false, 'No stale v2.47 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.45'), false, 'No stale v2.45 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.42'), false, 'No stale v2.42 cache-buster left in index.html');
@@ -1426,8 +1428,13 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('id="yearEndGalaSection"'), true, 'Year-end gala banner section mounted');
   assert.equal(html.includes('id="openAwardsBtn"'), true, 'Leaderboard header awards re-open button mounted');
   assert.equal(html.includes('id="awardsModal"'), true, 'Year-end awards modal mounted');
+  assert.equal(html.includes('id="raffleSection"'), true, 'New Year raffle banner section mounted');
+  assert.equal(html.includes('id="openRaffleBtn"'), true, 'Leaderboard header raffle button mounted');
+  assert.equal(html.includes('id="raffleModal"'), true, 'New Year raffle modal mounted');
+  assert.equal(html.includes('id="adminTabRaffle"'), true, 'Admin console raffle tab mounted');
   assert.ok(html.indexOf('id="yearEndGalaSection"') > html.indexOf('id="quotaCarnivalSection"'), 'Year-end gala section sits after quota carnival');
-  assert.ok(html.indexOf('id="yearEndGalaSection"') < html.indexOf('class="board-section"'), 'Year-end gala section sits before leaderboard');
+  assert.ok(html.indexOf('id="raffleSection"') > html.indexOf('id="yearEndGalaSection"'), 'Raffle section sits after year-end gala section');
+  assert.ok(html.indexOf('id="raffleSection"') < html.indexOf('class="board-section"'), 'Raffle section sits before leaderboard');
   assert.equal(
     css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row')
       && css.includes('.member-drawer:not(.member-drawer-alltime) .model-bar-row .bar-track'),
@@ -4248,4 +4255,371 @@ test('Suite 19: v2.47 2026 & Dec 2026 awards gala rollover-proof engine, drawer 
   await synthHarness.byId.get('openAwardsBtn').click();
   const sHeadlineTxt = synthHarness.collectText(synthHarness.byId.get('galaPanelHeadline'));
   assert.ok(sHeadlineTxt.includes('年度算力霸主') && sHeadlineTxt.includes('12 月钞能力氪金王') && sHeadlineTxt.includes('单日核爆纪录王'), `Synthetic fallback headline titles missing: ${sHeadlineTxt}`);
+});
+
+// =========================================================================
+// SUITE 20: v2.49 New Year Raffle Arena (SHA256-MAX-V1 1/N equal odds, admin/public HTTP + SSE, frontend VM)
+// =========================================================================
+test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/auth, SSE live broadcast & frontend arena VM', async () => {
+  const vm = require('node:vm');
+  const crypto = require('node:crypto');
+  const {
+    RAFFLE_ALGO_ID,
+    RAFFLE_DOMAIN_PREFIX,
+    sanitizeRafflePassphrase,
+    classifyMemberDominantVendor,
+    computeDeterministicRaffleDraw
+  } = require('../src/raffle');
+  const { classifyRouteLabel } = require('../src/server');
+
+  assert.equal(classifyRouteLabel('/portal/api/raffle'), 'portal_raffle', 'Closed route label for /portal/api/raffle');
+  assert.equal(classifyRouteLabel('/portal/api/admin/raffle/draw'), 'portal_admin', 'Admin raffle routes map to portal_admin');
+
+  // 1) Pure deterministic engine: order-independent 1/N SHA-256 max & vendor classification
+  assert.equal(sanitizeRafflePassphrase('  跨年\t暴富\n888  '), '跨年 暴富 888');
+  assert.throws(() => sanitizeRafflePassphrase('a'.repeat(121)), { code: 'invalid_passphrase' });
+  assert.throws(() => computeDeterministicRaffleDraw({ members: [] }), { code: 'empty_raffle_pool' });
+
+  const pool15 = [
+    { id: 'owner', nickname: 'nosleep', avatarColor: '#FF4D9D', periods: { allTime: { models: [{ name: 'opus-6.3', totalTokens: '900' }] } } },
+    ...Array.from({ length: 14 }, (_, idx) => ({
+      id: `u_${String(idx + 1).padStart(2, '0')}`,
+      nickname: `Player${idx + 1}`,
+      avatarColor: '#FFD000',
+      periods: {
+        allTime: {
+          models: [
+            idx % 3 === 0
+              ? { name: 'gpt-6.2-sol', totalTokens: '1000' }
+              : idx % 3 === 1
+                ? { name: 'gemini-4-neon', totalTokens: '1000' }
+                : { name: 'claude-sonnet-4', totalTokens: '500' }
+          ]
+        }
+      }
+    }))
+  ];
+  assert.equal(classifyMemberDominantVendor(pool15[0]), 'anthropic');
+  assert.equal(classifyMemberDominantVendor(pool15[1]), 'openai');
+  assert.equal(classifyMemberDominantVendor(pool15[2]), 'google');
+  assert.equal(
+    classifyMemberDominantVendor({
+      periods: {
+        allTime: {
+          models: [
+            { name: 'deepseek-v4.1-flash', totalTokens: '660' },
+            { name: 'gpt-6.3-astra', totalTokens: '290' }
+          ]
+        }
+      }
+    }),
+    'other',
+    'Majority DeepSeek user with minority GPT must classify as other, not openai'
+  );
+
+  const dForward = computeDeterministicRaffleDraw({
+    members: pool15,
+    passphrase: '跨年暴富888',
+    round: 1,
+    nowIso: '2026-12-31T16:00:00.000Z'
+  });
+  const dReversed = computeDeterministicRaffleDraw({
+    members: [...pool15].reverse(),
+    passphrase: '  跨年暴富888 ',
+    round: 1,
+    nowIso: '2026-12-31T16:00:00.000Z'
+  });
+  assert.deepEqual(dForward, dReversed, 'Draw outcome is 100% invariant to input member array order');
+  assert.equal(dForward.poolSize, 15, 'All 15 members including owner participate equally');
+  assert.equal(dForward.algorithm, RAFFLE_ALGO_ID);
+  assert.equal(dForward.seedMode, 'passphrase');
+  assert.equal(dForward.seedPublic, '跨年暴富888');
+  assert.ok(dForward.rankings.some((r) => r.id === 'owner'), 'Owner is included in 1/15 rankings');
+
+  // Independently verify SHA-256 max ranking
+  const manualRanked = pool15.map((m) => ({
+    id: m.id,
+    hash: crypto.createHash('sha256').update(`${RAFFLE_DOMAIN_PREFIX}|跨年暴富888|${m.id}`, 'utf8').digest('hex')
+  })).sort((a, b) => (a.hash < b.hash ? 1 : -1));
+  assert.equal(dForward.winner.id, manualRanked[0].id);
+  assert.equal(dForward.winner.scorePrefix, manualRanked[0].hash.slice(0, 8));
+  assert.equal(dForward.runnerUp.id, manualRanked[1].id);
+
+  // 2) Full HTTP + Admin Auth/CSRF + SQLite persistence + Live SSE broadcast
+  const h = await setupHarness({ bootstrapOwnerVisible: true });
+  let sseReq = null;
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 3 });
+    for (const nick of ['AlphaGPT', 'BetaGemini']) {
+      const reg = (await httpReq({
+        port: h.port, method: 'POST', path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: nick, inviteCode: inv.code, enableFullSync: false })
+      })).json;
+      await httpReq({
+        port: h.port, method: 'POST', path: '/api/ingest',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${reg.key}` },
+        body: JSON.stringify({
+          deviceId: `dev-${nick}`,
+          today: { totalTokens: 1000, costUsd: 0.1, models: { [nick === 'AlphaGPT' ? 'gpt-5' : 'gemini-2.5-pro']: 1000 } },
+          month: { totalTokens: 1000, costUsd: 0.1, models: { [nick === 'AlphaGPT' ? 'gpt-5' : 'gemini-2.5-pro']: 1000 } },
+          allTime: { totalTokens: 1000, costUsd: 0.1, models: { [nick === 'AlphaGPT' ? 'gpt-5' : 'gemini-2.5-pro']: 1000 } }
+        })
+      });
+    }
+    h.portal.snapshotEngine.bumpVisibilityRevision('test_raffle_seed');
+    await h.portal.snapshotEngine.getLatestSnapshot();
+
+    const idleRes = await httpReq({ port: h.port, path: '/portal/api/raffle' });
+    assert.equal(idleRes.status, 200);
+    assert.deepEqual(idleRes.json, { ok: true, status: 'idle', round: 0, draw: null });
+
+    // Unauthenticated & missing-CSRF rejections
+    assert.equal((await httpReq({ port: h.port, method: 'POST', path: '/portal/api/admin/raffle/draw', headers: { 'content-type': 'application/json' }, body: '{}' })).status, 401);
+    assert.equal((await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/admin/raffle/draw',
+      headers: { cookie: admin.cookie, 'content-type': 'application/json' },
+      body: '{}'
+    })).status, 403);
+
+    // Attach public SSE listener for `event: raffle`
+    const raffleFrames = [];
+    await new Promise((resolve, reject) => {
+      let buf = '';
+      sseReq = http.get({ hostname: '127.0.0.1', port: h.port, path: '/portal/api/leaderboard/stream' }, (res) => {
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => {
+          buf += chunk;
+          const blocks = buf.split('\n\n');
+          buf = blocks.pop() || '';
+          for (const b of blocks) {
+            if (b.includes(': connected')) resolve();
+            if (b.startsWith('event: raffle\n')) {
+              const dataLine = b.split('\n').find((l) => l.startsWith('data: '));
+              if (dataLine) raffleFrames.push(JSON.parse(dataLine.slice(6)));
+            }
+          }
+        });
+      });
+      sseReq.on('error', reject);
+    });
+
+    // Official draw round 1 with group-chat passphrase
+    const drawRes1 = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/admin/raffle/draw',
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: '新年欧皇666' })
+    });
+    assert.equal(drawRes1.status, 200);
+    assert.equal(drawRes1.json.status, 'drawn');
+    assert.equal(drawRes1.json.round, 1);
+    assert.equal(drawRes1.json.draw.poolSize, 3, 'Owner + 2 tenants all in pool');
+    assert.equal(drawRes1.json.draw.seedMode, 'passphrase');
+    assert.equal(drawRes1.json.draw.seedPublic, '新年欧皇666');
+
+    // Mark prize choice -> gemini_pro
+    const patchRes = await httpReq({
+      port: h.port, method: 'PATCH', path: '/portal/api/admin/raffle',
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ prizeChoice: 'gemini_pro' })
+    });
+    assert.equal(patchRes.status, 200);
+    assert.equal(patchRes.json.draw.prizeChoice, 'gemini_pro');
+
+    const pubDrawn = await httpReq({ port: h.port, path: '/portal/api/raffle' });
+    assert.equal(pubDrawn.json.status, 'drawn');
+    assert.equal(pubDrawn.json.draw.prizeChoice, 'gemini_pro');
+
+    // Reset to idle and draw round 2 with empty passphrase -> cryptographic random seed
+    const resetRes = await httpReq({
+      port: h.port, method: 'DELETE', path: '/portal/api/admin/raffle',
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf }
+    });
+    assert.equal(resetRes.status, 200);
+    assert.equal(resetRes.json.status, 'idle');
+    assert.equal(resetRes.json.round, 1, 'Monotonic round counter preserved across reset');
+
+    const drawRes2 = await httpReq({
+      port: h.port, method: 'POST', path: '/portal/api/admin/raffle/draw',
+      headers: { origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf, 'content-type': 'application/json' },
+      body: JSON.stringify({ passphrase: '' })
+    });
+    assert.equal(drawRes2.status, 200);
+    assert.equal(drawRes2.json.round, 2);
+    assert.equal(drawRes2.json.draw.seedMode, 'random');
+    assert.ok(drawRes2.json.draw.seedPublic.startsWith('RND-'));
+
+    await new Promise((r) => setTimeout(r, 40));
+    assert.ok(raffleFrames.length >= 4, `Expected >=4 live SSE raffle frames, got ${raffleFrames.length}`);
+    assert.equal(raffleFrames[0].draw.seedPublic, '新年欧皇666');
+    assert.equal(raffleFrames[1].draw.prizeChoice, 'gemini_pro');
+    assert.equal(raffleFrames[2].status, 'idle');
+    assert.equal(raffleFrames[3].round, 2);
+  } finally {
+    if (sseReq) { try { sseReq.destroy(); } catch (_) {} }
+    await h.teardown();
+  }
+
+  // 3) Frontend Raffle Arena VM test (reduced-motion instant reveal, simulation mode & live SSE official draw)
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const byId = new Map();
+  const listenersByTarget = new Map();
+  const makeClassList = () => {
+    const set = new Set();
+    return {
+      add: (...c) => c.forEach((x) => x && set.add(x)),
+      remove: (...c) => c.forEach((x) => set.delete(x)),
+      toggle: (c, f) => {
+        if (f === undefined) { if (set.has(c)) { set.delete(c); return false; } set.add(c); return true; }
+        if (f) set.add(c); else set.delete(c);
+        return Boolean(f);
+      },
+      contains: (c) => set.has(c)
+    };
+  };
+  class El {
+    constructor(tag, id = '') {
+      this.tagName = String(tag).toUpperCase();
+      this._id = '';
+      this.classList = makeClassList();
+      this.dataset = {};
+      this.style = {};
+      this.attributes = new Map();
+      this.children = [];
+      this.textContent = '';
+      this.value = '';
+      this.disabled = false;
+      if (id) this.id = id;
+    }
+    get id() { return this._id; }
+    set id(v) {
+      this._id = String(v || '');
+      if (this._id) byId.set(this._id, this);
+    }
+    set className(v) {
+      this.classList = makeClassList();
+      String(v || '').split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    }
+    appendChild(c) { if (c) this.children.push(c); return c; }
+    append(...n) { n.forEach((x) => { if (x && typeof x === 'object') this.appendChild(x); }); }
+    removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); }
+    get firstChild() { return this.children[0] || null; }
+    setAttribute(k, v) { this.attributes.set(k, String(v)); if (k === 'id') { this.id = String(v); byId.set(this.id, this); } }
+    getAttribute(k) { return this.attributes.get(k) || null; }
+    removeAttribute(k) { this.attributes.delete(k); }
+    addEventListener(t, fn) {
+      if (!listenersByTarget.has(this)) listenersByTarget.set(this, new Map());
+      const m = listenersByTarget.get(this);
+      if (!m.has(t)) m.set(t, []);
+      m.get(t).push(fn);
+    }
+    async dispatch(t, ev = {}) {
+      const list = listenersByTarget.get(this)?.get(t) || [];
+      for (const fn of list) await fn({ target: this, preventDefault() {}, stopPropagation() {}, ...ev });
+    }
+    click() { return this.dispatch('click'); }
+    querySelectorAll() { return []; }
+    querySelector() { return null; }
+  }
+  const collectTxt = (n) => (n.textContent || '') + ' ' + n.children.map(collectTxt).join(' ');
+  const docEl = new El('html');
+  const bodyEl = new El('body');
+  for (const id of [
+    'liveDot', 'liveLabel', 'kpiTotalTokens', 'kpiTotalCost', 'kpiMembers', 'calendarNote',
+    'snapshotMeta', 'leaderboardList', 'siteModelsCard', 'quotaCarnivalSection', 'quotaCarnivalCard',
+    'quotaIntelSection', 'quotaIntelCard', 'quotaIntelToggleBtn', 'yearEndGalaSection', 'yearEndGalaBanner',
+    'openAwardsBtn', 'awardsModal', 'galaKpiStrip', 'galaTabHeadline', 'galaTabRoster', 'galaPanelHeadline',
+    'galaPanelRoster', 'copyGalaTextBtn', 'downloadGalaPosterBtn', 'galaActionMsg', 'raffleSection',
+    'raffleBanner', 'openRaffleBtn', 'raffleModal', 'raffleModeBadge', 'raffleVsStage', 'raffleSpriteGpt',
+    'raffleSpriteGemini', 'raffleSpotlight', 'raffleSpotlightHead', 'raffleSpotlightBody', 'raffleFighterGrid',
+    'raffleControlBar', 'raffleResultCard', 'raffleActionMsg', 'themeToggleBtn', 'openRegisterBtn',
+    'registerForm', 'regFullSync', 'regNoticeBox', 'regError', 'regNickname', 'regInviteCode',
+    'registerSuccess', 'issuedKeyText', 'copyIssuedKeyBtn', 'regAvatarInput', 'regUploadAvatarBtn',
+    'regAvatarPreview', 'regAvatarStatus', 'guideServerOrigin', 'homeSiteLink', 'openMeBtn', 'meModal',
+    'meAuthForm', 'meKeyInput', 'meAuthError', 'mePanel', 'meProfileForm', 'meNicknameInput',
+    'meColorPalette', 'meShowCheck', 'meFullSyncCheck', 'meUpgradeWarning', 'meSaveError', 'meSaveOk',
+    'meAvatarPreview', 'meAvatarInput', 'meUploadAvatarBtn', 'meDeleteAvatarBtn', 'meAvatarMsg',
+    'meRotateKeyBtn', 'meRotatedKeyBox', 'meRotatedKeyText', 'meCopyRotatedKeyBtn', 'openAdminBtn',
+    'adminModal', 'adminLoginForm', 'adminPasswordInput', 'adminLoginError', 'adminLogoutBtn', 'adminPanel',
+    'createInviteForm', 'invCustomCodeInput', 'invNoteInput', 'invMaxUsesInput', 'invUnlimitedCheck',
+    'invCreateError', 'newInviteBox', 'newInviteText', 'copyNewInviteBtn', 'invitesList', 'adminUsersList',
+    'adminOwnerForm', 'ownerNicknameInput', 'ownerColorPalette', 'ownerShowCheck', 'ownerSaveMsg',
+    'ownerAvatarInput', 'ownerUploadAvatarBtn', 'ownerDeleteAvatarBtn', 'ownerAvatarMsg', 'adminMetricsBox',
+    'adminTabRaffle', 'adminRaffleStatusBox', 'adminRaffleForm', 'adminRafflePassphraseInput',
+    'adminRaffleDrawBtn', 'adminRaffleManageRow', 'adminRafflePickGptBtn', 'adminRafflePickGeminiBtn',
+    'adminRaffleClearPrizeBtn', 'adminRaffleResetBtn', 'adminRaffleMsg'
+  ]) {
+    const e = new El('div', id);
+    if (['raffleSection', 'openRaffleBtn', 'raffleModal', 'raffleResultCard'].includes(id)) e.classList.add('is-hidden');
+    bodyEl.appendChild(e);
+  }
+
+  let sseListeners = {};
+  let copied = '';
+  const snapVm = {
+    snapshotAt: '2026-12-31T15:00:00Z',
+    calendarLabel: '北京时间',
+    shanghaiToday: '2026-12-31',
+    shanghaiMonth: '2026-12',
+    ownerStatus: 'ok',
+    summary: { onlineMembers: 2, memberCount: 2, periods: { today: { totalTokens: '0', costMicroUsd: '0', models: [] }, week: { totalTokens: '0', costMicroUsd: '0', models: [] }, month: { totalTokens: '0', costMicroUsd: '0', models: [] }, allTime: { totalTokens: '2000', costMicroUsd: '2000', models: [] } } },
+    members: [
+      { id: 'owner', nickname: 'nosleep', avatarColor: '#FF4D9D', avatarUrl: '', online: true, deviceCount: 1, historyState: 'ok', periods: { today: { totalTokens: '0', costMicroUsd: '0', models: [] }, week: { totalTokens: '0', costMicroUsd: '0', models: [] }, month: { totalTokens: '1000', costMicroUsd: '1000', models: [] }, allTime: { totalTokens: '1000', costMicroUsd: '1000', models: [{ name: 'opus-6.3', totalTokens: '1000' }] } }, daily30: [], weekly32: [], monthly24: [] },
+      { id: 'u_7f8354d9cc3ce56ecca3', nickname: '张哥', avatarColor: '#FFD000', avatarUrl: '', online: true, deviceCount: 1, historyState: 'ok', periods: { today: { totalTokens: '0', costMicroUsd: '0', models: [] }, week: { totalTokens: '0', costMicroUsd: '0', models: [] }, month: { totalTokens: '1000', costMicroUsd: '1000', models: [] }, allTime: { totalTokens: '1000', costMicroUsd: '1000', models: [{ name: 'codex-1', totalTokens: '1000' }] } }, daily30: [], weekly32: [], monthly24: [] }
+    ]
+  };
+  vm.runInNewContext(appJs, {
+    document: {
+      documentElement: docEl, body: bodyEl, activeElement: null, hidden: false,
+      createElement: (t) => new El(t), createElementNS: (_ns, t) => new El(t),
+      getElementById: (id) => byId.get(id) || null, querySelectorAll: () => [], querySelector: () => null,
+      addEventListener: (t, fn) => docEl.addEventListener(t, fn), execCommand: () => false
+    },
+    window: {
+      location: { origin: 'https://token.example.com', hostname: 'token.example.com', protocol: 'https:', host: 'token.example.com' },
+      matchMedia: () => ({ matches: true }), // reduced motion -> instant reveal
+      addEventListener() {}, removeEventListener() {}, setInterval: () => 0, clearInterval() {}, setTimeout: () => 0, clearTimeout() {}
+    },
+    navigator: { clipboard: { writeText: async (t) => { copied = t; } } },
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    EventSource: class { constructor() { this.readyState = 1; } addEventListener(t, fn) { sseListeners[t] = fn; } close() {} },
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL() {} },
+    fetch: async (url) => {
+      if (String(url).includes('/portal/api/leaderboard')) {
+        return { ok: true, status: 200, headers: { get: () => '' }, text: async () => JSON.stringify(snapVm), json: async () => snapVm };
+      }
+      if (String(url).includes('/portal/api/raffle')) {
+        return { ok: true, status: 200, headers: { get: () => '' }, json: async () => ({ ok: true, status: 'idle', round: 0, draw: null }) };
+      }
+      return { ok: false, status: 404, headers: { get: () => '' }, json: async () => ({}) };
+    },
+    setInterval: () => 0, clearInterval() {}, setTimeout: (fn) => { fn(); return 1; }, clearTimeout() {},
+    Date, Math, BigInt, Number, String, Array, Object, Map, Set, JSON, Boolean, RegExp, Error, Promise
+  });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(byId.get('raffleSection').classList.contains('is-hidden'), false, 'Raffle banner visible');
+  assert.ok(collectTxt(byId.get('raffleBanner')).includes('全员 2 人 · 每人 1/2 等概率拼手气'), 'Idle banner displays 1/N equal odds');
+
+  // Open simulation arena & run simulation draw
+  await byId.get('openRaffleBtn').click();
+  assert.equal(byId.get('raffleModal').classList.contains('is-hidden'), false, 'Raffle modal opened');
+  const simBtn = byId.get('raffleControlBar').children[0];
+  await simBtn.click();
+  assert.ok(collectTxt(byId.get('raffleResultCard')).includes('模拟演练 · 非正式开奖'), 'Simulation draw clearly labeled');
+
+  // Push live official SSE draw -> auto-switches to official podium & updates banner
+  const liveDraw = computeDeterministicRaffleDraw({
+    members: snapVm.members,
+    passphrase: '跨年大奖',
+    round: 1,
+    nowIso: '2026-12-31T16:00:00.000Z'
+  });
+  sseListeners.raffle({ data: JSON.stringify({ ok: true, status: 'drawn', round: 1, draw: liveDraw }) });
+  assert.ok(collectTxt(byId.get('raffleBanner')).includes(`恭喜 ${liveDraw.winner.nickname} 斩获跨年大奖`), 'Banner switches to winner announcement on live SSE draw');
+  assert.ok(collectTxt(byId.get('raffleResultCard')).includes('跨年大奖'), 'Official proof contains public passphrase seed');
+  await byId.get('copyRaffleTextBtn').click();
+  assert.ok(copied.includes('跨年算力欧皇喜报') && copied.includes(liveDraw.winner.nickname) && copied.includes('跨年大奖'), 'Copied raffle announcement contains winner and seed');
 });
