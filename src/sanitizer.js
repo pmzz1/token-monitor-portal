@@ -137,6 +137,424 @@ function extractPerModelFromDailyRow(row, getWireSource = null, resolveModelFn =
   };
 }
 
+const AI_PROVIDER_RULES = [
+  { id: 'claude', prefixes: ['claude-', 'sonnet', 'opus', 'haiku'], shortRe: /^(?:fable)(?:$|[0-9._-])/ },
+  { id: 'openai', prefixes: ['gpt-', 'chatgpt-', 'codex', 'o1', 'o3', 'o4'], shortRe: /^(?:astra|sol|terra)(?:$|[0-9._-])/ },
+  { id: 'gemini', prefixes: ['gemini-', 'gemma-'], shortRe: /^(?:carbon|neon|helium|hydrogen)(?:$|[0-9._-])/ },
+  { id: 'muse', prefixes: ['muse', 'llama'] },
+  { id: 'deepseek', prefixes: ['deepseek-'] },
+  { id: 'qwen', prefixes: ['qwen', 'qwq', 'qvq'] },
+  { id: 'mimo', prefixes: ['mimo-'] },
+  { id: 'mistral', prefixes: ['mistral', 'codestral', 'pixtral', 'ministral', 'devstral'] },
+  { id: 'minimax', prefixes: ['minimax'] },
+  { id: 'glm', prefixes: ['glm-'] },
+  { id: 'kimi', prefixes: ['kimi', 'moonshot'] },
+  { id: 'grok', prefixes: ['grok'] },
+  { id: 'hunyuan', prefixes: ['hy', 'hunyuan'] },
+  { id: 'doubao', prefixes: ['doubao', 'seed-'] },
+  { id: 'stepfun', prefixes: ['step-'] },
+  { id: 'microsoft', prefixes: ['mai-', 'phi-'] },
+  { id: 'nvidia', prefixes: ['nemotron'] },
+  { id: 'cohere', prefixes: ['command-'] },
+  { id: 'perplexity', prefixes: ['sonar'] },
+  { id: 'nova', prefixes: ['nova-'] },
+  { id: 'ernie', prefixes: ['ernie'] },
+  { id: 'tools', prefixes: ['cursor-', 'oswe-', 'big-pickle'] }
+];
+
+function classifyModelProvider(modelName) {
+  const s = String(modelName || '').trim().toLowerCase();
+  if (!s || s === 'other') return 'other';
+  for (const v of AI_PROVIDER_RULES) {
+    if (v.prefixes.some((px) => s.startsWith(px)) || (v.shortRe && v.shortRe.test(s))) {
+      return v.id;
+    }
+  }
+  return 'other';
+}
+
+function formatShanghaiIsoTimestamp(nowMs = Date.now()) {
+  const ms = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const d = new Date(ms + 8 * 3600_000);
+  const y = String(d.getUTCFullYear()).padStart(4, '0');
+  const mo = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const da = String(d.getUTCDate()).padStart(2, '0');
+  const h = String(d.getUTCHours()).padStart(2, '0');
+  const mi = String(d.getUTCMinutes()).padStart(2, '0');
+  const s = String(d.getUTCSeconds()).padStart(2, '0');
+  return `${y}-${mo}-${da}T${h}:${mi}:${s}+08:00`;
+}
+
+function foldModelComponentsToCap(compMap, maxKeys = 32) {
+  const other = { tot: 0n, inp: 0n, out: 0n, cr: 0n, cw: 0n, uncl: 0n };
+  const nonOther = [];
+  for (const [k, v] of Object.entries(compMap || {})) {
+    if (!v || v.tot <= 0n) continue;
+    if (k === 'Other') {
+      other.tot = addDerived20(other.tot, v.tot, 'comp_other_tot');
+      other.inp = addDerived20(other.inp, v.inp, 'comp_other_inp');
+      other.out = addDerived20(other.out, v.out, 'comp_other_out');
+      other.cr = addDerived20(other.cr, v.cr, 'comp_other_cr');
+      other.cw = addDerived20(other.cw, v.cw, 'comp_other_cw');
+      other.uncl = addDerived20(other.uncl, v.uncl, 'comp_other_uncl');
+    } else {
+      nonOther.push([k, v]);
+    }
+  }
+  nonOther.sort((a, b) => (b[1].tot > a[1].tot ? 1 : b[1].tot < a[1].tot ? -1 : (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
+  const hasOtherAlready = other.tot > 0n;
+  const limitNonOther = (hasOtherAlready || nonOther.length > maxKeys) ? (maxKeys - 1) : maxKeys;
+  const kept = nonOther.slice(0, limitNonOther);
+  for (let i = limitNonOther; i < nonOther.length; i += 1) {
+    const v = nonOther[i][1];
+    other.tot = addDerived20(other.tot, v.tot, 'comp_fold_tot');
+    other.inp = addDerived20(other.inp, v.inp, 'comp_fold_inp');
+    other.out = addDerived20(other.out, v.out, 'comp_fold_out');
+    other.cr = addDerived20(other.cr, v.cr, 'comp_fold_cr');
+    other.cw = addDerived20(other.cw, v.cw, 'comp_fold_cw');
+    other.uncl = addDerived20(other.uncl, v.uncl, 'comp_fold_uncl');
+  }
+  const serialized = Object.create(null);
+  for (const [k, v] of kept) {
+    serialized[k] = [
+      v.tot.toString(),
+      v.inp.toString(),
+      v.out.toString(),
+      v.cr.toString(),
+      v.cw.toString(),
+      v.uncl.toString()
+    ];
+  }
+  if (other.tot > 0n) {
+    serialized.Other = [
+      other.tot.toString(),
+      other.inp.toString(),
+      other.out.toString(),
+      other.cr.toString(),
+      other.cw.toString(),
+      other.uncl.toString()
+    ];
+  }
+  return serialized;
+}
+
+function addCompBucket(compMap, canon, tot, inp, out, cr, cw, uncl) {
+  if (tot <= 0n) return;
+  let cur = compMap[canon];
+  if (!cur) {
+    cur = { tot: 0n, inp: 0n, out: 0n, cr: 0n, cw: 0n, uncl: 0n };
+    compMap[canon] = cur;
+  }
+  cur.tot = addDerived20(cur.tot, tot, 'comp_tot');
+  cur.inp = addDerived20(cur.inp, inp, 'comp_inp');
+  cur.out = addDerived20(cur.out, out, 'comp_out');
+  cur.cr = addDerived20(cur.cr, cr, 'comp_cr');
+  cur.cw = addDerived20(cur.cw, cw, 'comp_cw');
+  cur.uncl = addDerived20(cur.uncl, uncl, 'comp_uncl');
+}
+
+function extractCompFromDailyRow(row, getWireSource = null) {
+  const compMap = Object.create(null);
+  let anyEntryComp = false;
+  const pm = row && typeof row === 'object' ? row.perModel : null;
+  if (!pm || typeof pm !== 'object' || Array.isArray(pm)) {
+    return { hasComponents: false, m: Object.create(null) };
+  }
+  const parseTokSafe = (obj, key) => {
+    const v = getWireSource ? obj[key] : Math.round(Number(obj[key] || 0));
+    return parseWireTokenBigInt(getWireSource ? getWireSource(obj, key) : undefined, v);
+  };
+  const parseTokOpt = (obj, key) => {
+    if (getWireSource) {
+      return parseWireTokenBigInt(getWireSource(obj, key), obj[key]);
+    }
+    try {
+      return parseWireTokenBigInt(undefined, Math.round(Number(obj[key] || 0)));
+    } catch (_) {
+      return 0n;
+    }
+  };
+  for (const [rawKey, rawVal] of Object.entries(pm)) {
+    const canon = sanitizeModelName(rawKey);
+    let tot = 0n;
+    let inp = 0n;
+    let out = 0n;
+    let cr = 0n;
+    let cw = 0n;
+    let uncl = 0n;
+    let hasEntryComp = false;
+    if (typeof rawVal === 'number') {
+      try {
+        tot = parseTokSafe(pm, rawKey);
+      } catch (_) { continue; }
+      if (tot <= 0n) continue;
+      uncl = tot;
+    } else if (rawVal && typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+      const tKey = Object.hasOwn(rawVal, 'totalTokens') ? 'totalTokens' : 'tokens';
+      if (Object.hasOwn(rawVal, tKey)) {
+        try {
+          tot = parseTokSafe(rawVal, tKey);
+        } catch (_) { tot = 0n; }
+      }
+      if (tot <= 0n) continue;
+      const hasCr = Object.hasOwn(rawVal, 'cacheReadTokens') && rawVal.cacheReadTokens !== undefined && rawVal.cacheReadTokens !== null;
+      const hasCw = Object.hasOwn(rawVal, 'cacheWriteTokens') && rawVal.cacheWriteTokens !== undefined && rawVal.cacheWriteTokens !== null;
+      const hasOut = Object.hasOwn(rawVal, 'outputTokens') && rawVal.outputTokens !== undefined && rawVal.outputTokens !== null;
+      const hasUncl = Object.hasOwn(rawVal, 'unclassifiedTokens') && rawVal.unclassifiedTokens !== undefined && rawVal.unclassifiedTokens !== null;
+      cr = hasCr ? parseTokOpt(rawVal, 'cacheReadTokens') : 0n;
+      cw = hasCw ? parseTokOpt(rawVal, 'cacheWriteTokens') : 0n;
+      out = hasOut ? parseTokOpt(rawVal, 'outputTokens') : 0n;
+      hasEntryComp = hasCr || hasCw || hasOut || hasUncl || row.tokenComponentsAvailable === true || rawVal.tokenComponentsAvailable === true;
+      if (cr + cw + out > tot) {
+        cr = 0n;
+        cw = 0n;
+        out = 0n;
+        uncl = tot;
+        inp = 0n;
+      } else {
+        const rem = tot - cr - cw - out;
+        if (hasUncl) {
+          const uRaw = parseTokOpt(rawVal, 'unclassifiedTokens');
+          uncl = uRaw > rem ? rem : uRaw;
+        } else if (hasEntryComp) {
+          uncl = 0n;
+        } else {
+          uncl = rem;
+        }
+        inp = rem - uncl;
+      }
+    } else {
+      continue;
+    }
+    if (hasEntryComp) anyEntryComp = true;
+    addCompBucket(compMap, canon, tot, inp, out, cr, cw, uncl);
+  }
+  return {
+    hasComponents: anyEntryComp,
+    m: foldModelComponentsToCap(compMap, 32)
+  };
+}
+
+function extractCompFromPeriod(srcPeriod, getWireSource = null) {
+  const compMap = Object.create(null);
+  if (!srcPeriod || typeof srcPeriod !== 'object' || Array.isArray(srcPeriod)) {
+    return { hasComponents: false, m: Object.create(null) };
+  }
+  const models = srcPeriod.models;
+  if (!models || typeof models !== 'object' || Array.isArray(models)) {
+    return { hasComponents: false, m: Object.create(null) };
+  }
+  const mcr = srcPeriod.modelCacheReads && typeof srcPeriod.modelCacheReads === 'object' && !Array.isArray(srcPeriod.modelCacheReads) ? srcPeriod.modelCacheReads : null;
+  const mcw = srcPeriod.modelCacheWrites && typeof srcPeriod.modelCacheWrites === 'object' && !Array.isArray(srcPeriod.modelCacheWrites) ? srcPeriod.modelCacheWrites : null;
+  const mo = srcPeriod.modelOutputs && typeof srcPeriod.modelOutputs === 'object' && !Array.isArray(srcPeriod.modelOutputs) ? srcPeriod.modelOutputs : null;
+  const mu = srcPeriod.modelUnclassifiedTokens && typeof srcPeriod.modelUnclassifiedTokens === 'object' && !Array.isArray(srcPeriod.modelUnclassifiedTokens) ? srcPeriod.modelUnclassifiedTokens : null;
+  const hasPeriodComp = srcPeriod.capabilities?.tokenComponents === true
+    || Boolean(mcr && Object.keys(mcr).length > 0)
+    || Boolean(mcw && Object.keys(mcw).length > 0)
+    || Boolean(mo && Object.keys(mo).length > 0)
+    || Boolean(mu && Object.keys(mu).length > 0);
+
+  const parseTokModel = (obj, key) => {
+    if (getWireSource) {
+      return parseWireTokenBigInt(getWireSource(obj, key), obj[key]);
+    }
+    try {
+      return parseWireTokenBigInt(undefined, Math.round(Number(obj[key] || 0)));
+    } catch (_) {
+      return 0n;
+    }
+  };
+  const parseTokOpt = (obj, key) => {
+    if (getWireSource) {
+      return parseWireTokenBigInt(getWireSource(obj, key), obj[key]);
+    }
+    try {
+      return parseWireTokenBigInt(undefined, Math.round(Number(obj[key] || 0)));
+    } catch (_) {
+      return 0n;
+    }
+  };
+
+  for (const rawKey of Object.keys(models)) {
+    if (!Object.hasOwn(models, rawKey)) continue;
+    const tot = parseTokModel(models, rawKey);
+    if (tot <= 0n) continue;
+    const cr = (mcr && Object.hasOwn(mcr, rawKey) && mcr[rawKey] !== undefined && mcr[rawKey] !== null) ? parseTokOpt(mcr, rawKey) : 0n;
+    const cw = (mcw && Object.hasOwn(mcw, rawKey) && mcw[rawKey] !== undefined && mcw[rawKey] !== null) ? parseTokOpt(mcw, rawKey) : 0n;
+    const out = (mo && Object.hasOwn(mo, rawKey) && mo[rawKey] !== undefined && mo[rawKey] !== null) ? parseTokOpt(mo, rawKey) : 0n;
+    const hasUncl = Boolean(mu && Object.hasOwn(mu, rawKey) && mu[rawKey] !== undefined && mu[rawKey] !== null);
+    let inp = 0n;
+    let uncl = 0n;
+    let effCr = cr;
+    let effCw = cw;
+    let effOut = out;
+    if (effCr + effCw + effOut > tot) {
+      effCr = 0n;
+      effCw = 0n;
+      effOut = 0n;
+      uncl = tot;
+      inp = 0n;
+    } else {
+      const rem = tot - effCr - effCw - effOut;
+      if (hasUncl) {
+        const uRaw = parseTokOpt(mu, rawKey);
+        uncl = uRaw > rem ? rem : uRaw;
+      } else if (hasPeriodComp) {
+        uncl = 0n;
+      } else {
+        uncl = rem;
+      }
+      inp = rem - uncl;
+    }
+    const canon = sanitizeModelName(rawKey);
+    addCompBucket(compMap, canon, tot, inp, effOut, effCr, effCw, uncl);
+  }
+  return {
+    hasComponents: hasPeriodComp,
+    m: foldModelComponentsToCap(compMap, 32)
+  };
+}
+
+function toSafeJsonInt(bigVal) {
+  return bigVal <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(bigVal) : bigVal.toString();
+}
+
+function projectDevicesToUsageSummary(devices, { startDate, endDate }) {
+  const dateKeys = [];
+  if (isValidDateKey(startDate) && isValidDateKey(endDate) && startDate <= endDate) {
+    for (let dk = startDate; dk <= endDate && dateKeys.length < 366; dk = addDaysToDateKey(dk, 1)) {
+      dateKeys.push(dk);
+    }
+  }
+  let userTotal = 0n;
+  const modelAcc = Object.create(null);
+  const addTuple = (modelKey, tot, inp, out, cr, cw, uncl) => {
+    if (tot <= 0n) return;
+    const canon = sanitizeModelName(modelKey);
+    let cur = modelAcc[canon];
+    if (!cur) {
+      cur = { tot: 0n, inp: 0n, out: 0n, cr: 0n, cw: 0n, uncl: 0n };
+      modelAcc[canon] = cur;
+    }
+    cur.tot += tot;
+    cur.inp += inp;
+    cur.out += out;
+    cur.cr += cr;
+    cur.cw += cw;
+    cur.uncl += uncl;
+  };
+
+  for (const dev of (Array.isArray(devices) ? devices : [])) {
+    if (!dev || typeof dev !== 'object') continue;
+    const rawTk = dev.periodWindows?.todayKey;
+    const devTodayKey = isValidDateKey(rawTk)
+      ? rawTk
+      : resolveFallbackCalendarKeysFromTimestamp(dev.usageUpdatedAt).todayKey;
+    const liveTodayObj = (isValidDateKey(devTodayKey) && dev.periods?.today && typeof dev.periods.today === 'object')
+      ? dev.periods.today
+      : null;
+    const liveTodayT = liveTodayObj ? BigInt(liveTodayObj.totalTokens || '0') : 0n;
+
+    for (const dk of dateKeys) {
+      let dayTot = 0n;
+      let tupleMap = null;
+      let fallbackModelsOnlyMap = null;
+
+      if (liveTodayObj && dk === devTodayKey) {
+        const histRow = dev.daily?.[dk] || null;
+        const histT = histRow ? BigInt(histRow.t || '0') : 0n;
+        if (!histRow || liveTodayT >= histT) {
+          dayTot = liveTodayT;
+          if (dev.rawTodayComp?.m && Object.keys(dev.rawTodayComp.m).length > 0) {
+            tupleMap = dev.rawTodayComp.m;
+          } else if (liveTodayObj.models && Object.keys(liveTodayObj.models).length > 0) {
+            fallbackModelsOnlyMap = liveTodayObj.models;
+          }
+        } else {
+          dayTot = histT;
+          if (dev.compDays?.[dk]?.m && Object.keys(dev.compDays[dk].m).length > 0) {
+            tupleMap = dev.compDays[dk].m;
+          } else if (dev.weekDays?.[dk]?.m && Object.keys(dev.weekDays[dk].m).length > 0) {
+            fallbackModelsOnlyMap = dev.weekDays[dk].m;
+          }
+        }
+      } else {
+        const histRow = dev.daily?.[dk] || null;
+        const compRow = dev.compDays?.[dk] || null;
+        if (!histRow && !compRow) continue;
+        dayTot = histRow ? BigInt(histRow.t || '0') : BigInt(compRow.t || '0');
+        if (compRow?.m && Object.keys(compRow.m).length > 0) {
+          tupleMap = compRow.m;
+        } else if (dev.weekDays?.[dk]?.m && Object.keys(dev.weekDays[dk].m).length > 0) {
+          fallbackModelsOnlyMap = dev.weekDays[dk].m;
+        }
+      }
+
+      let dayModelSum = 0n;
+      if (tupleMap) {
+        for (const [mKey, arr] of Object.entries(tupleMap)) {
+          if (!Array.isArray(arr) || arr.length !== 6) continue;
+          try {
+            const tot = BigInt(arr[0] || '0');
+            if (tot <= 0n) continue;
+            let inp = BigInt(arr[1] || '0');
+            let out = BigInt(arr[2] || '0');
+            let cr = BigInt(arr[3] || '0');
+            let cw = BigInt(arr[4] || '0');
+            let uncl = BigInt(arr[5] || '0');
+            if (inp < 0n || out < 0n || cr < 0n || cw < 0n || uncl < 0n || (inp + out + cr + cw + uncl) !== tot) {
+              inp = 0n;
+              out = 0n;
+              cr = 0n;
+              cw = 0n;
+              uncl = tot;
+            }
+            addTuple(mKey, tot, inp, out, cr, cw, uncl);
+            dayModelSum += tot;
+          } catch (_) {}
+        }
+      } else if (fallbackModelsOnlyMap) {
+        for (const [mKey, valS] of Object.entries(fallbackModelsOnlyMap)) {
+          try {
+            const tot = BigInt(valS || '0');
+            if (tot <= 0n) continue;
+            addTuple(mKey, tot, 0n, 0n, 0n, 0n, tot);
+            dayModelSum += tot;
+          } catch (_) {}
+        }
+      }
+
+      if (dayTot > dayModelSum) {
+        const rem = dayTot - dayModelSum;
+        addTuple('Other', rem, 0n, 0n, 0n, 0n, rem);
+        userTotal += dayTot;
+      } else {
+        userTotal += dayModelSum;
+      }
+    }
+  }
+
+  const models = Object.entries(modelAcc)
+    .filter(([, v]) => v.tot > 0n)
+    .sort((a, b) => (b[1].tot > a[1].tot ? 1 : b[1].tot < a[1].tot ? -1 : a[0].localeCompare(b[0])))
+    .map(([model, v]) => ({
+      model,
+      provider: classifyModelProvider(model),
+      input_tokens: toSafeJsonInt(v.inp),
+      output_tokens: toSafeJsonInt(v.out),
+      cache_read_tokens: toSafeJsonInt(v.cr),
+      cache_write_tokens: toSafeJsonInt(v.cw),
+      unclassified_tokens: toSafeJsonInt(v.uncl),
+      total_tokens: toSafeJsonInt(v.tot)
+    }));
+
+  return {
+    total_tokens: toSafeJsonInt(userTotal),
+    totalTokensBigInt: userTotal,
+    models
+  };
+}
+
 function isValidDateKey(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const y = Number(value.slice(0, 4));
@@ -462,6 +880,7 @@ function extractSanitizedDevicesFromHub(hubDevices, { modelAliasesSetting = null
     const weekDays = Object.create(null);
     const weekModels = Object.create(null);
     const months = Object.create(null);
+    const compDays = Object.create(null);
     const rawDailyByDate = Object.create(null);
     let historyState = 'omitted';
     if (dev.history && typeof dev.history === 'object') {
@@ -503,6 +922,12 @@ function extractSanitizedDevicesFromHub(hubDevices, { modelAliasesSetting = null
         const pm = getDailyPerModel(dk);
         if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
           weekDays[dk] = { t: daily[dk].t, c: daily[dk].c, m: pm.m, mc: pm.mc };
+        }
+      }
+      for (const dk of sortedRawDates.slice(-92)) {
+        const dc = extractCompFromDailyRow(rawDailyByDate[dk], null);
+        if (Object.keys(dc.m).length > 0) {
+          compDays[dk] = { t: daily[dk].t, m: dc.m };
         }
       }
 
@@ -602,7 +1027,7 @@ function extractSanitizedDevicesFromHub(hubDevices, { modelAliasesSetting = null
       }
     }
 
-    out.push({
+    const sanDev = {
       lastReceivedAt: typeof dev.receivedAt === 'string' ? dev.receivedAt : usageUpdatedAt,
       usageUpdatedAt,
       periodWindows: {
@@ -615,7 +1040,15 @@ function extractSanitizedDevicesFromHub(hubDevices, { modelAliasesSetting = null
       weekDays,
       weekModels,
       months
-    });
+    };
+    const todayComp = extractCompFromPeriod(dev.periods?.today || dev.today || null, null);
+    if (Object.keys(todayComp.m).length > 0) {
+      sanDev.rawTodayComp = { t: periods.today.totalTokens, m: todayComp.m };
+    }
+    if (Object.keys(compDays).length > 0) {
+      sanDev.compDays = compDays;
+    }
+    out.push(sanDev);
   }
   return out;
 }
@@ -1140,6 +1573,12 @@ module.exports = {
   getIsoWeekStartKey,
   addDaysToDateKey,
   addMonthsToMonthKey,
+  classifyModelProvider,
+  formatShanghaiIsoTimestamp,
+  extractCompFromDailyRow,
+  extractCompFromPeriod,
+  foldModelComponentsToCap,
+  projectDevicesToUsageSummary,
   extractPerModelFromDailyRow,
   isValidDateKey,
   isValidMonthKey,

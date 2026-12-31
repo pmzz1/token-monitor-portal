@@ -17,7 +17,7 @@ const { acquireInstanceLock } = require('../src/instanceLock');
 const { reconcileRestoredData } = require('../src/backupCoordinator');
 const { canonicalizePng, makeChunk, PNG_SIG } = require('../src/avatarWorker');
 const { parseWireTokenBigInt, parseWireUsdToMicroBigInt, formatMicroUsdExact } = require('../src/wireNumbers');
-const { getShanghaiCalendarKeys, sanitizeModelName, extractSanitizedDevicesFromHub } = require('../src/sanitizer');
+const { getShanghaiCalendarKeys, sanitizeModelName, extractSanitizedDevicesFromHub, addDaysToDateKey } = require('../src/sanitizer');
 const { FULL_TENANT_MAX_BYTES } = require('../src/tenantManager');
 
 const ORIGIN = 'https://token.example.com';
@@ -4852,4 +4852,496 @@ test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/aut
   assert.ok(collectTxt(byId.get('raffleResultCard')).includes('跨年大奖'), 'Official proof contains public passphrase seed');
   await byId.get('copyRaffleTextBtn').click();
   assert.ok(copied.includes('跨年算力欧皇喜报') && copied.includes(liveDraw.winner.nickname) && copied.includes('跨年大奖'), 'Copied raffle announcement contains winner and seed');
+});
+
+// =========================================================================
+// SUITE 21: v2.54 GET /api/v1/usage/summary — exact per-model token components,
+// unaliased owner models, cold full tenant cache, ETag/304, gzip, rate limit & closed logs
+// =========================================================================
+test('Suite 21: v2.54 GET /api/v1/usage/summary per-model components, unaliased models, cold cache & HTTP contract', async () => {
+  const { parseGraphResult } = require('../vendored/src/shared/history');
+  const h = await setupHarness();
+  try {
+    const admin = await h.adminLogin();
+    const inv = await h.createInvite(admin, { maxUses: 10 });
+    const cal = getShanghaiCalendarKeys(Date.now());
+    const yKey = addDaysToDateKey(cal.todayKey, -1);
+    const twoDaysAgoKey = addDaysToDateKey(cal.todayKey, -2);
+    const oldOutOfRangeKey = addDaysToDateKey(cal.todayKey, -35);
+    const nowIso = new Date().toISOString();
+
+    const registerUser = async (nickname, enableFullSync) => {
+      const reg = await httpReq({
+        port: h.port,
+        method: 'POST',
+        path: '/portal/api/register',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname, inviteCode: inv.code, enableFullSync })
+      });
+      assert.equal(reg.status, 201, `register ${nickname}`);
+      return reg.json;
+    };
+
+    // 1. Register AndrewLu (full), KelvinFree (full), 阿姨洗铁路 (minimal), HiddenGuy (hidden), Legacy0108 (legacy minimal)
+    const andrew = await registerUser('AndrewLu', true);
+    const kelvin = await registerUser('KelvinFree', true);
+    const auntie = await registerUser('阿姨洗铁路', false);
+    const hidden = await registerUser('HiddenGuy', false);
+    const legacy = await registerUser('Legacy0108', false);
+
+    // Hide HiddenGuy from leaderboard
+    const hideRes = await httpReq({
+      port: h.port,
+      method: 'PATCH',
+      path: `/portal/api/admin/users/${hidden.userId}`,
+      headers: { 'content-type': 'application/json', origin: ORIGIN, cookie: admin.cookie, 'x-csrf-token': admin.csrf },
+      body: JSON.stringify({ showOnLeaderboard: false })
+    });
+    assert.equal(hideRes.status, 200);
+
+    // Verify disjoint reasoning folding from vendored history helper for antigravity/codex
+    const disjointBuilt = parseGraphResult({
+      contributions: [{
+        date: twoDaysAgoKey,
+        clients: [
+          {
+            client: 'antigravity',
+            modelId: 'gemini-4-carbon',
+            tokens: { input: 1000, output: 200, reasoning: 300, cacheRead: 500, cacheWrite: 0 },
+            cost: 0.5,
+            tokenComponentsAvailable: true
+          },
+          {
+            client: 'codex',
+            modelId: 'gpt-6.3-astra',
+            tokens: { input: 800, output: 150, reasoning: 250, cacheRead: 400, cacheWrite: 100 },
+            cost: 0.4,
+            tokenComponentsAvailable: true
+          }
+        ]
+      }]
+    });
+    const builtDayRow = disjointBuilt.contributions.find((d) => d.date === twoDaysAgoKey);
+    assert.ok(builtDayRow, 'vendored parseGraphResult produced twoDaysAgoKey');
+    // antigravity gemini-4-carbon: input=1000, output=200+300=500, cacheRead=500, total=2000
+    assert.equal(builtDayRow.perModel['gemini-4-carbon'].outputTokens, 500);
+    // codex gpt-6.3-astra: input=800, output=150+250=400, cacheRead=400, cacheWrite=100, total=1700
+    assert.equal(builtDayRow.perModel['gpt-6.3-astra'].outputTokens, 400);
+
+    // AndrewLu (full): live periods.today AHEAD of history.daily[today], plus disjoint reasoning day in history
+    const andrewIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${andrew.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'andrew-win',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 10000,
+            costUsd: 1.5,
+            capabilities: { tokenComponents: true },
+            models: { 'claude-opus-5-5': 6000, 'deepseek-v4': 4000 },
+            modelCosts: { 'claude-opus-5-5': 1.0, 'deepseek-v4': 0.5 },
+            modelOutputs: { 'claude-opus-5-5': 1000, 'deepseek-v4': 500 },
+            modelCacheReads: { 'claude-opus-5-5': 2000, 'deepseek-v4': 1000 },
+            modelCacheWrites: { 'claude-opus-5-5': 500, 'deepseek-v4': 0 }
+          },
+          month: { totalTokens: 13700, costUsd: 2.4, models: { 'claude-opus-5-5': 6000, 'deepseek-v4': 4000, 'gemini-4-carbon': 2000, 'gpt-6.3-astra': 1700 } },
+          allTime: { totalTokens: 63700, costUsd: 5.0, models: { 'claude-opus-5-5': 56000, 'deepseek-v4': 4000, 'gemini-4-carbon': 2000, 'gpt-6.3-astra': 1700 } }
+        },
+        history: {
+          daily: [
+            // Out of 30-day window (must be excluded)
+            { date: oldOutOfRangeKey, totalTokens: 50000, costUsd: 2.6, tokenComponentsAvailable: true, perModel: { 'claude-opus-5-5': { tokens: 50000, outputTokens: 5000, cacheReadTokens: 10000, cacheWriteTokens: 0 } } },
+            // Disjoint reasoning day
+            builtDayRow,
+            // Stale today in history (lower than live periods.today -> live periods.today must win!)
+            { date: cal.todayKey, totalTokens: 1000, costUsd: 0.1, tokenComponentsAvailable: true, perModel: { 'claude-opus-5-5': { tokens: 1000, outputTokens: 100, cacheReadTokens: 200, cacheWriteTokens: 0 } } }
+          ],
+          summary: { activeDays: 3, activeDaysComplete: true }
+        }
+      })
+    });
+    assert.equal(andrewIngest.status, 200);
+
+    // KelvinFree (full): yesterday + today
+    const kelvinIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${kelvin.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'kelvin-mac',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 5000,
+            costUsd: 0.8,
+            capabilities: { tokenComponents: true },
+            models: { 'gemini-4-carbon': 5000 },
+            modelOutputs: { 'gemini-4-carbon': 800 },
+            modelCacheReads: { 'gemini-4-carbon': 1200 },
+            modelCacheWrites: { 'gemini-4-carbon': 300 }
+          },
+          month: { totalTokens: 8000, costUsd: 1.2, models: { 'gemini-4-carbon': 8000 } },
+          allTime: { totalTokens: 8000, costUsd: 1.2, models: { 'gemini-4-carbon': 8000 } }
+        },
+        history: {
+          daily: [
+            {
+              date: yKey,
+              totalTokens: 3000,
+              costUsd: 0.4,
+              tokenComponentsAvailable: true,
+              perModel: { 'gemini-4-carbon': { tokens: 3000, outputTokens: 500, cacheReadTokens: 1000, cacheWriteTokens: 100 } }
+            }
+          ],
+          summary: { activeDays: 1, activeDaysComplete: true }
+        }
+      })
+    });
+    assert.equal(kelvinIngest.status, 200);
+
+    // 阿姨洗铁路 (minimal with modern token components + history)
+    const auntieIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${auntie.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'auntie-pc',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 4000,
+            costUsd: 0.5,
+            capabilities: { tokenComponents: true },
+            models: { 'gpt-6.3-astra': 4000 },
+            modelOutputs: { 'gpt-6.3-astra': 600 },
+            modelCacheReads: { 'gpt-6.3-astra': 1000 },
+            modelCacheWrites: { 'gpt-6.3-astra': 200 }
+          },
+          month: { totalTokens: 6000, costUsd: 0.7, models: { 'gpt-6.3-astra': 6000 } },
+          allTime: { totalTokens: 6000, costUsd: 0.7, models: { 'gpt-6.3-astra': 6000 } }
+        },
+        history: {
+          daily: [
+            {
+              date: yKey,
+              totalTokens: 2000,
+              costUsd: 0.2,
+              tokenComponentsAvailable: true,
+              perModel: { 'gpt-6.3-astra': { tokens: 2000, outputTokens: 300, cacheReadTokens: 500, cacheWriteTokens: 100 } }
+            }
+          ],
+          summary: { activeDays: 1, activeDaysComplete: true }
+        }
+      })
+    });
+    assert.equal(auntieIngest.status, 200);
+
+    // HiddenGuy (minimal, hidden)
+    const hiddenIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${hidden.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'hidden-pc',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: { totalTokens: 99999, costUsd: 9.9, models: { 'claude-opus-5-5': 99999 } },
+          month: { totalTokens: 99999, costUsd: 9.9, models: { 'claude-opus-5-5': 99999 } },
+          allTime: { totalTokens: 99999, costUsd: 9.9, models: { 'claude-opus-5-5': 99999 } }
+        }
+      })
+    });
+    assert.equal(hiddenIngest.status, 200);
+
+    // Legacy0108 (minimal, legacy daily row with NO component fields)
+    const legacyIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${legacy.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'legacy-pc',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: { totalTokens: 0, costUsd: 0, models: {} },
+          month: { totalTokens: 2500, costUsd: 0.3, models: { 'deepseek-v4': 2500 } },
+          allTime: { totalTokens: 2500, costUsd: 0.3, models: { 'deepseek-v4': 2500 } }
+        },
+        history: {
+          daily: [
+            { date: yKey, totalTokens: 2500, costUsd: 0.3, perModel: { 'deepseek-v4': { tokens: 2500, cost: 0.3 } } }
+          ],
+          summary: { activeDays: 1, activeDaysComplete: true }
+        }
+      })
+    });
+    assert.equal(legacyIngest.status, 200);
+
+    // Owner ingests two distinct Claude models + saves modelAliases collapsing BOTH into opus6.3
+    const ownerIngest = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'owner-box',
+        updatedAt: nowIso,
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 7000,
+            costUsd: 1.0,
+            capabilities: { tokenComponents: true },
+            models: { 'claude-haiku-5-5': 3000, 'claude-opus-5': 4000 },
+            modelCosts: { 'claude-haiku-5-5': 0.2, 'claude-opus-5': 0.8 },
+            modelOutputs: { 'claude-haiku-5-5': 400, 'claude-opus-5': 600 },
+            modelCacheReads: { 'claude-haiku-5-5': 1000, 'claude-opus-5': 1200 },
+            modelCacheWrites: { 'claude-haiku-5-5': 100, 'claude-opus-5': 200 }
+          },
+          month: { totalTokens: 7000, costUsd: 1.0, models: { 'claude-haiku-5-5': 3000, 'claude-opus-5': 4000 } },
+          allTime: { totalTokens: 7000, costUsd: 1.0, models: { 'claude-haiku-5-5': 3000, 'claude-opus-5': 4000 } }
+        }
+      })
+    });
+    assert.equal(ownerIngest.status, 200);
+
+    const putOwnerAliases = await httpReq({
+      port: h.port,
+      method: 'PUT',
+      path: '/api/sync/settings/modelAliases',
+      headers: { authorization: `Bearer ${OWNER_SECRET}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        baseRevision: 0,
+        value: {
+          modelAliases: { 'claude-haiku-5-5': 'opus6.3', 'claude-opus-5': 'opus6.3' },
+          modelAliasGrouping: 'off'
+        }
+      })
+    });
+    assert.equal(putOwnerAliases.status, 200);
+
+    const ownerNick = h.portal.db.getOwnerSettings().nickname;
+    await h.portal.snapshotEngine.scheduleRebuild('s21_initial');
+
+    // Stop BOTH full tenant Hubs to verify zero cold Hub wakeup from tenant_public_cache
+    await h.portal.fullTenantManager.stopTenant(andrew.userId);
+    await h.portal.fullTenantManager.stopTenant(kelvin.userId);
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 0, 'all full tenant Hubs stopped');
+
+    // Filtered query with mixed casing, whitespace trimming & Chinese UTF-8 username
+    const qUsers = encodeURIComponent('AndrewLu,kelvinfree, 阿姨洗铁路 ');
+    const sumRes = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?days=30&users=${qUsers}`
+    });
+    assert.equal(sumRes.status, 200);
+    assert.equal(h.portal.fullTenantManager.getActiveHubCount(), 0, 'summary did NOT wake cold full tenant Hubs');
+    assert.equal(sumRes.json.timezone, 'Asia/Shanghai');
+    assert.match(sumRes.json.generated_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00$/);
+    assert.deepEqual(sumRes.json.range, {
+      days: 30,
+      start_date: addDaysToDateKey(cal.todayKey, -29),
+      end_date: cal.todayKey
+    });
+    assert.deepEqual(sumRes.json.users.map((u) => u.username), ['AndrewLu', 'KelvinFree', '阿姨洗铁路']);
+
+    // Verify per-model math invariants for every returned user
+    for (const u of sumRes.json.users) {
+      const mSum = u.models.reduce((acc, m) => acc + m.total_tokens, 0);
+      assert.equal(mSum, u.total_tokens, `sum(models) === total_tokens for ${u.username}`);
+      for (const m of u.models) {
+        assert.equal(
+          m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens + m.unclassified_tokens,
+          m.total_tokens,
+          `component sum invariant for ${u.username}/${m.model}`
+        );
+      }
+    }
+
+    // Exact AndrewLu breakdown (live periods.today beat stale history.daily[today], oldOutOfRangeKey excluded, disjoint reasoning folded)
+    const andrewOut = sumRes.json.users[0];
+    assert.equal(andrewOut.total_tokens, 13700);
+    const byModel = new Map(andrewOut.models.map((m) => [m.model, m]));
+    assert.deepEqual(byModel.get('claude-opus-5-5'), {
+      model: 'claude-opus-5-5', provider: 'claude',
+      input_tokens: 2500, output_tokens: 1000, cache_read_tokens: 2000, cache_write_tokens: 500, unclassified_tokens: 0, total_tokens: 6000
+    });
+    assert.deepEqual(byModel.get('deepseek-v4'), {
+      model: 'deepseek-v4', provider: 'deepseek',
+      input_tokens: 2500, output_tokens: 500, cache_read_tokens: 1000, cache_write_tokens: 0, unclassified_tokens: 0, total_tokens: 4000
+    });
+    assert.deepEqual(byModel.get('gemini-4-carbon'), {
+      model: 'gemini-4-carbon', provider: 'gemini',
+      input_tokens: 1000, output_tokens: 500, cache_read_tokens: 500, cache_write_tokens: 0, unclassified_tokens: 0, total_tokens: 2000
+    });
+    assert.deepEqual(byModel.get('gpt-6.3-astra'), {
+      model: 'gpt-6.3-astra', provider: 'openai',
+      input_tokens: 800, output_tokens: 400, cache_read_tokens: 400, cache_write_tokens: 100, unclassified_tokens: 0, total_tokens: 1700
+    });
+
+    // Exact KelvinFree (5000 today + 3000 yesterday)
+    assert.deepEqual(sumRes.json.users[1].models, [{
+      model: 'gemini-4-carbon', provider: 'gemini',
+      input_tokens: 4100, output_tokens: 1300, cache_read_tokens: 2200, cache_write_tokens: 400, unclassified_tokens: 0, total_tokens: 8000
+    }]);
+
+    // Exact 阿姨洗铁路 (minimal store: 4000 today + 2000 yesterday)
+    assert.deepEqual(sumRes.json.users[2].models, [{
+      model: 'gpt-6.3-astra', provider: 'openai',
+      input_tokens: 3300, output_tokens: 900, cache_read_tokens: 1500, cache_write_tokens: 300, unclassified_tokens: 0, total_tokens: 6000
+    }]);
+
+    // Owner returns UNALIASED claude-haiku-5-5 and claude-opus-5 while leaderboard keeps opus6.3
+    const ownerSumRes = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?days=30&users=${encodeURIComponent(ownerNick)}`
+    });
+    assert.equal(ownerSumRes.status, 200);
+    assert.deepEqual(
+      ownerSumRes.json.users[0].models.map((m) => [m.model, m.provider, m.input_tokens, m.output_tokens, m.cache_read_tokens, m.cache_write_tokens, m.total_tokens]),
+      [
+        ['claude-opus-5', 'claude', 2000, 600, 1200, 200, 4000],
+        ['claude-haiku-5-5', 'claude', 1500, 400, 1000, 100, 3000]
+      ]
+    );
+    const lbRes = await httpReq({ port: h.port, path: '/portal/api/leaderboard' });
+    const lbOwner = lbRes.json.members.find((m) => m.id === 'owner');
+    assert.deepEqual(lbOwner.periods.today.models.map((m) => m.name), ['opus6.3'], 'leaderboard keeps aliased opus6.3');
+    assert.equal(Object.hasOwn(lbOwner, 'rawTodayComp'), false, 'leaderboard omits rawTodayComp');
+    assert.equal(Object.hasOwn(lbOwner, 'compDays'), false, 'leaderboard omits compDays');
+
+    // Omitting users returns all visible members sorted by total_tokens desc, excludes HiddenGuy, classifies Legacy0108 as unclassified
+    const allRes = await httpReq({ port: h.port, path: '/api/v1/usage/summary?days=30' });
+    assert.equal(allRes.status, 200);
+    assert.deepEqual(allRes.json.users.map((u) => u.username), ['AndrewLu', 'KelvinFree', ownerNick, '阿姨洗铁路', 'Legacy0108']);
+    const legacyOut = allRes.json.users.find((u) => u.username === 'Legacy0108');
+    assert.deepEqual(legacyOut.models, [{
+      model: 'deepseek-v4', provider: 'deepseek',
+      input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, unclassified_tokens: 2500, total_tokens: 2500
+    }]);
+
+    // Explicit start_date & end_date query (yesterday only)
+    const expRes = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?start_date=${yKey}&end_date=${yKey}&users=${encodeURIComponent('KelvinFree,阿姨洗铁路')}`
+    });
+    assert.equal(expRes.status, 200);
+    assert.deepEqual(expRes.json.range, { days: 1, start_date: yKey, end_date: yKey });
+    assert.deepEqual(expRes.json.users.map((u) => [u.username, u.total_tokens]), [['KelvinFree', 3000], ['阿姨洗铁路', 2000]]);
+
+    // ETag / 304, gzip, HEAD
+    const etag = sumRes.headers.etag;
+    assert.ok(etag && etag.startsWith('"us1-'));
+    const res304 = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?days=30&users=${qUsers}`,
+      headers: { 'if-none-match': etag }
+    });
+    assert.equal(res304.status, 304);
+
+    const gzRes = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?days=30&users=${qUsers}`,
+      headers: { 'accept-encoding': 'gzip' }
+    });
+    assert.equal(gzRes.status, 200);
+    assert.equal(gzRes.headers['content-encoding'], 'gzip');
+    assert.equal(zlib.gunzipSync(gzRes.rawBuf).toString('utf8'), sumRes.text);
+
+    const headRes = await httpReq({
+      port: h.port,
+      method: 'HEAD',
+      path: `/api/v1/usage/summary?days=30&users=${qUsers}`
+    });
+    assert.equal(headRes.status, 200);
+    assert.equal(headRes.rawBuf.byteLength, 0);
+    assert.equal(headRes.headers.etag, etag);
+
+    // Immediate ETag invalidation & fresh data inside coalesce window right after ingest (without manual scheduleRebuild)
+    const auntieUpdate = await httpReq({
+      port: h.port,
+      method: 'POST',
+      path: '/api/ingest',
+      headers: { authorization: `Bearer ${auntie.key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        deviceId: 'auntie-pc',
+        updatedAt: new Date().toISOString(),
+        periodWindows: { today: { key: cal.todayKey }, month: { key: cal.monthKey } },
+        periods: {
+          today: {
+            totalTokens: 4500,
+            costUsd: 0.6,
+            capabilities: { tokenComponents: true },
+            models: { 'gpt-6.3-astra': 4500 },
+            modelOutputs: { 'gpt-6.3-astra': 700 },
+            modelCacheReads: { 'gpt-6.3-astra': 1100 },
+            modelCacheWrites: { 'gpt-6.3-astra': 200 }
+          },
+          month: { totalTokens: 6500, costUsd: 0.8, models: { 'gpt-6.3-astra': 6500 } },
+          allTime: { totalTokens: 6500, costUsd: 0.8, models: { 'gpt-6.3-astra': 6500 } }
+        }
+      })
+    });
+    assert.equal(auntieUpdate.status, 200);
+    const freshAfterIngest = await httpReq({
+      port: h.port,
+      path: `/api/v1/usage/summary?days=30&users=${qUsers}`,
+      headers: { 'if-none-match': etag }
+    });
+    assert.equal(freshAfterIngest.status, 200, 'stale ETag must not return 304 inside coalesce window');
+    assert.notEqual(freshAfterIngest.headers.etag, etag, 'ETag rotated immediately on member dataGen bump');
+    assert.equal(freshAfterIngest.json.users[2].total_tokens, 6500, 'fresh total_tokens served immediately');
+
+    // 400 validation errors & 405 method check
+    for (const badPath of [
+      '/api/v1/usage/summary?days=0',
+      '/api/v1/usage/summary?days=91',
+      '/api/v1/usage/summary?days=abc',
+      `/api/v1/usage/summary?start_date=${yKey}`,
+      `/api/v1/usage/summary?start_date=${cal.todayKey}&end_date=${yKey}`,
+      `/api/v1/usage/summary?start_date=${yKey}&end_date=${cal.todayKey}&days=5`
+    ]) {
+      const bad = await httpReq({ port: h.port, path: badPath });
+      assert.equal(bad.status, 400, `expected 400 for ${badPath}`);
+    }
+    const postRes = await httpReq({ port: h.port, method: 'POST', path: '/api/v1/usage/summary' });
+    assert.equal(postRes.status, 405);
+    assert.equal(postRes.headers.allow, 'GET, HEAD');
+
+    // Route label & closed log privacy (no query string or nicknames leaked)
+    assert.equal(classifyRouteLabel('/api/v1/usage/summary'), 'api_v1_usage_summary');
+    const summaryLogs = h.logs.filter((line) => line.includes('api_v1_usage_summary'));
+    assert.ok(summaryLogs.length > 0);
+    for (const line of summaryLogs) {
+      assert.equal(line.includes('AndrewLu'), false, 'nickname not leaked in logs');
+      assert.equal(line.includes('阿姨洗铁路'), false, 'UTF-8 nickname not leaked in logs');
+      assert.equal(line.includes('days='), false, 'query string not leaked in logs');
+    }
+
+    // 429 rate limit after 60 req/min from same IP
+    let hit429 = false;
+    for (let i = 0; i < 65; i += 1) {
+      const r = await httpReq({ port: h.port, path: '/api/v1/usage/summary?days=1' });
+      if (r.status === 429) {
+        hit429 = true;
+        assert.ok(Number(r.headers['retry-after']) >= 1);
+        break;
+      }
+    }
+    assert.equal(hit429, true, 'rate limiter returns 429 after 60 req/min');
+  } finally {
+    await h.teardown();
+  }
 });

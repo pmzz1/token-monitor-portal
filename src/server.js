@@ -11,7 +11,14 @@ const { loadConfig, ipMatchesCidr, normalizeRemoteIp } = require('./config');
 const { acquireInstanceLock } = require('./instanceLock');
 const { PortalDatabase, CURRENT_CONSENT_NOTICE_VERSION, APPROVED_AVATAR_COLORS, sha256Hex } = require('./db');
 const { BoundedRateLimiter } = require('./rateLimit');
-const { normalizeAndValidateNickname, validateAvatarColor, extractSanitizedDevicesFromHub } = require('./sanitizer');
+const {
+  normalizeAndValidateNickname,
+  validateAvatarColor,
+  extractSanitizedDevicesFromHub,
+  getShanghaiCalendarKeys,
+  addDaysToDateKey,
+  isValidDateKey
+} = require('./sanitizer');
 const { MinimalTenantStore } = require('./minimalStore');
 const { AvatarService, MAX_AVATAR_BYTES, BODY_READ_TIMEOUT_MS, AVATAR_ID_RE } = require('./avatar');
 const { FullTenantManager } = require('./tenantManager');
@@ -46,6 +53,7 @@ function classifyRouteLabel(pathname) {
   if (pathname === '/app.js' || pathname === '/cast.js' || pathname === '/hits.js') return 'static_js';
   if (CAST_ASSET_RE.test(pathname)) return 'static_cast_asset';
   if (pathname === '/favicon.svg' || pathname === '/favicon.png' || pathname === '/favicon.ico') return 'static_icon';
+  if (pathname === '/api/v1/usage/summary') return 'api_v1_usage_summary';
   if (pathname === '/api/health') return 'api_health';
   if (pathname === '/api/ingest') return 'api_ingest';
   if (pathname === '/api/ingest/delta') return 'api_ingest_delta';
@@ -343,6 +351,125 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     });
     if (req.method === 'HEAD') res.end();
     else res.end(buf);
+  }
+
+  async function handleUsageSummaryApi(req, res, urlObj, clientIp) {
+    const method = req.method || 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      return sendJson(res, 405, { error: 'method_not_allowed' }, { allow: 'GET, HEAD' });
+    }
+    const lim = rateLimiter.check(`usage_summary:${clientIp}`, 60, 60_000);
+    if (!lim.allowed) {
+      return sendJson(res, 429, { error: 'rate_limited' }, { 'retry-after': String(lim.retryAfterSec) });
+    }
+
+    const startVals = urlObj.searchParams.getAll('start_date');
+    const endVals = urlObj.searchParams.getAll('end_date');
+    const daysVals = urlObj.searchParams.getAll('days');
+    if (startVals.length > 1 || endVals.length > 1 || daysVals.length > 1) {
+      return sendJson(res, 400, { error: 'invalid_range' });
+    }
+
+    const hasStart = startVals.length === 1;
+    const hasEnd = endVals.length === 1;
+    const hasDays = daysVals.length === 1;
+    if (hasStart !== hasEnd) {
+      return sendJson(res, 400, { error: 'invalid_range' });
+    }
+
+    const shanghaiToday = getShanghaiCalendarKeys(snapshotEngine.nowFn()).todayKey;
+    let startDate;
+    let endDate;
+    let days;
+    if (hasStart && hasEnd) {
+      startDate = String(startVals[0] || '').trim();
+      endDate = String(endVals[0] || '').trim();
+      if (!isValidDateKey(startDate) || !isValidDateKey(endDate) || startDate > endDate || endDate > shanghaiToday) {
+        return sendJson(res, 400, { error: 'invalid_range' });
+      }
+      days = Math.round((Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86400000) + 1;
+      if (!Number.isInteger(days) || days < 1 || days > 90) {
+        return sendJson(res, 400, { error: 'invalid_range' });
+      }
+      if (hasDays) {
+        const rawD = String(daysVals[0] || '').trim();
+        if (!/^\d+$/.test(rawD) || Number(rawD) !== days) {
+          return sendJson(res, 400, { error: 'invalid_range' });
+        }
+      }
+    } else {
+      const rawD = hasDays ? String(daysVals[0] || '').trim() : '30';
+      if (!/^\d+$/.test(rawD)) {
+        return sendJson(res, 400, { error: 'invalid_range' });
+      }
+      days = Number(rawD);
+      if (!Number.isInteger(days) || days < 1 || days > 90) {
+        return sendJson(res, 400, { error: 'invalid_range' });
+      }
+      endDate = shanghaiToday;
+      startDate = addDaysToDateKey(shanghaiToday, -(days - 1));
+    }
+
+    let requestedUsers = null;
+    if (urlObj.searchParams.has('users')) {
+      const rawUsersJoined = urlObj.searchParams.getAll('users').join(',');
+      if (rawUsersJoined.length > 2048) {
+        return sendJson(res, 400, { error: 'invalid_users_filter' });
+      }
+      const items = rawUsersJoined.split(',').map((s) => s.trim()).filter(Boolean);
+      if (items.length > 100 || items.some((item) => item.length > 64)) {
+        return sendJson(res, 400, { error: 'invalid_users_filter' });
+      }
+      requestedUsers = items.length > 0 ? items : null;
+    }
+
+    const ae = String(req.headers['accept-encoding'] || '').toLowerCase();
+    const wantGzip = ae.includes('gzip');
+    const result = await snapshotEngine.getUsageSummaryResponse({
+      startDate,
+      endDate,
+      days,
+      requestedUsers,
+      needGzip: wantGzip
+    });
+    if (!result) {
+      return sendJson(res, 503, { error: 'snapshot_unavailable' });
+    }
+    if (ifNoneMatchMatches(req.headers['if-none-match'], result.etag)) {
+      res.writeHead(304, {
+        etag: result.etag,
+        vary: 'Accept-Encoding',
+        'cache-control': 'private, no-cache, must-revalidate',
+        'x-content-type-options': 'nosniff'
+      });
+      res.end();
+      return;
+    }
+    if (wantGzip && result.gzip) {
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-encoding': 'gzip',
+        etag: result.etag,
+        vary: 'Accept-Encoding',
+        'cache-control': 'private, no-cache, must-revalidate',
+        'x-content-type-options': 'nosniff',
+        'content-length': String(result.gzip.byteLength)
+      });
+      if (method === 'HEAD') res.end();
+      else res.end(result.gzip);
+      return;
+    }
+    const bodyBuf = Buffer.from(result.json, 'utf8');
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      etag: result.etag,
+      vary: 'Accept-Encoding',
+      'cache-control': 'private, no-cache, must-revalidate',
+      'x-content-type-options': 'nosniff',
+      'content-length': String(bodyBuf.byteLength)
+    });
+    if (method === 'HEAD') res.end();
+    else res.end(bodyBuf);
   }
 
   async function handlePortalAvatarRoute(req, res, pathname) {
@@ -1219,6 +1346,10 @@ async function createPortalServer(configOverrides = {}, { testHooks = null, logg
     const clientIp = resolveClientIp(req, config.trustedIngressCidrs);
 
     (async () => {
+      if (pathname === '/api/v1/usage/summary') {
+        await handleUsageSummaryApi(req, res, urlObj, clientIp);
+        return;
+      }
       if (pathname.startsWith('/api/')) {
         await gateway.handleApiRequest(req, res, urlObj, clientIp);
         return;

@@ -6,9 +6,11 @@ const zlib = require('node:zlib');
 const { URL } = require('node:url');
 const {
   getShanghaiCalendarKeys,
+  formatShanghaiIsoTimestamp,
   extractSanitizedDevicesFromHub,
   countOnlineSanitizedDevices,
   projectSanitizedDevicesToPublic,
+  projectDevicesToUsageSummary,
   foldModelsToCap
 } = require('./sanitizer');
 const { formatMicroUsdExact } = require('./wireNumbers');
@@ -54,6 +56,7 @@ class SnapshotEngine {
 
     // Per-member public projection cache: memberId -> { key, proj, closedHistorySliceJson }
     this.memberProjectionCache = new Map();
+    this.usageSummaryCache = new Map();
 
     this.publishedBundle = null;
     this.publishedSnapshot = null;
@@ -105,6 +108,7 @@ class SnapshotEngine {
       this.coalesceTimer = null;
     }
     this.memberProjectionCache.clear();
+    this.usageSummaryCache.clear();
     const owner = this.db.getOwnerSettings();
     if (!owner.showOnLeaderboard) {
       // Immediately purge cached/degraded Owner data on hide!
@@ -643,6 +647,7 @@ class SnapshotEngine {
       gzip: null,
       liveHash
     };
+    const prevLiveHash = this.publishedLiveHash;
     this.publishedBundle = bundle;
     this.publishedSnapshot = snapshot;
     this.publishedJson = publishedJson;
@@ -651,6 +656,9 @@ class SnapshotEngine {
     this.publishedLiveHash = liveHash;
     this.publishedAt = snapshotAt;
     this.lastRebuildAt = Date.now();
+    if (prevLiveHash !== liveHash) {
+      this.usageSummaryCache.clear();
+    }
 
     if (this.lastClosedHistoryHash === closedHistoryHash) {
       const liveChanged = this.lastBroadcastLiveHash !== liveHash;
@@ -760,6 +768,177 @@ class SnapshotEngine {
       return { snapshot: bundle.snapshot, json: bundle.json, gzip: gzipBuf };
     }
     return { snapshot: null, json: null, gzip: null };
+  }
+
+  async getUsageSummaryResponse({ startDate, endDate, days, requestedUsers = null, needGzip = false }) {
+    let snap = await this.getLatestSnapshot();
+    if (!snap) return null;
+
+    let filterKey = '*';
+    let dedupedNorms = null;
+    if (Array.isArray(requestedUsers) && requestedUsers.length > 0) {
+      dedupedNorms = [];
+      const seen = new Set();
+      for (const rawU of requestedUsers) {
+        const norm = String(rawU || '').normalize('NFC').trim().toLowerCase();
+        if (!norm || seen.has(norm)) continue;
+        seen.add(norm);
+        dedupedNorms.push(norm);
+      }
+      if (dedupedNorms.length > 0) {
+        filterKey = `u:${dedupedNorms.join(',')}`;
+      } else {
+        dedupedNorms = null;
+      }
+    }
+
+    const liveOwner0 = this.db.getOwnerSettings();
+    const ownerNorm0 = liveOwner0.nickname.normalize('NFC').trim().toLowerCase();
+    const wantsOwner = liveOwner0.showOnLeaderboard && (!dedupedNorms || dedupedNorms.includes(ownerNorm0));
+    if (wantsOwner && this.ownerDirtyGen > this.ownerFetchedGen) {
+      await this.scheduleRebuild('usage_summary_owner_sync');
+      snap = await this.getLatestSnapshot();
+      if (!snap) return null;
+    }
+
+    const visibleByNorm = new Map();
+    const visibleMembers = [];
+    const liveOwner = this.db.getOwnerSettings();
+    if (liveOwner.showOnLeaderboard) {
+      const ownerDevs = Array.isArray(this.cachedOwnerDevices) ? this.cachedOwnerDevices : [];
+      const member = {
+        id: 'owner',
+        nickname: liveOwner.nickname,
+        dataGen: this.ownerPublicDataGen,
+        devices: ownerDevs
+      };
+      visibleMembers.push(member);
+      visibleByNorm.set(liveOwner.nickname.normalize('NFC').trim().toLowerCase(), member);
+    }
+
+    const allUsers = this.db.listUsers({ includeDeleted: false });
+    for (const u of allUsers) {
+      if (u.status !== 'active' || !u.showOnLeaderboard) continue;
+      if (u.syncMode !== 'minimal' && u.syncMode !== 'full') continue;
+      let devices = [];
+      let dataGen = 0;
+      if (u.syncMode === 'minimal') {
+        if (typeof this.minimalStore.getPublicDevicesWithGen === 'function') {
+          const res = this.minimalStore.getPublicDevicesWithGen(u.userId);
+          devices = res.devices;
+          dataGen = res.dataGen;
+        } else {
+          devices = this.minimalStore.getSanitizedDevicesForPublic(u.userId);
+        }
+      } else if (typeof this.fullTenantManager.getPublicDevicesWithGen === 'function') {
+        const res = this.fullTenantManager.getPublicDevicesWithGen(u.userId);
+        devices = res.devices;
+        dataGen = res.dataGen;
+      } else {
+        const running = this.fullTenantManager.getRunningSanitizedDevices(u.userId);
+        if (running) {
+          devices = running;
+        } else {
+          const cached = this.db.getTenantPublicCache(u.userId);
+          devices = cached && Array.isArray(cached.devices) ? cached.devices : [];
+        }
+      }
+      const safeDevs = Array.isArray(devices) ? devices : [];
+      const member = {
+        id: u.userId,
+        nickname: u.nickname,
+        dataGen,
+        devices: safeDevs
+      };
+      visibleMembers.push(member);
+      visibleByNorm.set(u.nickname.normalize('NFC').trim().toLowerCase(), member);
+    }
+
+    const targetMembers = dedupedNorms
+      ? dedupedNorms.map((norm) => visibleByNorm.get(norm)).filter(Boolean)
+      : visibleMembers;
+    let canCache = true;
+    const genParts = [];
+    for (const m of targetMembers) {
+      if (!m.dataGen || m.dataGen <= 0) canCache = false;
+      genParts.push(`${m.id}:${m.nickname}:${m.dataGen}:${m.devices.length}`);
+    }
+    const genSig = genParts.join(';');
+    const cacheKey = `${snap.visibilityRevision}|${snap.shanghaiToday}|${startDate}|${endDate}|${filterKey}|${genSig}`;
+    let entry = canCache ? this.usageSummaryCache.get(cacheKey) : null;
+    if (!entry) {
+      const usersOut = [];
+      if (dedupedNorms) {
+        for (const member of targetMembers) {
+          const proj = projectDevicesToUsageSummary(member.devices, { startDate, endDate });
+          usersOut.push({
+            username: member.nickname,
+            total_tokens: proj.total_tokens,
+            models: proj.models
+          });
+        }
+      } else {
+        const computed = targetMembers.map((member) => {
+          const proj = projectDevicesToUsageSummary(member.devices, { startDate, endDate });
+          return {
+            username: member.nickname,
+            total_tokens: proj.total_tokens,
+            totalTokensBigInt: proj.totalTokensBigInt,
+            models: proj.models
+          };
+        });
+        computed.sort((a, b) => (
+          b.totalTokensBigInt > a.totalTokensBigInt ? 1
+            : b.totalTokensBigInt < a.totalTokensBigInt ? -1
+              : a.username.localeCompare(b.username)
+        ));
+        for (const item of computed) {
+          usersOut.push({
+            username: item.username,
+            total_tokens: item.total_tokens,
+            models: item.models
+          });
+        }
+      }
+
+      const payload = {
+        timezone: 'Asia/Shanghai',
+        generated_at: formatShanghaiIsoTimestamp(this.nowFn()),
+        range: {
+          days,
+          start_date: startDate,
+          end_date: endDate
+        },
+        users: usersOut
+      };
+      const json = JSON.stringify(payload);
+      const etag = `"us1-${crypto.createHash('sha256').update(cacheKey).digest('hex').slice(0, 16)}"`;
+      entry = { etag, json, gzip: null, gzipPromise: null };
+      if (canCache) {
+        if (this.usageSummaryCache.size >= 32) {
+          const oldestKey = this.usageSummaryCache.keys().next().value;
+          if (oldestKey !== undefined) this.usageSummaryCache.delete(oldestKey);
+        }
+        this.usageSummaryCache.set(cacheKey, entry);
+      }
+    }
+
+    if (needGzip && !entry.gzip) {
+      if (!entry.gzipPromise) {
+        entry.gzipPromise = new Promise((resolve, reject) => {
+          zlib.gzip(Buffer.from(entry.json, 'utf8'), (err, buf) => {
+            if (err) return reject(err);
+            entry.gzip = buf;
+            resolve(buf);
+          });
+        }).finally(() => {
+          entry.gzipPromise = null;
+        });
+      }
+      await entry.gzipPromise;
+    }
+
+    return { etag: entry.etag, json: entry.json, gzip: entry.gzip };
   }
 
   _writeSseSafe(client, payloadStr) {

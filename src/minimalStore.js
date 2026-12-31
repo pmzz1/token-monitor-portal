@@ -27,7 +27,9 @@ const {
   foldModelsToCap,
   mapBigIntToStringObj,
   extractSanitizedDevicesFromHub,
-  extractPerModelFromDailyRow
+  extractPerModelFromDailyRow,
+  extractCompFromDailyRow,
+  extractCompFromPeriod
 } = require('./sanitizer');
 
 const MAX_MINIMAL_FILE_BYTES = 1_048_576; // 1 MiB hard cap
@@ -148,6 +150,10 @@ function serializeAndCompactMinimalStore(storeObj) {
     if (dev.months) {
       trimDailyBuckets(dev.months, 13);
     }
+    if (dev.compDays) {
+      trimDailyBuckets(dev.compDays, 30);
+      if (Object.keys(dev.compDays).length === 0) delete dev.compDays;
+    }
   }
   json = `${JSON.stringify(storeObj)}\n`;
   byteLen = Buffer.byteLength(json, 'utf8');
@@ -161,6 +167,8 @@ function serializeAndCompactMinimalStore(storeObj) {
     if (dev.weekDays) dev.weekDays = {};
     if (dev.weekModels) dev.weekModels = {};
     if (dev.months) dev.months = {};
+    delete dev.compDays;
+    delete dev.rawTodayComp;
     if (!dev.daily) continue;
     const didTrunc = trimDailyBuckets(dev.daily, 7);
     if (didTrunc) dev.historyState = 'partial';
@@ -358,6 +366,10 @@ class MinimalTenantStore {
       const todayP = buildClosedPeriod(srcPeriods.today, getWireSource);
       const monthP = buildClosedPeriod(srcPeriods.month, getWireSource);
       const allTimeP = buildClosedPeriod(srcPeriods.allTime, getWireSource);
+      const todayComp = extractCompFromPeriod(srcPeriods.today, getWireSource);
+      const incomingRawTodayComp = (todayComp.hasComponents && Object.keys(todayComp.m).length > 0)
+        ? { t: todayP.totalTokens, m: todayComp.m }
+        : null;
 
       const usageUpdatedAt = isValidIsoTimestamp(payload.updatedAt)
         ? new Date(Date.parse(payload.updatedAt)).toISOString()
@@ -380,6 +392,7 @@ class MinimalTenantStore {
       const incomingWeekDays = Object.create(null);
       const incomingWeekModels = Object.create(null);
       const incomingMonths = Object.create(null);
+      const incomingCompDays = Object.create(null);
 
       if (hasHistoryProp) {
         const h = payload.history;
@@ -421,6 +434,12 @@ class MinimalTenantStore {
               const pm = getDailyPerModel(dk);
               if (Object.keys(pm.m).length > 0 || Object.keys(pm.mc).length > 0) {
                 incomingWeekDays[dk] = { t: incomingDaily[dk].t, c: incomingDaily[dk].c, m: pm.m, mc: pm.mc };
+              }
+            }
+            for (const dk of sortedRawDates.slice(-92)) {
+              const dc = extractCompFromDailyRow(rawDailyByDate[dk], getWireSource);
+              if (dc.hasComponents && Object.keys(dc.m).length > 0) {
+                incomingCompDays[dk] = { t: incomingDaily[dk].t, m: dc.m };
               }
             }
             const weekAcc = Object.create(null);
@@ -540,7 +559,9 @@ class MinimalTenantStore {
         incomingDaily,
         incomingWeekDays,
         incomingWeekModels,
-        incomingMonths
+        incomingMonths,
+        incomingCompDays,
+        incomingRawTodayComp
       };
     }
 
@@ -584,6 +605,7 @@ class MinimalTenantStore {
           const weekDays = Object.create(null);
           const weekModels = Object.create(null);
           const months = Object.create(null);
+          const compDays = Object.create(null);
           let historyState = existingDev ? existingDev.historyState : 'omitted';
 
           if (builtRecord.historyAction === 'preserve') {
@@ -598,6 +620,9 @@ class MinimalTenantStore {
             }
             if (existingDev && existingDev.months) {
               Object.assign(months, existingDev.months);
+            }
+            if (existingDev && existingDev.compDays) {
+              Object.assign(compDays, existingDev.compDays);
             }
           } else if (builtRecord.historyAction === 'clear') {
             historyState = 'cleared';
@@ -614,10 +639,14 @@ class MinimalTenantStore {
             if (existingDev && existingDev.months) {
               Object.assign(months, existingDev.months);
             }
+            if (existingDev && existingDev.compDays) {
+              Object.assign(compDays, existingDev.compDays);
+            }
             Object.assign(daily, builtRecord.incomingDaily);
             Object.assign(weekDays, builtRecord.incomingWeekDays);
             Object.assign(weekModels, builtRecord.incomingWeekModels);
             Object.assign(months, builtRecord.incomingMonths);
+            Object.assign(compDays, builtRecord.incomingCompDays);
             trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = 'partial';
           } else if (builtRecord.historyAction === 'replace_complete') {
@@ -625,6 +654,7 @@ class MinimalTenantStore {
             Object.assign(weekDays, builtRecord.incomingWeekDays);
             Object.assign(weekModels, builtRecord.incomingWeekModels);
             Object.assign(months, builtRecord.incomingMonths);
+            Object.assign(compDays, builtRecord.incomingCompDays);
             const didTrunc = trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
             historyState = didTrunc ? 'partial' : 'complete';
           }
@@ -644,6 +674,11 @@ class MinimalTenantStore {
               const prevHasModels = Object.keys(prevTp.models || {}).length > 0 || Object.keys(prevTp.modelCosts || {}).length > 0;
               if (prevHasModels && (!weekDays[prevTk] || BigInt(prevTp.totalTokens || '0') >= BigInt(weekDays[prevTk].t || '0'))) {
                 weekDays[prevTk] = { t: prevTp.totalTokens, c: prevTp.costMicroUsd, m: prevTp.models, mc: prevTp.modelCosts };
+              }
+              if (existingDev?.rawTodayComp?.m && Object.keys(existingDev.rawTodayComp.m).length > 0) {
+                if (!compDays[prevTk] || BigInt(existingDev.rawTodayComp.t || '0') >= BigInt(compDays[prevTk].t || '0')) {
+                  compDays[prevTk] = existingDev.rawTodayComp;
+                }
               }
               if (prevHasModels && builtRecord.historyAction === 'preserve' && !prevAlreadyInDaily) {
                 const prevWk = getIsoWeekStartKey(prevTk);
@@ -678,14 +713,18 @@ class MinimalTenantStore {
                 daily[tk] = { t: tp.totalTokens, c: tp.costMicroUsd };
               }
               delete weekDays[tk];
+              if (builtRecord.incomingRawTodayComp) {
+                delete compDays[tk];
+              }
             }
           }
           trimDailyBuckets(daily, MAX_DAILY_BUCKETS);
           trimDailyBuckets(weekDays, 31);
           trimDailyBuckets(weekModels, 33);
           trimDailyBuckets(months, 25);
+          trimDailyBuckets(compDays, 92);
 
-          store.devices[opaqueId] = {
+          const nextDev = {
             lastReceivedAt: nowIso,
             usageUpdatedAt: builtRecord.usageUpdatedAt,
             periodWindows: builtRecord.periodWindows,
@@ -696,6 +735,13 @@ class MinimalTenantStore {
             weekModels,
             months
           };
+          if (builtRecord.incomingRawTodayComp) {
+            nextDev.rawTodayComp = builtRecord.incomingRawTodayComp;
+          }
+          if (Object.keys(compDays).length > 0) {
+            nextDev.compDays = compDays;
+          }
+          store.devices[opaqueId] = nextDev;
         }
 
         const { json } = serializeAndCompactMinimalStore(store);
@@ -893,7 +939,7 @@ class MinimalTenantStore {
 
       // If duplicate HMAC collides, merge deterministically or keep latest
       const fallbackNowIso = new Date(this.nowFn()).toISOString();
-      minStore.devices[opaqueId] = {
+      const convDev = {
         lastReceivedAt: extracted.lastReceivedAt || fallbackNowIso,
         usageUpdatedAt: extracted.usageUpdatedAt || fallbackNowIso,
         periodWindows: extracted.periodWindows,
@@ -904,6 +950,30 @@ class MinimalTenantStore {
         weekModels,
         months
       };
+      const convTodayComp = extractCompFromPeriod(rawDev.periods?.today || rawDev.today || null, null);
+      if (convTodayComp.hasComponents && Object.keys(convTodayComp.m).length > 0) {
+        convDev.rawTodayComp = { t: closedPeriods.today.totalTokens, m: convTodayComp.m };
+      }
+      if (Array.isArray(rawDev.history?.daily)) {
+        const rawByDate = Object.create(null);
+        for (const row of rawDev.history.daily) {
+          if (!row || typeof row !== 'object') continue;
+          const dk = row.date || row.day || row.key;
+          if (!isValidDateKey(dk)) continue;
+          rawByDate[dk] = row;
+        }
+        const convCompDays = Object.create(null);
+        for (const dk of Object.keys(rawByDate).sort().slice(-92)) {
+          const dc = extractCompFromDailyRow(rawByDate[dk], null);
+          if (dc.hasComponents && Object.keys(dc.m).length > 0 && daily[dk]) {
+            convCompDays[dk] = { t: daily[dk].t, m: dc.m };
+          }
+        }
+        if (Object.keys(convCompDays).length > 0) {
+          convDev.compDays = convCompDays;
+        }
+      }
+      minStore.devices[opaqueId] = convDev;
     }
 
     const { json, byteLen } = serializeAndCompactMinimalStore(minStore);
