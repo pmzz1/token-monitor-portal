@@ -3700,6 +3700,19 @@ button, input, select, textarea, a, p, span, li, label, code {
 }
 
 /* Action Bar */
+.raffle-sim-bar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.raffle-sim-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+}
+
 .raffle-control-bar {
   display: flex;
   flex-wrap: wrap;

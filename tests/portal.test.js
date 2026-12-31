@@ -1417,8 +1417,9 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(js.includes('点击任意柱子'), false, 'No redundant chart click hint');
   assert.equal(js.includes('点击查看'), false, 'No redundant click tutorial suffix');
   for (const asset of ['style.css', 'app.js', 'cast.js', 'hits.js']) {
-    assert.ok(html.includes('/' + asset + '?v=2.50'), asset + ' cache-buster v2.50 present');
+    assert.ok(html.includes('/' + asset + '?v=2.51'), asset + ' cache-buster v2.51 present');
   }
+  assert.equal(html.includes('?v=2.50'), false, 'No stale v2.50 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.49'), false, 'No stale v2.49 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.48'), false, 'No stale v2.48 cache-buster left in index.html');
   assert.equal(html.includes('?v=2.47'), false, 'No stale v2.47 cache-buster left in index.html');
@@ -1431,6 +1432,7 @@ test('Suite 9: Frontend >=14px typography floor, zero third-party fonts, zero in
   assert.equal(html.includes('id="raffleSection"'), true, 'New Year raffle banner section mounted');
   assert.equal(html.includes('id="openRaffleBtn"'), true, 'Leaderboard header raffle button mounted');
   assert.equal(html.includes('id="raffleModal"'), true, 'New Year raffle modal mounted');
+  assert.equal(html.includes('id="raffleSimPassphraseInput"'), true, 'Simulation passphrase input mounted');
   assert.equal(html.includes('id="adminTabRaffle"'), true, 'Admin console raffle tab mounted');
   assert.ok(html.indexOf('id="yearEndGalaSection"') > html.indexOf('id="quotaCarnivalSection"'), 'Year-end gala section sits after quota carnival');
   assert.ok(html.indexOf('id="raffleSection"') > html.indexOf('id="yearEndGalaSection"'), 'Raffle section sits after year-end gala section');
@@ -4532,8 +4534,8 @@ test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/aut
     'openAwardsBtn', 'awardsModal', 'galaKpiStrip', 'galaTabHeadline', 'galaTabRoster', 'galaPanelHeadline',
     'galaPanelRoster', 'copyGalaTextBtn', 'downloadGalaPosterBtn', 'galaActionMsg', 'raffleSection',
     'raffleBanner', 'openRaffleBtn', 'raffleModal', 'raffleModeBadge', 'raffleVsStage', 'raffleSpriteGpt',
-    'raffleSpriteGemini', 'raffleSpotlight', 'raffleSpotlightHead', 'raffleSpotlightBody', 'raffleFighterGrid',
-    'raffleControlBar', 'raffleResultCard', 'raffleActionMsg', 'themeToggleBtn', 'openRegisterBtn',
+    'raffleSpotlightGemini', 'raffleSpriteGemini', 'raffleSpotlight', 'raffleSpotlightHead', 'raffleSpotlightBody', 'raffleFighterGrid',
+    'raffleSimBar', 'raffleSimPassphraseInput', 'raffleControlBar', 'raffleResultCard', 'raffleActionMsg', 'themeToggleBtn', 'openRegisterBtn',
     'registerForm', 'regFullSync', 'regNoticeBox', 'regError', 'regNickname', 'regInviteCode',
     'registerSuccess', 'issuedKeyText', 'copyIssuedKeyBtn', 'regAvatarInput', 'regUploadAvatarBtn',
     'regAvatarPreview', 'regAvatarStatus', 'guideServerOrigin', 'homeSiteLink', 'openMeBtn', 'meModal',
@@ -4603,12 +4605,28 @@ test('Suite 20: v2.49 deterministic 1/N raffle (including owner), admin CSRF/aut
   assert.equal(byId.get('raffleSection').classList.contains('is-hidden'), false, 'Raffle banner visible');
   assert.ok(collectTxt(byId.get('raffleBanner')).includes('全员 2 人 · 每人 1/2 等概率拼手气'), 'Idle banner displays 1/N equal odds');
 
-  // Open simulation arena & run simulation draw
+  // Open simulation arena & run blank-passphrase true-random simulation draw
   await byId.get('openRaffleBtn').click();
   assert.equal(byId.get('raffleModal').classList.contains('is-hidden'), false, 'Raffle modal opened');
   const simBtn = byId.get('raffleControlBar').children[0];
   await simBtn.click();
   assert.ok(collectTxt(byId.get('raffleResultCard')).includes('模拟演练 · 非正式开奖'), 'Simulation draw clearly labeled');
+
+  // Run passphrase simulation ("跨年大奖 🎉") and assert 100% bit-for-bit parity with backend computeDeterministicRaffleDraw
+  const simPhrase = '跨年大奖 🎉';
+  const expectedSim = computeDeterministicRaffleDraw({
+    members: snapVm.members,
+    passphrase: simPhrase,
+    round: 1,
+    nowIso: '2026-12-31T16:00:00.000Z'
+  });
+  byId.get('raffleSimPassphraseInput').value = `  ${simPhrase}  `;
+  await byId.get('raffleControlBar').children[0].click();
+  const simResultTxt = collectTxt(byId.get('raffleResultCard'));
+  assert.ok(simResultTxt.includes('模拟演练 · 非正式开奖'), 'Passphrase simulation keeps simulation badge');
+  assert.ok(simResultTxt.includes(expectedSim.winner.nickname), `Passphrase simulation winner matches backend (${expectedSim.winner.nickname})`);
+  assert.ok(simResultTxt.includes(expectedSim.winner.scorePrefix), `Passphrase simulation SHA-256 prefix matches backend (${expectedSim.winner.scorePrefix})`);
+  assert.ok(simResultTxt.includes(expectedSim.runnerUp.scorePrefix), `Passphrase simulation runner-up SHA-256 prefix matches backend (${expectedSim.runnerUp.scorePrefix})`);
 
   // Push live official SSE draw -> auto-switches to official podium & updates banner
   const liveDraw = computeDeterministicRaffleDraw({

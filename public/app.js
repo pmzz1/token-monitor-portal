@@ -4280,10 +4280,99 @@
   // --- Section 1.95 & Modal 5: 2026 New Year Raffle Arena ---
   const RAFFLE_COLLAPSED_KEY = 'token-rank:raffle2026:collapsed';
   const RAFFLE_SEEN_DRAW_KEY = 'token-rank:raffle2026:seenDrawId';
+  const RAFFLE_DOMAIN_PREFIX = 'TOKEN_RANK_2026_RAFFLE_V1';
+  const RAFFLE_ALGO_ID = 'SHA256-MAX-V1';
   const RAFFLE_PRIZE_LABELS = {
     chatgpt_plus: 'ChatGPT Plus',
     gemini_pro: 'Gemini Pro'
   };
+  const SHA256_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+
+  function sha256HexUtf8(text) {
+    const bytes = [];
+    for (const ch of String(text)) {
+      const cp = ch.codePointAt(0);
+      if (cp <= 0x7F) {
+        bytes.push(cp);
+      } else if (cp <= 0x7FF) {
+        bytes.push(0xC0 | (cp >> 6), 0x80 | (cp & 0x3F));
+      } else if (cp <= 0xFFFF) {
+        bytes.push(0xE0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+      } else {
+        bytes.push(
+          0xF0 | (cp >> 18),
+          0x80 | ((cp >> 12) & 0x3F),
+          0x80 | ((cp >> 6) & 0x3F),
+          0x80 | (cp & 0x3F)
+        );
+      }
+    }
+    const bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while ((bytes.length % 64) !== 56) bytes.push(0);
+    const hi = Math.floor(bitLen / 0x100000000);
+    const lo = bitLen >>> 0;
+    bytes.push(
+      (hi >>> 24) & 0xFF, (hi >>> 16) & 0xFF, (hi >>> 8) & 0xFF, hi & 0xFF,
+      (lo >>> 24) & 0xFF, (lo >>> 16) & 0xFF, (lo >>> 8) & 0xFF, lo & 0xFF
+    );
+
+    let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+    let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+    const w = new Array(64);
+
+    for (let off = 0; off < bytes.length; off += 64) {
+      for (let i = 0; i < 16; i += 1) {
+        const j = off + i * 4;
+        w[i] = ((bytes[j] << 24) | (bytes[j + 1] << 16) | (bytes[j + 2] << 8) | bytes[j + 3]) >>> 0;
+      }
+      for (let i = 16; i < 64; i += 1) {
+        const x = w[i - 15];
+        const y = w[i - 2];
+        const s0 = (((x >>> 7) | (x << 25)) ^ ((x >>> 18) | (x << 14)) ^ (x >>> 3)) >>> 0;
+        const s1 = (((y >>> 17) | (y << 15)) ^ ((y >>> 19) | (y << 13)) ^ (y >>> 10)) >>> 0;
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+      }
+      let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+      for (let i = 0; i < 64; i += 1) {
+        const S1 = (((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7))) >>> 0;
+        const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+        const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = (((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10))) >>> 0;
+        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        const temp2 = (S0 + maj) >>> 0;
+        h = g; g = f; f = e;
+        e = (d + temp1) >>> 0;
+        d = c; c = b; b = a;
+        a = (temp1 + temp2) >>> 0;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+      h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+    }
+
+    return [h0, h1, h2, h3, h4, h5, h6, h7]
+      .map((n) => (n >>> 0).toString(16).padStart(8, '0'))
+      .join('');
+  }
+
+  function sanitizeSimPassphrase(raw) {
+    if (typeof raw !== 'string') return '';
+    const cleaned = raw
+      .replace(/\s+/g, ' ')
+      .replace(/[\u0000-\u001F\u007F]/g, '')
+      .trim();
+    const cps = Array.from(cleaned);
+    return cps.length > 120 ? cps.slice(0, 120).join('') : cleaned;
+  }
 
   function readRaffleCollapsed() {
     try { return localStorage.getItem(RAFFLE_COLLAPSED_KEY) === '1'; } catch (_) { return false; }
@@ -4401,14 +4490,22 @@
 
   function getActiveRaffleMembers() {
     const snapMembers = (state.snapshot && Array.isArray(state.snapshot.members)) ? state.snapshot.members : [];
-    return snapMembers.map((m) => ({
-      id: String(m.id || ''),
-      nickname: String(m.nickname || m.id || '?'),
-      avatarColor: m.avatarColor || '#FF4D9D',
-      avatarUrl: m.avatarUrl || '',
-      dominantVendor: computeLocalDominantVendor(m),
-      scorePrefix: ''
-    })).filter((m) => m.id).sort((a, b) => a.id.localeCompare(b.id));
+    const deduped = new Map();
+    for (const m of snapMembers) {
+      if (!m || typeof m !== 'object') continue;
+      const id = String(m.id || '').trim();
+      const nickname = String(m.nickname || m.id || '?').trim();
+      if (!id || !nickname || deduped.has(id)) continue;
+      deduped.set(id, {
+        id,
+        nickname,
+        avatarColor: m.avatarColor || '#FF4D9D',
+        avatarUrl: m.avatarUrl || '',
+        dominantVendor: computeLocalDominantVendor(m),
+        scorePrefix: ''
+      });
+    }
+    return Array.from(deduped.values()).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   function formatRaffleOdds(n) {
@@ -4429,7 +4526,7 @@
 
   function getRaffleRosterForView(draw) {
     if (draw && Array.isArray(draw.rankings) && draw.rankings.length > 0) {
-      return [...draw.rankings].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+      return [...draw.rankings].sort((a, b) => (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0));
     }
     return getActiveRaffleMembers();
   }
@@ -4496,9 +4593,53 @@
     return tid;
   }
 
-  function buildRaffleLocalSimDraw() {
+  function buildRaffleLocalSimDraw(rawPassphrase) {
     const roster = getActiveRaffleMembers();
     if (roster.length === 0) return null;
+    const simInput = document.getElementById('raffleSimPassphraseInput');
+    const sourcePhrase = rawPassphrase !== undefined ? rawPassphrase : (simInput ? simInput.value : '');
+    const cleanedPhrase = sanitizeSimPassphrase(sourcePhrase);
+
+    if (cleanedPhrase.length > 0) {
+      const scored = roster.map((m) => {
+        const fullHash = sha256HexUtf8(`${RAFFLE_DOMAIN_PREFIX}|${cleanedPhrase}|${m.id}`);
+        return {
+          ...m,
+          scorePrefix: fullHash.slice(0, 8),
+          fullHash
+        };
+      });
+      scored.sort((a, b) => (
+        a.fullHash < b.fullHash ? 1
+          : a.fullHash > b.fullHash ? -1
+            : (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      ));
+      const rankings = scored.map((c, idx) => ({
+        rank: idx + 1,
+        id: c.id,
+        nickname: c.nickname,
+        avatarColor: c.avatarColor,
+        avatarUrl: c.avatarUrl,
+        dominantVendor: c.dominantVendor,
+        scorePrefix: c.scorePrefix
+      }));
+      return {
+        isSim: true,
+        drawId: `sim_pwd_${Date.now()}`,
+        round: 0,
+        drawnAt: new Date().toISOString(),
+        algorithm: RAFFLE_ALGO_ID,
+        domainPrefix: RAFFLE_DOMAIN_PREFIX,
+        seedMode: 'passphrase',
+        seedPublic: cleanedPhrase,
+        poolSize: rankings.length,
+        prizeChoice: null,
+        winner: { ...rankings[0] },
+        runnerUp: rankings.length > 1 ? { ...rankings[1] } : null,
+        rankings
+      };
+    }
+
     const pool = [...roster];
     // Fisher-Yates shuffle with unbiased crypto RNG (or Math.random fallback)
     for (let i = pool.length - 1; i > 0; i -= 1) {
@@ -4517,13 +4658,22 @@
       algorithm: 'LOCAL-SIM',
       domainPrefix: 'SIM',
       seedMode: 'random',
-      seedPublic: '演练不计入正式结果',
+      seedPublic: '留空真随机（不计入正式结果）',
       poolSize: pool.length,
       prizeChoice: null,
       winner,
       runnerUp,
       rankings: pool.map((m, idx) => ({ ...m, rank: idx + 1 }))
     };
+  }
+
+  function triggerRaffleSimulation() {
+    const simDraw = buildRaffleLocalSimDraw();
+    if (!simDraw) return;
+    state.raffleViewMode = 'sim';
+    state.raffleSimDraw = simDraw;
+    state.raffleSelectedPrize = 'chatgpt_plus';
+    startRaffleAnimation(simDraw);
   }
 
   function getWinnerGalaTitle(memberId) {
@@ -4920,8 +5070,9 @@
     }
     card.append(prizeGrid, roastBox);
 
-    // Official Draw Proof & Share Controls
-    if (isOfficial) {
+    // Fairness Hash Proof (shown for Official Draw AND Passphrase-based Simulation)
+    const showHashProof = isOfficial || draw.seedMode === 'passphrase';
+    if (showHashProof) {
       const proofSection = el('div', 'raffle-proof-section');
       const proofToggle = el('button', 'btn btn-ghost btn-compact', state.raffleProofOpen ? '公平哈希验算凭据 ▴' : '公平哈希验算凭据 ▾');
       proofToggle.type = 'button';
@@ -4930,9 +5081,11 @@
 
       const proofBox = el('div', `raffle-proof-box${state.raffleProofOpen ? '' : ' is-hidden'}`);
       proofBox.id = 'raffleProofBox';
-      const modeText = draw.seedMode === 'passphrase' ? '群友口令公开种子' : '服务端加密真随机种子';
+      const roundLine = isOfficial
+        ? `开奖轮次：第 ${draw.round} 轮 ｜ 方式：${draw.seedMode === 'passphrase' ? '群友口令公开种子' : '服务端加密真随机种子'}`
+        : '演练模式：模拟口令验算（与正式开奖 100% 同源公式，同口令同结果）';
       proofBox.append(
-        el('p', 'raffle-proof-line', `开奖轮次：第 ${draw.round} 轮 ｜ 方式：${modeText}`),
+        el('p', 'raffle-proof-line', roundLine),
         el('p', 'raffle-proof-line', `公开种子：${draw.seedPublic || '--'}`),
         el('p', 'raffle-proof-line', `验算公式：SHA-256("${draw.domainPrefix || 'TOKEN_RANK_2026_RAFFLE_V1'}|" + 公开种子 + "|" + 成员ID) 按十六进制降序取第 1 名（严格 1/${draw.poolSize} 等概率）`)
       );
@@ -4957,7 +5110,10 @@
       });
       proofSection.append(proofToggle, proofBox);
       card.appendChild(proofSection);
+    }
 
+    // Official Draw Share Controls
+    if (isOfficial) {
       const shareRow = el('div', 'raffle-share-row');
       const copyBtn = el('button', 'btn btn-yellow', '复制开奖喜报');
       copyBtn.type = 'button';
@@ -5089,14 +5245,7 @@
         const simBtn = el('button', 'btn btn-pink', state.raffleAnimating ? '摇号中...' : `模拟试手气（全员 1/${n} 演练）`);
         simBtn.type = 'button';
         simBtn.disabled = roster.length === 0;
-        simBtn.addEventListener('click', () => {
-          const simDraw = buildRaffleLocalSimDraw();
-          if (!simDraw) return;
-          state.raffleViewMode = 'sim';
-          state.raffleSimDraw = simDraw;
-          state.raffleSelectedPrize = 'chatgpt_plus';
-          startRaffleAnimation(simDraw);
-        });
+        simBtn.addEventListener('click', triggerRaffleSimulation);
         controlBar.appendChild(simBtn);
       } else if (isOfficialView) {
         const replayBtn = el('button', 'btn btn-yellow', '重播开奖瞬间');
@@ -5104,28 +5253,14 @@
         replayBtn.addEventListener('click', () => {
           startRaffleAnimation(state.raffle.draw);
         });
-        const simBtn = el('button', 'btn btn-outline', '模拟试手气（纯娱乐）');
+        const simBtn = el('button', 'btn btn-outline', '模拟试手气 / 口令验算');
         simBtn.type = 'button';
-        simBtn.addEventListener('click', () => {
-          const simDraw = buildRaffleLocalSimDraw();
-          if (!simDraw) return;
-          state.raffleViewMode = 'sim';
-          state.raffleSimDraw = simDraw;
-          state.raffleSelectedPrize = 'chatgpt_plus';
-          startRaffleAnimation(simDraw);
-        });
+        simBtn.addEventListener('click', triggerRaffleSimulation);
         controlBar.append(replayBtn, simBtn);
       } else {
         const againBtn = el('button', 'btn btn-pink', '再试一次手气');
         againBtn.type = 'button';
-        againBtn.addEventListener('click', () => {
-          const simDraw = buildRaffleLocalSimDraw();
-          if (!simDraw) return;
-          state.raffleViewMode = 'sim';
-          state.raffleSimDraw = simDraw;
-          state.raffleSelectedPrize = 'chatgpt_plus';
-          startRaffleAnimation(simDraw);
-        });
+        againBtn.addEventListener('click', triggerRaffleSimulation);
         const backBtn = el('button', 'btn btn-yellow', '返回正式开奖结果');
         backBtn.type = 'button';
         backBtn.addEventListener('click', () => {
@@ -5368,6 +5503,16 @@
     openRaffleBtnEl.addEventListener('click', () => {
       const hasOfficial = Boolean(state.raffle && state.raffle.status === 'drawn' && state.raffle.draw);
       openRaffleModal({ mode: hasOfficial ? 'official' : 'sim', replay: false });
+    });
+  }
+
+  const simPassphraseInputEl = document.getElementById('raffleSimPassphraseInput');
+  if (simPassphraseInputEl) {
+    simPassphraseInputEl.addEventListener('keydown', (ev) => {
+      if (ev && ev.key === 'Enter') {
+        ev.preventDefault();
+        triggerRaffleSimulation();
+      }
     });
   }
 
